@@ -47,6 +47,7 @@ import org.opensearch.core.index.Index;
 import org.opensearch.core.index.shard.ShardId;
 import org.opensearch.snapshots.SnapshotShardSizeInfo;
 import org.opensearch.cluster.SnapshotsInProgress;
+import org.opensearch.cluster.RestoreInProgress;
 import org.opensearch.repositories.IndexId;
 import org.opensearch.snapshots.Snapshot;
 import org.opensearch.snapshots.SnapshotId;
@@ -137,6 +138,8 @@ public final class DeciderRecordings {
                 .put(i.extra.build())
                 .build();
             IndexMetadata.Builder im = IndexMetadata.builder(i.index.getName()).settings(s).version(7);
+            String routingShards = s.get("index.number_of_routing_shards");
+            if (routingShards != null) im.setRoutingNumShards(Integer.parseInt(routingShards));
             for (Map.Entry<Integer, Set<String>> e : i.inSync.entrySet()) im.putInSyncAllocationIds(e.getKey(), e.getValue());
             for (Map.Entry<Integer, Long> e : i.terms.entrySet()) im.primaryTerm(e.getKey(), e.getValue());
             md.put(im.build(), false);
@@ -205,6 +208,7 @@ public final class DeciderRecordings {
             new SameShardAllocationDecider(merged, cs),
             new AwarenessAllocationDecider(merged, cs));
         AllocationDeciders deciders = new AllocationDeciders(list);
+        ignoringDisable = name.endsWith("_ignoring_disable");
         out.println("case " + name);
         out.println("before " + AllocationRecordings.hex(AllocationRecordings.bytes(state)));
         List<String> dataNodes = new ArrayList<>(state.nodes().getDataNodes().keySet());
@@ -258,10 +262,14 @@ public final class DeciderRecordings {
         out.println("end");
     }
 
+    /** Rounds of cases named `*_ignoring_disable` are reroute-command rounds. */
+    static boolean ignoringDisable;
+
     static RoutingAllocation allocation(AllocationDeciders deciders, ClusterState state, boolean debug) {
         RoutingAllocation a = new RoutingAllocation(deciders, new RoutingNodes(state, false), state, ClusterInfo.EMPTY,
             SnapshotShardSizeInfo.EMPTY, 1_000_000_000_000L);
         a.setDebugMode(debug ? RoutingAllocation.DebugMode.ON : RoutingAllocation.DebugMode.OFF);
+        a.ignoreDisable(ignoringDisable);
         return a;
     }
 
@@ -348,6 +356,8 @@ public final class DeciderRecordings {
             .cx(1, null, true, 'U', null).c(1, null, false, 'U', null);
         record("enable_none", state(cluster("cluster.routing.allocation.enable", "none",
             "cluster.routing.rebalance.enable", "none"), zoned, three));
+        record("enable_none_ignoring_disable", state(cluster("cluster.routing.allocation.enable", "none",
+            "cluster.routing.rebalance.enable", "none"), zoned, three));
         record("enable_new_primaries", state(cluster("cluster.routing.allocation.enable", "new_primaries",
             "cluster.routing.rebalance.enable", "none"), zoned, two.set("index.routing.rebalance.enable", "primaries")));
         record("enable_index_primaries", state(cluster("cluster.routing.rebalance.enable", "replicas"), zoned,
@@ -375,6 +385,20 @@ public final class DeciderRecordings {
         restored.copies.add(restoring(restored, 0, "_no_api_", Version.V_3_10_0));
         restored.copies.add(restoring(restored, 1, "restore-uuid", Version.V_3_9_0));
         record("node_versions", state(Settings.EMPTY, mixed, versions, restored));
+        AllocationRecordings.Idx restoring = new AllocationRecordings.Idx("r", 2, 0).sync(0).sync(1);
+        restoring.copies.add(restoring(restoring, 0, "restore-uuid", Version.V_3_10_0));
+        restoring.copies.add(restoring(restoring, 1, "restore-uuid", Version.V_3_10_0));
+        ClusterState plainRestore = state(Settings.EMPTY, mixed, restoring);
+        Map<ShardId, RestoreInProgress.ShardRestoreStatus> restoreShards = new LinkedHashMap<>();
+        Index restoreIndex = plainRestore.metadata().index("r").getIndex();
+        restoreShards.put(new ShardId(restoreIndex, 0), new RestoreInProgress.ShardRestoreStatus("n1"));
+        restoreShards.put(new ShardId(restoreIndex, 1),
+            new RestoreInProgress.ShardRestoreStatus("n1", RestoreInProgress.State.FAILURE, "broke"));
+        RestoreInProgress restores = new RestoreInProgress.Builder().add(new RestoreInProgress.Entry("restore-uuid",
+            new Snapshot("repo", new SnapshotId("snap", "snap-uuid")), RestoreInProgress.State.STARTED, List.of("r"),
+            restoreShards)).build();
+        record("restore_in_progress", AllocationRecordings.readBack(AllocationRecordings.bytes(
+            ClusterState.builder(plainRestore).putCustom(RestoreInProgress.TYPE, restores).build())));
         record("node_versions_segment", state(cluster("index.replication.type", "SEGMENT"), mixed, versions));
 
         AllocationRecordings.Idx source = new AllocationRecordings.Idx("src", 1, 0).c(0, "n1", true, 'S', "s0").sync(0, "s0").term(0, 1);
@@ -389,6 +413,12 @@ public final class DeciderRecordings {
             .set("index.resize.source.name", "src").set("index.resize.source.uuid", "src-uuid");
         cloned.copies.add(shrunkCopy(cloned, 0));
         record("resize", state(Settings.EMPTY, zoned, source, split, orphan, cloned));
+        AllocationRecordings.Idx wide = new AllocationRecordings.Idx("src", 2, 0).c(0, "n1", true, 'S', "s0").c(1, "n2", true, 'S', "s1")
+            .sync(0, "s0").sync(1, "s1").term(0, 1).term(1, 1).set("index.number_of_routing_shards", "8");
+        AllocationRecordings.Idx wider = new AllocationRecordings.Idx("t", 4, 0)
+            .set("index.resize.source.name", "src").set("index.resize.source.uuid", "src-uuid");
+        for (int k = 0; k < 4; k++) wider.copies.add(shrunkCopy(wider, k));
+        record("resize_split_two_to_four", state(Settings.EMPTY, zoned, wide, wider));
         AllocationRecordings.Idx inactiveSource = new AllocationRecordings.Idx("src", 1, 0).c(0, "n1", true, 'I', "s0");
         record("resize_source_inactive", state(Settings.EMPTY, zoned, inactiveSource, cloned));
 

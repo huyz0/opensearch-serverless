@@ -74,9 +74,11 @@ fn answer(
     nodes: &RoutingNodes,
     deciders: &Deciders,
     debug: DebugMode,
+    ignore_disable: bool,
 ) -> oss_stock_allocation::Decision {
     let mut round = RoutingAllocation::new(nodes, state, &Settings::default(), 0);
     round.set_debug(debug);
+    round.set_ignore_disable(ignore_disable);
     let node = || nodes.node(&ask.node).unwrap();
     let index = || state.metadata.indices.get(&ask.index).unwrap();
     let result = match ask.op.as_str() {
@@ -112,7 +114,7 @@ fn answer(
 #[test]
 fn every_recorded_decision_is_javas() {
     let cases = cases();
-    assert!(cases.len() >= 29, "fixtures missing");
+    assert!(cases.len() >= 32, "fixtures missing");
     let deciders = Deciders::stock();
     let mut failures = Vec::new();
     let mut asked = 0;
@@ -120,8 +122,9 @@ fn every_recorded_decision_is_javas() {
         let nodes = RoutingNodes::new(state, &DelayClock::new(), 0).unwrap();
         for ask in asks {
             asked += 1;
-            let off = answer(ask, state, &nodes, &deciders, DebugMode::Off);
-            let on = answer(ask, state, &nodes, &deciders, DebugMode::On);
+            let ignoring = name.ends_with("_ignoring_disable");
+            let off = answer(ask, state, &nodes, &deciders, DebugMode::Off, ignoring);
+            let on = answer(ask, state, &nodes, &deciders, DebugMode::On, ignoring);
             let parts: Vec<String> = on
                 .parts()
                 .iter()

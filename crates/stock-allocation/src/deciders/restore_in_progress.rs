@@ -1,10 +1,10 @@
 //! `RestoreInProgressAllocationDecider`: a copy restoring from a snapshot
 //! starts only while its restore is running.
 //!
-//! Rounds with a restore in progress are refused, so a restore from the
-//! API here has always ended, as Java finds it when the restore entry is
-//! gone.
 
+use oss_stock_cluster_state::ClusterState;
+use oss_stock_cluster_state::customs::in_progress::Restores;
+use oss_stock_cluster_state::customs::value::downcast;
 use oss_stock_cluster_state::routing::recovery::RecoverySource;
 
 use super::{Answer, Decider};
@@ -16,6 +16,21 @@ use crate::nodes::RoutingNode;
 
 const NAME: &str = "restore_in_progress";
 const NO_API_RESTORE: &str = "_no_api_";
+/// `RestoreInProgress.State`: success and failure are completed.
+const COMPLETED: [u8; 2] = [2, 3];
+
+/// The state's restores in progress, when it carries the custom (Java
+/// keeps it, empty, once restores end).
+pub(crate) fn restores(state: &ClusterState) -> Result<Option<&Restores>, AllocationError> {
+    state
+        .customs
+        .get("restore")
+        .map(|custom| {
+            downcast::<Restores>(custom.as_ref())
+                .map_err(|e| AllocationError::inconsistent(e.to_string()))
+        })
+        .transpose()
+}
 
 /// The decider.
 pub struct RestoreInProgress;
@@ -39,11 +54,24 @@ impl Decider for RestoreInProgress {
         if source.restore_uuid == NO_API_RESTORE {
             return Ok(round.decision(Kind::Yes, NAME, || "not an API-level restore".to_owned()));
         }
-        if round.state().customs.contains_key("restore") {
-            return Err(AllocationError::unsupported(
-                "allocation during a snapshot restore",
-                "the state carries restore entries",
-            ));
+        let restoring = restores(round.state())?
+            .and_then(|r| r.entries.get(&source.restore_uuid))
+            .and_then(|entry| {
+                entry
+                    .shards
+                    .get(&oss_stock_cluster_state::customs::common::ShardId {
+                        index: oss_stock_cluster_state::customs::common::Index {
+                            name: copy.shard.index.name.clone(),
+                            uuid: copy.shard.index.uuid.clone(),
+                        },
+                        id: copy.shard.id,
+                    })
+            })
+            .is_some_and(|status| !COMPLETED.contains(&status.state));
+        if restoring {
+            return Ok(round.decision(Kind::Yes, NAME, || {
+                "shard is currently being restored".to_owned()
+            }));
         }
         Ok(round.decision(Kind::No, NAME, || {
             let details = copy.unassigned_info().and_then(|i| i.message.clone());

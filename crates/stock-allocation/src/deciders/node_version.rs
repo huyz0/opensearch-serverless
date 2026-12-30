@@ -40,14 +40,14 @@ impl Decider for NodeVersion {
         node: &RoutingNode,
         round: &RoutingAllocation<'_>,
     ) -> Answer {
-        let target = version_of(round, Some(&node.id))?;
+        let target = || version_of(round, Some(&node.id));
         if copy.primary() {
             if round.settings().get(REPLICATION_TYPE) == Some("SEGMENT") {
                 for replica in round.routing_nodes().assigned_copies(&copy.shard) {
                     if replica.primary() || !replica.active() {
                         continue;
                     }
-                    let older = version_of(round, replica.node())?;
+                    let (target, older) = (target()?, version_of(round, replica.node())?);
                     if target > older {
                         return Ok(round.decision(Kind::No, NAME, || {
                             format!(
@@ -60,9 +60,8 @@ impl Decider for NodeVersion {
             if copy.node().is_none() {
                 if let Some(RecoverySource::Snapshot(snapshot)) = &copy.routing.recovery_source {
                     // The source carries the version as written, masked.
-                    let taken = WireVersion::from_wire_id(u32::from_ne_bytes(
-                        snapshot.version.to_ne_bytes(),
-                    ));
+                    let taken = WireVersion::from_wire_id(snapshot.version.cast_unsigned());
+                    let target = target()?;
                     return Ok(compare(round, target >= taken, || {
                         if target >= taken {
                             format!(
@@ -79,7 +78,7 @@ impl Decider for NodeVersion {
                     "the primary shard is new or already existed on the node".to_owned()
                 }));
             }
-            let source = version_of(round, copy.node())?;
+            let (target, source) = (target()?, version_of(round, copy.node())?);
             return Ok(compare(round, target >= source, || {
                 if target >= source {
                     format!(
@@ -95,7 +94,7 @@ impl Decider for NodeVersion {
         let Some(primary) = round.routing_nodes().active_primary(&copy.shard) else {
             return Ok(round.decision(Kind::Yes, NAME, || "no active primary shard yet".to_owned()));
         };
-        let source = version_of(round, primary.node())?;
+        let (target, source) = (target()?, version_of(round, primary.node())?);
         Ok(compare(round, target >= source, || {
             if target >= source {
                 format!(

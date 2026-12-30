@@ -48,7 +48,7 @@ pub struct SnapshotSource {
     pub snapshot_name: String,
     /// The snapshot's uuid.
     pub snapshot_uuid: String,
-    /// The version that took the snapshot (unmasked id, as `writeVersion`).
+    /// The version that took the snapshot, as `writeVersion` wrote it (the masked wire id).
     pub version: i32,
     /// The index in the repository.
     pub index: IndexId,
@@ -84,7 +84,7 @@ pub enum RecoverySource {
     RemoteStore {
         /// The restore's uuid.
         restore_uuid: String,
-        /// The version (unmasked id).
+        /// The version, as written (the masked wire id).
         version: i32,
         /// The index.
         index: IndexId,
