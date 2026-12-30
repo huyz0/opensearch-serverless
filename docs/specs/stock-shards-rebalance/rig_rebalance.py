@@ -24,7 +24,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-sys.path.insert(0, str(REPO / "docs" / "specs" / "stock-shards-soak"))
+sys.path.insert(0, str(HERE))
 import rig_soak as soak  # noqa: E402
 
 rig = soak.rig

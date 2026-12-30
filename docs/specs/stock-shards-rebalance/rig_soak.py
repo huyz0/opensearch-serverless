@@ -2,7 +2,7 @@
 """A long run of stock copies on a Rust member beside Java copies, under
 writes, with the member and Java nodes killed and started again.
 
-    python3 docs/specs/stock-shards-soak/rig_soak.py [--minutes 40] [--binary target/debug/oss-node]
+    python3 docs/specs/stock-shards-rebalance/rig_soak.py [--minutes 40] [--binary target/debug/oss-node]
 
 Needs `scripts/stock-rig/rig.py up --nodes 3` (3.10.0 min) and the member
 built with `cargo build -p oss-node --features stock`. Four indices of one
