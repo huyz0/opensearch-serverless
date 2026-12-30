@@ -136,7 +136,9 @@ fn parse_recorded(
         Some(view) => view.check(rec, req)?,
         None => None,
     };
+    let place = req.item_place();
     let host = RefCell::new(SearchHost {
+        place,
         body: req.body(),
         docs,
         refused: None,
@@ -233,11 +235,39 @@ impl<S: BlobStore + 'static> super::SearchService<S> {
 /// document take, and the document reads of its lookups. A refusal is kept
 /// to answer as the reservation or the get words it.
 struct SearchHost<'a, 'b> {
+    /// Where an index a lookup reads is served: another serverless
+    /// cluster's is refused, never read here.
+    place: Option<oss_rest::SharedItemPlace>,
     body: &'a mut Body<'b>,
     docs: Docs<'a>,
     refused: Option<RestError>,
     /// The status a refusal the parse words is answered with.
     status: Option<u16>,
+}
+
+impl SearchHost<'_, '_> {
+    /// Refuses a read of an index another serverless cluster holds: the
+    /// read would find nothing here, or a stale copy. A name that is no one
+    /// index (a pattern, date math) is not placed, as in a path, and fails
+    /// as the read fails.
+    fn placed_here(&mut self, index: &str) -> Result<(), DslError> {
+        let concrete = !index.is_empty()
+            && index != "_all"
+            && !index.starts_with(['-', '_', '<'])
+            && !index.contains(['*', '?', ':']);
+        let Some(place) = self.place.as_ref().filter(|_| concrete) else {
+            return Ok(());
+        };
+        place.place(index).map_err(|(status, exception)| {
+            // What the client is answered: `refused` wins over the parse's
+            // own failure below.
+            self.refused = Some(RestError::exception(status, exception));
+            DslError::Failure(Failure::plain(
+                "illegal_argument_exception",
+                "the lookup names an index another serverless cluster holds",
+            ))
+        })
+    }
 }
 
 impl ParseHost for SearchHost<'_, '_> {
@@ -266,6 +296,7 @@ impl ParseHost for SearchHost<'_, '_> {
             Docs::SyntaxOnly | Docs::Placing => return Ok(None),
             Docs::Refused(what) => return Err(DslError::unsupported(what)),
         };
+        self.placed_here(index)?;
         docs.source(index, id, routing).map_err(|e| {
             self.refused = Some(e);
             DslError::Failure(Failure::plain(
@@ -292,6 +323,7 @@ impl ParseHost for SearchHost<'_, '_> {
                 ));
             }
         };
+        self.placed_here(index)?;
         docs.document(index, id, routing).map_err(|e| {
             self.refused = Some(e);
             DslError::Failure(Failure::plain(
