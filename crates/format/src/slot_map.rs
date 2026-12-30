@@ -4,7 +4,7 @@
 //! ([`slot_of`]); a [`SlotMap`], the value of the cluster setting
 //! [`SLOTS_KEY`], gives each slot an owning cluster and, while the slot
 //! moves, a target. Every cluster holds the same map, written alike by an
-//! operator or a tool, and [`judge`] refuses a write that would break the
+//! operator or a tool, and [`judge()`] refuses a write that would break the
 //! rules every cluster relies on. [`Origins`] ([`ORIGINS_KEY`]) gives each
 //! cluster id the origin its route nodes answer at; [`SELF_KEY`] names the
 //! cluster a register belongs to.
