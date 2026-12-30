@@ -4,7 +4,6 @@
 //! here, up to the allocation ids a round draws and the wall clock.
 
 use oss_stock_allocation::{AllocationError, AllocationService, Clock, DelayClock};
-use oss_stock_cluster_state::routing::recovery::RecoverySource;
 use oss_stock_cluster_state::wire::settings::Settings;
 
 use crate::recorded::{differences, run_with};
@@ -45,7 +44,7 @@ fn the_recorded_reroutes_place_move_and_balance() {
     assert!(moved >= 40, "only {moved} reroutes moved anything");
 }
 
-fn before(name: &str) -> oss_stock_cluster_state::ClusterState {
+pub fn before(name: &str) -> oss_stock_cluster_state::ClusterState {
     cases()
         .into_iter()
         .find(|c| c.name == name)
@@ -207,38 +206,24 @@ fn auto_expand_search_replicas_out_of_step_is_refused() {
 }
 
 #[test]
-fn copies_the_gateway_would_place_are_refused_unless_it_is_left_out() {
-    let gateway = |state: &oss_stock_cluster_state::ClusterState| match reroute(state) {
-        Err(AllocationError::Unsupported { what, detail }) => {
-            assert_eq!(what, "gateway allocation");
-            detail
-        }
-        other => panic!("{other:?}"),
-    };
-    // A replica whose node left is the replica allocator's.
+fn a_replica_whose_node_left_waits_for_its_store_fetch_unless_the_gateway_is_left_out() {
+    // A replica whose node left is the replica allocator's: its stores are asked for.
     let failed = before("after_node_left_r0");
-    assert!(gateway(&failed).ends_with("replica needs the gateway allocators"));
+    let outcome = reroute(&failed).unwrap();
+    assert!(!outcome.fetches.is_empty());
+    assert!(
+        outcome
+            .fetches
+            .iter()
+            .all(|f| f.kind == oss_stock_allocation::FetchKind::Store)
+    );
     let delays = DelayClock::new();
     let clock = Clock {
         nanos: 1_000_000_000_000,
         millis: 1_700_000_000_000,
     };
-    assert!(
-        AllocationService::without_gateway(Settings::default())
-            .reroute(&failed, &mut host(&delays, &clock))
-            .is_ok()
-    );
-    // A primary recovering from its own store is the primary allocator's.
-    let mut stored = before("new_index_r0");
-    let table = stored.routing_table.indices.make_mut("i").unwrap();
-    let mut shard = table.shards.remove(&0).unwrap();
-    let copy = shard.shards.iter_mut().find(|c| c.primary).unwrap();
-    copy.recovery_source = Some(RecoverySource::ExistingStore {
-        bootstrap_new_history_uuid: false,
-    });
-    table.shards.insert(0, shard);
-    assert_eq!(
-        gateway(&stored),
-        "[i][0] primary needs the gateway allocators"
-    );
+    let left_out = AllocationService::without_gateway(Settings::default())
+        .reroute(&failed, &mut host(&delays, &clock))
+        .unwrap();
+    assert!(left_out.fetches.is_empty());
 }

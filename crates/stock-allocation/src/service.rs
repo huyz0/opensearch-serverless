@@ -21,6 +21,7 @@ use crate::changes::Changes;
 use crate::copy::{Copy, ShardId};
 use crate::delay::DelayClock;
 use crate::error::AllocationError;
+use crate::gateway::{self, Fetch, GatewayCache};
 use crate::ids::AllocationIds;
 use crate::java_hash::JavaHashSet;
 use crate::metadata_update::{StaleShard, apply_changes, index_safe, remove_stale_ids};
@@ -66,6 +67,8 @@ pub struct Host<'h> {
     pub ids: &'h mut dyn AllocationIds,
     /// The draws shuffles take.
     pub random: &'h mut dyn Randomness,
+    /// The gateway allocators' batches and the data nodes' answers.
+    pub gateway: &'h mut GatewayCache,
 }
 
 /// What a round made.
@@ -77,6 +80,18 @@ pub struct Outcome {
     pub state: Option<ClusterState>,
     /// The unassigned copies' monotonic times, for the next round.
     pub delays: DelayClock,
+    /// The fetches to send to data nodes, whether or not `state` is
+    /// published. Hand back every one's answer, exactly once, with
+    /// [`GatewayCache::answer`], a transport error or timeout as a
+    /// [`FetchAnswer::Failed`](crate::FetchAnswer::Failed): a fetch never
+    /// answered keeps its batch waiting until the node leaves or the
+    /// cache is cleaned.
+    pub fetches: Vec<Fetch>,
+    /// Whether to reroute again once the state is applied, as Java's
+    /// gateway asks after data came back with failed or ignored nodes.
+    /// Like the answers' reroutes, it may be coalesced with others
+    /// pending, as Java's reroute service does.
+    pub reroute: bool,
 }
 
 /// `AllocationService`, sans-IO: the host lends each round a [`Host`].
@@ -173,20 +188,13 @@ impl AllocationService {
                 })?;
             nodes.start_shard(slot, &mut changes, host.ids)?;
         }
+        let shards: Vec<ShardId> = started.iter().map(|c| c.shard.clone()).collect();
+        gateway::applied_started(host.gateway, &shards);
         build_result(state, &state.metadata, &nodes, &changes)
     }
 
-    /// `applyFailedShards`: stale ids leave their in-sync sets, then each
-    /// failed copy still in the table fails (one already gone is skipped),
-    /// then the round reroutes.
-    ///
-    /// # Errors
-    ///
-    /// [`AllocationError::IndexNotFound`] for an unknown index;
-    /// [`AllocationError::Setting`] for a setting that does not parse;
-    /// [`AllocationError::Unsupported`] while the cluster migrates to a
-    /// remote store; a decider's error.
-    pub fn apply_failed_shards(
+    /// The round of [`Self::apply_failed_shards`].
+    fn failed_round(
         &self,
         state: &ClusterState,
         failed: &[FailedShard],
@@ -230,9 +238,32 @@ impl AllocationService {
                 .routing_nodes_mut()
                 .fail_shard(slot, &info, host.clock.nanos, &mut changes)?;
         }
+        let shards: Vec<ShardId> = failed.iter().map(|f| f.copy.shard.clone()).collect();
+        gateway::applied_failed(host.gateway, &shards);
         self.reroute_round(&mut round, &mut changes, host)?;
         let nodes = round.into_routing_nodes();
         build_result(state, &tmp.metadata, &nodes, &changes)
+    }
+
+    /// `applyFailedShards`: stale ids leave their in-sync sets, then each
+    /// failed copy still in the table fails (one already gone is skipped),
+    /// then the round reroutes.
+    ///
+    /// # Errors
+    ///
+    /// [`AllocationError::IndexNotFound`] for an unknown index;
+    /// [`AllocationError::Setting`] for a setting that does not parse;
+    /// [`AllocationError::Unsupported`] while the cluster migrates to a
+    /// remote store; a decider's error.
+    pub fn apply_failed_shards(
+        &self,
+        state: &ClusterState,
+        failed: &[FailedShard],
+        stale: &[StaleShard],
+        host: &mut Host<'_>,
+    ) -> Result<Outcome, AllocationError> {
+        let outcome = self.failed_round(state, failed, stale, host);
+        finish(outcome, host.gateway)
     }
 
     /// `disassociateDeadNodes` without the reroute: every copy on a node
@@ -335,10 +366,32 @@ fn slot_of(nodes: &RoutingNodes, entry: &CopyRef) -> Option<crate::nodes::Slot> 
     nodes.by_allocation_id(&entry.shard, &entry.allocation_id)
 }
 
+/// Hands a round's fetches and reroute request to its outcome; a round
+/// that failed takes back the fetches it marked, which will never be
+/// sent, so the next round asks those nodes again, while answers to
+/// fetches sent before still count.
+pub(crate) fn finish(
+    outcome: Result<Outcome, AllocationError>,
+    cache: &mut GatewayCache,
+) -> Result<Outcome, AllocationError> {
+    match outcome {
+        Ok(mut outcome) => {
+            (outcome.fetches, outcome.reroute) = cache.take_requests();
+            Ok(outcome)
+        }
+        Err(e) => {
+            cache.unsent();
+            Err(e)
+        }
+    }
+}
+
 pub(crate) fn unchanged(delays: &DelayClock) -> Outcome {
     Outcome {
         state: None,
         delays: delays.clone(),
+        fetches: Vec::new(),
+        reroute: false,
     }
 }
 
@@ -360,6 +413,8 @@ pub(crate) fn build_result(
     Ok(Outcome {
         state: Some(next),
         delays,
+        fetches: Vec::new(),
+        reroute: false,
     })
 }
 

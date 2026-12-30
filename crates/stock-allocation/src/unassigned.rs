@@ -30,6 +30,8 @@ pub mod reason {
     pub const REROUTE_CANCELLED: u8 = 9;
     /// `REINITIALIZED`.
     pub const REINITIALIZED: u8 = 10;
+    /// `REALLOCATED_REPLICA`.
+    pub const REALLOCATED_REPLICA: u8 = 11;
     /// `PRIMARY_FAILED`.
     pub const PRIMARY_FAILED: u8 = 12;
     /// `MANUAL_ALLOCATION`.

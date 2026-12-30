@@ -30,6 +30,9 @@ impl Local<'_> {
         round: &mut RoutingAllocation<'_>,
         tools: &mut Tools<'_>,
     ) -> Result<(), AllocationError> {
+        if round.pending_fetch() {
+            return Ok(());
+        }
         if self.deciders.can_rebalance(round)?.kind() != Kind::Yes {
             return Ok(());
         }

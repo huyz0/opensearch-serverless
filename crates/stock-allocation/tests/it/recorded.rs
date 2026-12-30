@@ -3,7 +3,7 @@
 //! here, up to the allocation ids a round draws and the wall clock.
 
 use oss_stock_allocation::{
-    AllocationService, Clock, CopyRef, DelayClock, FailedShard, StaleShard,
+    AllocationService, Clock, CopyRef, DelayClock, FailedShard, Host, Outcome, StaleShard,
 };
 
 use crate::support::{Case, cases, host, known_ids, node_of, normalized, shard};
@@ -14,12 +14,22 @@ fn run(case: &Case) -> oss_stock_cluster_state::ClusterState {
 
 /// The state `service` makes of the case's call.
 pub fn run_with(service: &AllocationService, case: &Case) -> oss_stock_cluster_state::ClusterState {
-    let clock = Clock {
+    let clock = clock_of(case);
+    let delays = DelayClock::new();
+    let outcome = outcome_of(service, case, &mut host(&delays, &clock));
+    outcome.state.unwrap_or_else(|| case.before.clone())
+}
+
+/// The clock a recorded call read: the wall time it started at.
+pub fn clock_of(case: &Case) -> Clock {
+    Clock {
         nanos: 1_000_000_000_000,
         millis: case.millis.0,
-    };
-    let delays = DelayClock::new();
-    let mut host = host(&delays, &clock);
+    }
+}
+
+/// What `service` makes of the case's call with `host`.
+pub fn outcome_of(service: &AllocationService, case: &Case, host: &mut Host<'_>) -> Outcome {
     let state = &case.before;
     let outcome = match case.op.as_str() {
         "started" => {
@@ -31,7 +41,7 @@ pub fn run_with(service: &AllocationService, case: &Case) -> oss_stock_cluster_s
                     allocation_id: a[3].clone(),
                 })
                 .collect();
-            service.apply_started_shards(state, &started, &mut host)
+            service.apply_started_shards(state, &started, host)
         }
         "failed" => {
             let mut failed = Vec::new();
@@ -57,14 +67,13 @@ pub fn run_with(service: &AllocationService, case: &Case) -> oss_stock_cluster_s
                     });
                 }
             }
-            service.apply_failed_shards(state, &failed, &stale, &mut host)
+            service.apply_failed_shards(state, &failed, &stale, host)
         }
-        "dead" => service.disassociate_dead_nodes(state, &mut host),
-        "reroute" => service.reroute(state, &mut host),
+        "dead" => service.disassociate_dead_nodes(state, host),
+        "reroute" => service.reroute(state, host),
         other => panic!("{}: op {other}", case.name),
     };
-    let outcome = outcome.unwrap_or_else(|e| panic!("{}: {e}", case.name));
-    outcome.state.unwrap_or_else(|| case.before.clone())
+    outcome.unwrap_or_else(|e| panic!("{}: {e}", case.name))
 }
 
 #[test]
