@@ -159,6 +159,21 @@ pub struct Held {
     pub refresh_millis: Option<u64>,
     /// How many audit events may wait for the log, when the register sets it.
     pub audit_queue: Option<usize>,
+    /// The stock cluster's mirror, when `serverless.security.source` is `stock`.
+    pub mirror: Option<MirrorTrust>,
+}
+
+/// How a node reads and trusts the stock cluster's security config mirror.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MirrorTrust {
+    /// `serverless.stock.base`: where the mirror is; empty when unset.
+    pub base: String,
+    /// The pinned stock cluster uuid; empty when unset.
+    pub cluster_uuid: String,
+    /// How old the last good read may be, in milliseconds.
+    pub max_age_millis: u64,
+    /// The largest body read.
+    pub max_body: usize,
 }
 
 /// Called with the settings each time they change.
@@ -177,6 +192,36 @@ impl std::fmt::Debug for SecurityRuntime {
             .field("held", &self.current())
             .finish_non_exhaustive()
     }
+}
+
+/// The mirror's trust when `serverless.security.source` is `stock`; a value
+/// a setting refuses takes its default, and an unreadable source counts as
+/// `stock`, so nothing is served from the wrong configuration.
+fn mirror_trust(held: &dyn oss_types::settings::Source) -> Option<MirrorTrust> {
+    use crate::security_setting::mirror::{
+        MIRROR_MAX_AGE, MIRROR_MAX_BODY, SOURCE, STOCK_CLUSTER_UUID,
+    };
+    let source = held.value(SOURCE.key()).map(|v| SOURCE.parse(v));
+    if matches!(source, None | Some(Ok("native"))) {
+        return None;
+    }
+    let int = |s: &oss_types::settings::IntSetting| {
+        held.value(s.key())
+            .and_then(|v| s.parse(v).ok())
+            .unwrap_or(s.default())
+    };
+    Some(MirrorTrust {
+        // ALLOC: two short values at each register read that changed them.
+        base: held.value("serverless.stock.base").unwrap_or("").to_owned(),
+        cluster_uuid: held
+            .value(STOCK_CLUSTER_UUID.key())
+            .unwrap_or("")
+            .to_owned(),
+        max_age_millis: u64::try_from(int(&MIRROR_MAX_AGE))
+            .unwrap_or(0)
+            .saturating_mul(1000),
+        max_body: usize::try_from(int(&MIRROR_MAX_BODY)).unwrap_or(0),
+    })
 }
 
 fn list(value: &str) -> Vec<String> {
@@ -211,6 +256,7 @@ impl Default for Held {
             kerberos_skew_secs: DEFAULT_KERBEROS_SKEW_SECS,
             refresh_millis: None,
             audit_queue: None,
+            mirror: None,
         }
     }
 }
@@ -300,6 +346,7 @@ impl SecurityRuntime {
             .value(crate::security_setting::knobs::AUDIT_QUEUE.key())
             .and_then(|v| crate::security_setting::knobs::AUDIT_QUEUE.parse(v).ok())
             .and_then(|n| usize::try_from(n).ok());
+        next.mirror = mirror_trust(held);
         next.password_message = held.value(PASSWORD_MESSAGE).map(str::to_owned);
         next.audit_index = held
             .value(AUDIT_TYPE)

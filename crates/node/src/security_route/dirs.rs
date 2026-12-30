@@ -14,6 +14,11 @@ use oss_rest::RestError;
 pub(super) fn failure(e: &MetaError) -> RestError {
     match e {
         MetaError::TooManyDocs => refuse(400, "too_many_documents", e.to_string()),
+        MetaError::Refused {
+            status,
+            kind,
+            reason,
+        } => refuse(*status, kind, reason.clone()),
         MetaError::InvalidDocName(_) | MetaError::InvalidArgument(_) => {
             refuse(400, "illegal_argument_exception", e.to_string())
         }
@@ -83,6 +88,22 @@ impl SecurityService {
         Ok(Some(found.len()))
     }
 
+    /// Refuses a change while the configuration is the stock cluster's mirror:
+    /// it is changed in the stock cluster, and a change here would never apply.
+    pub(super) fn not_mirrored(&self) -> Result<(), MetaError> {
+        if self.state.as_ref().is_some_and(|s| s.mirrored()) {
+            return Err(MetaError::Refused {
+                status: 400,
+                kind: "security_exception",
+                // ALLOC: error path; one message.
+                reason: "the security configuration is the stock cluster's \
+                         ([serverless.security.source] is [stock]): change it there"
+                    .to_owned(),
+            });
+        }
+        Ok(())
+    }
+
     /// Stores `bytes` as `name`.
     pub(super) fn doc_put(
         &self,
@@ -92,6 +113,7 @@ impl SecurityService {
         marker: &mut [u8],
         doc: &mut [u8],
     ) -> Result<(), MetaError> {
+        self.not_mirrored()?;
         match self.directory(kind) {
             Some(dir) => dir.put(name, bytes, false, marker, doc).map(|_| ()),
             None => self.set(kind).put(name, bytes, false, marker),
@@ -105,6 +127,7 @@ impl SecurityService {
         name: &str,
         marker: &mut [u8],
     ) -> Result<bool, MetaError> {
+        self.not_mirrored()?;
         match self.directory(kind) {
             Some(dir) => dir.delete(name, marker),
             None => self.set(kind).delete(name, marker),

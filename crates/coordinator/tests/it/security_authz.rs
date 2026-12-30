@@ -308,3 +308,31 @@ fn a_star_backend_role_does_not_reach_a_user_with_none() {
     );
     assert!(c.roles_of("v").contains(&"star".to_owned()));
 }
+
+// docs/specs/unlisted-indices AC-37: a refused role takes every role away.
+#[test]
+fn a_holder_of_a_refused_role_holds_no_role() {
+    let mut c = logs_reader();
+    c.add(Kind::Roles, "filtered", &doc(r#"{"index_permissions":[{"index_patterns":["logs-*"],"allowed_actions":["read"],"dls":"{}"}]}"#));
+    c.add(
+        Kind::RolesMapping,
+        "filtered",
+        &doc(r#"{"backend_roles":["team"]}"#),
+    );
+    c.add(
+        Kind::InternalUsers,
+        "v",
+        &doc(r#"{"hash":"x","backend_roles":["team"]}"#),
+    );
+    c.add(Kind::RolesMapping, "r", &doc(r#"{"users":["u","v"]}"#));
+    let c = c.with_refused_roles(["filtered".to_owned()].into());
+    assert!(
+        c.indices_allow("u", SEARCH, &["logs-1"]),
+        "a user without it keeps its roles"
+    );
+    assert!(
+        !c.indices_allow("v", SEARCH, &["logs-1"]),
+        "the unfiltered role is taken too"
+    );
+    assert!(c.roles_of("v").is_empty());
+}

@@ -63,7 +63,9 @@ impl SecurityService {
         let mut marker = vec![0u8; self.buffer_bytes];
         // The change is on record before it can take effect.
         audit.record_config_change(who_of(req).name);
-        let put = set.put(AUDIT_DOC, config.to_stored().as_bytes(), false, &mut marker);
+        let put = self
+            .not_mirrored()
+            .and_then(|()| set.put(AUDIT_DOC, config.to_stored().as_bytes(), false, &mut marker));
         self.changed();
         put.map_err(|e| failure(&e))?;
         Ok(ok("'config' updated."))

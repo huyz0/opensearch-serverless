@@ -14,6 +14,8 @@ use oss_meta::{DocSet, DocSetCache, MetaError};
 
 use crate::security_directory::{Moving, MovingCtx};
 
+mod mirror;
+
 /// A snapshot older than this many intervals is not used.
 pub const STALE_INTERVALS: u64 = 3;
 
@@ -84,6 +86,8 @@ pub struct SecurityState {
     /// The branch deployment this node serves, `None` for a source or plain
     /// cluster: tokens admit only on the deployment that issued them.
     deployment: Option<Arc<str>>,
+    /// The stock cluster's mirror, read when `serverless.security.source` is `stock`.
+    mirror: mirror::MirrorSource,
     _reserved: Reservation,
 }
 
@@ -162,6 +166,7 @@ impl SecurityState {
             clock,
             tenancy: crate::security_tenant::Tenancy::default(),
             deployment: None,
+            mirror: mirror::MirrorSource::new(Arc::clone(store), budget.clone()),
             _reserved: reserved,
         })
     }
@@ -288,6 +293,12 @@ impl SecurityState {
     /// [`Unavailable`].
     pub fn config(&self) -> Result<Arc<Config>, Unavailable> {
         let now = (self.clock)();
+        if let Some(runtime) = &self.runtime {
+            let held = runtime.current();
+            if let Some(trust) = &held.mirror {
+                return self.mirror_config(trust, held.roles_enabled.clone(), now);
+            }
+        }
         let generation = self.generation.load(Ordering::SeqCst);
         let age = |taken: u64| now.checked_sub(taken);
         if let Some((config, taken, held_generation)) = self.held()
@@ -346,6 +357,41 @@ impl SecurityState {
             }
             _ => Err(Unavailable),
         }
+    }
+
+    /// Whether the configuration is the stock cluster's mirror
+    /// (`serverless.security.source` is `stock`).
+    #[must_use]
+    pub fn mirrored(&self) -> bool {
+        self.runtime
+            .as_ref()
+            .is_some_and(|r| r.current().mirror.is_some())
+    }
+
+    /// The configuration from the stock cluster's mirror; any refusal is
+    /// [`Unavailable`].
+    fn mirror_config(
+        &self,
+        trust: &crate::security_runtime::MirrorTrust,
+        admin_roles: Option<Vec<String>>,
+        now: u64,
+    ) -> Result<Arc<Config>, Unavailable> {
+        let wall = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        let local = mirror::Local {
+            admin: (&self.admin.0, &self.admin.1),
+            admin_roles,
+        };
+        self.mirror
+            .config(trust, &local, (wall, now))
+            .map_err(|refused| {
+                oss_obs::warn!(
+                    "the security configuration is refused",
+                    reason = refused.to_string().as_str()
+                );
+                Unavailable
+            })
     }
 
     fn ctx(&self) -> MovingCtx<'_> {

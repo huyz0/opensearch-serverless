@@ -270,6 +270,9 @@ src/boot/config/search_slots.rs	new		the OSS_SEARCH_* settings of the search gat
 src/boot/config/roles.rs	new		OSS_ROLES, the roles a node's lease names; the shell reads serverless.roles (ingest, search; empty is coordinating only)
 src/id_lanes.rs	new		a generator of auto ids a write request; the shell shares one generator, and a lock held across a request is what this removes
 src/security_state.rs	new		the node snapshot of the security configuration
+src/security_state/mirror.rs	new		a route node's read of the stock cluster's security config mirror, failing closed
+src/security_state/mirror/tests.rs	new		tests of the mirror read over the S3 emulator
+src/security_setting/mirror.rs	new		the security source and mirror trust settings
 src/security_who.rs	new		the security snapshot's view of a request's identity
 src/security_auth.rs	new		credential checks with bounded bcrypt, and the guard
 src/clock.rs	new		the wall clock in milliseconds
