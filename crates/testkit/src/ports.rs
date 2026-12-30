@@ -43,6 +43,11 @@ fn first_offset(pid: u32) -> u32 {
     pid.wrapping_mul(7_919) % SPAN
 }
 
+/// The port the search tries at step `counter`, wrapping around the range.
+fn port_at(counter: u32) -> u16 {
+    u16::try_from(LOW.saturating_add(counter % SPAN)).expect("below 32000")
+}
+
 /// Takes the machine-wide lock on `port`'s file, or `None` when another
 /// process (or an earlier call in this one) holds it.
 fn reserve(port: u16) -> Option<File> {
@@ -75,8 +80,7 @@ pub fn spare_port() -> u16 {
     );
     std::fs::create_dir_all(lock_dir()).expect("the port lock directory");
     for _ in 0..SPAN {
-        let offset = NEXT.fetch_add(1, Ordering::Relaxed) % SPAN;
-        let port = u16::try_from(LOW.saturating_add(offset)).expect("below 32000");
+        let port = port_at(NEXT.fetch_add(1, Ordering::Relaxed));
         let Some(lock) = reserve(port) else { continue };
         if TcpListener::bind(("127.0.0.1", port)).is_ok() {
             HELD.lock().unwrap_or_else(|e| e.into_inner()).push(lock);
@@ -125,5 +129,13 @@ mod tests {
         }
         assert_eq!(first_offset(1), 7_919);
         assert_ne!(first_offset(1), first_offset(2));
+    }
+
+    #[test]
+    fn the_search_steps_one_port_at_a_time_and_wraps() {
+        assert_eq!(port_at(0), 10_000);
+        assert_eq!(port_at(3), 10_003);
+        assert_eq!(port_at(SPAN - 1), 31_999);
+        assert_eq!(port_at(SPAN + 5), 10_005);
     }
 }
