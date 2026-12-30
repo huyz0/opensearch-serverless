@@ -1809,6 +1809,9 @@ src/stock/stock_shards/promotion.rs	port	server/src/main/java/org/opensearch/ind
 src/stock/stock_shards/promotion_tests.rs	new		tests of a stock replica promoted to primary
 src/stock/stock_shards/primary_source.rs	port	server/src/main/java/org/opensearch/indices/recovery/RecoverySourceHandler.java@b9f09249	a stock primary held here as the source of a replica's peer recovery
 src/stock/stock_shards/primary_source_tests.rs	new		tests of a stock primary recovering a replica on another Rust member
+src/stock/stock_shards/source_leases.rs	port	server/src/main/java/org/opensearch/indices/recovery/LocalStorePeerRecoverySourceHandler.java@b9f09249	a stock primary creating and dropping a recovering copy's peer-recovery lease (and RecoverySourceHandler.createRetentionLease)
+src/stock/stock_shards/source_leases_tests.rs	new		tests of a stock primary keeping a recovering copy's peer-recovery lease
+src/stock/stock_shards/translog_wire.rs	new		a stock primary's translog operations in their wire form, shared by recovery and resync
 src/stock/data_plane/search_answer.rs	new		one stock shard search's answer whichever engine ran it: rows and sort values held in the query pool until the context is freed, as a stock shard's QuerySearchResult and FetchSearchResult are kept by its SearchService
 src/stock/stock_shards/schema.rs	new		what a stock copy writes by (mapping, index.codec, index.knn, index.analysis) from its index's metadata in the applied state
 src/stock/stock_shards/schema_tests.rs	new		tests of a stock copy writing by its index's settings

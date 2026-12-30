@@ -26,11 +26,14 @@
 //! own count is not kept, so after deletes a gone copy's lease may expire
 //! sooner than Java's would.
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_engine::engine::LocalShard;
-use oss_stock_engine::seqno::{MissingLeases, RetentionLeases, SafeCommitInfo, TrackerSettings};
+use oss_stock_engine::seqno::{
+    MissingLeases, RetentionLeases, SafeCommitInfo, TrackerError, TrackerSettings,
+};
 use oss_stock_wire::bulk::{
     Concrete, RefreshPolicy, ReplicaCheckpoints, ReplicationHeader, Target,
 };
@@ -48,6 +51,7 @@ use super::lease_state;
 use super::primary_group::Group;
 use super::primary_writes::Report;
 use super::shards::{StockShards, lock};
+use super::slot::Slot;
 
 /// How often a primary syncs its leases.
 pub(super) const SYNC_INTERVAL: Duration = Duration::from_secs(30);
@@ -94,6 +98,16 @@ pub(super) fn tracker_settings(state: &ClusterState, shard: &ShardId) -> Tracker
         file_based_recovery_threshold: threshold,
         ..defaults
     }
+}
+
+/// Why a lease change was not written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum LeaseWrite {
+    /// The copy is not a primary taking operations here: a recovery asks
+    /// again later.
+    Blocked,
+    /// The change, its persisting or its sync failed: why.
+    Failed(String),
 }
 
 /// What a pass sends.
@@ -171,6 +185,22 @@ pub(super) fn pass(
     })
 }
 
+/// The primary phase: the primary's `leases` persisted before any copy
+/// hears of them; whether they were.
+fn persist_primary(held: &mut Slot, shard: &ShardId, leases: RetentionLeases) -> bool {
+    held.leases.take(leases);
+    let Err(e) = lease_state::persist(held, shard) else {
+        return true;
+    };
+    oss_obs::warn!(
+        "stock retention lease sync failed",
+        index = shard.index.name.as_str(),
+        shard = shard.id,
+        why = e.message.as_deref().unwrap_or("")
+    );
+    false
+}
+
 /// The replication fields of a lease sync of `shard`: no active shard
 /// waited for, as Java's lease sync requests ask.
 fn header(shard: &ShardId) -> ReplicationHeader {
@@ -228,16 +258,8 @@ impl StockShards {
             else {
                 return false;
             };
-            // The primary phase: the set persisted before any copy hears.
             // ALLOC: the leases, once a primary's pass.
-            held.leases.take(sync.leases().clone());
-            if let Err(e) = lease_state::persist(&mut held, shard) {
-                oss_obs::warn!(
-                    "stock retention lease sync failed",
-                    index = shard.index.name.as_str(),
-                    shard = shard.id,
-                    why = e.message.as_deref().unwrap_or("")
-                );
+            if !persist_primary(&mut held, shard, sync.leases().clone()) {
                 return false;
             }
             sync
@@ -251,6 +273,58 @@ impl StockShards {
             });
         }
         true
+    }
+
+    /// Changes the leases of the primary of `shard` held in `slot` by
+    /// `change` under a primary operation permit, as Java's
+    /// `RunUnderPrimaryPermit`, then persists and writes them to its
+    /// copies, as the `RetentionLeaseSyncAction` Java's tracker starts on a
+    /// lease added or removed. `change` answers the new set, or none when
+    /// nothing changed.
+    ///
+    /// # Errors
+    ///
+    /// [`LeaseWrite::Blocked`] when the copy is not a primary taking
+    /// operations here (another copy in its slot, relocated or handing
+    /// off), else [`LeaseWrite::Failed`].
+    pub(super) fn change_retention_leases(
+        &self,
+        (shard, slot): (&ShardId, &Arc<Mutex<Slot>>),
+        change: impl FnOnce(&mut Group) -> Result<Option<RetentionLeases>, TrackerError>,
+    ) -> Result<(), LeaseWrite> {
+        let Ok(Some(_permit)) = self.primary_permit(shard) else {
+            return Err(LeaseWrite::Blocked);
+        };
+        if !self.slot(shard).is_some_and(|now| Arc::ptr_eq(&now, slot)) {
+            return Err(LeaseWrite::Blocked);
+        }
+        let leases = {
+            let mut held = lock(slot);
+            let changed = held.with_primary(|_, group| {
+                let leading =
+                    group.is_primary_mode() && !group.is_relocated() && !group.is_handing_off();
+                leading.then(|| change(group))
+            });
+            let Some(Some(changed)) = changed else {
+                return Err(LeaseWrite::Blocked);
+            };
+            match changed {
+                Ok(None) => return Ok(()),
+                // ALLOC: the leases, once a lease change.
+                Ok(Some(leases)) if persist_primary(&mut held, shard, leases.clone()) => leases,
+                Ok(Some(_)) => return Err(LeaseWrite::Failed("not persisted".to_owned())),
+                Err(e) => return Err(LeaseWrite::Failed(e.to_string())),
+            }
+        };
+        let sync = LeaseSync::Write {
+            leases,
+            missing: false,
+        };
+        if self.send_leases(shard, &sync) {
+            Ok(())
+        } else {
+            Err(LeaseWrite::Failed("not synced to the copies".to_owned()))
+        }
     }
 
     /// Sends `sync` to the copies of `shard`; whether the replication

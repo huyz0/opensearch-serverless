@@ -9,7 +9,9 @@ and the Java copy recovers from it: the operations it sends carry the
 leases the replica took, so the Java copy holds the Java primary's leases
 rather than an empty set. Then a primary on the member, its lease period
 set short, renews and syncs its leases every thirty seconds: the Java
-replica's set moves to newer versions with no write.
+replica's set moves to newer versions with no write; the set names the
+Java replica's own peer-recovery lease, which the Rust primary made when
+it recovered it.
 
 Exits 1 on any failure.
 
@@ -108,6 +110,23 @@ def rust_primary():
             f"with no write, holding {seen['ids']}")
 
 
+def rust_source():
+    """The Rust primary that recovered the Java replica gave it a
+    peer-recovery lease of its own: the set both copies hold names both
+    nodes. Runs after `rust_primary`, on its index."""
+    nodes = {k: v["name"] for k, v in rig.call("GET", "/_nodes")["nodes"].items()}
+    java_id = next(k for k, v in nodes.items() if v == rig.JAVA_NODE)
+    want = f"peer_recovery/{java_id}"
+    seen = {}
+
+    def leased():
+        _, version, ids = leases_on(rig.JAVA_NODE, RUST_INDEX) or (None, None, None)
+        seen.update(version=version, ids=ids)
+        return ids is not None and want in ids and len(ids) == 2
+    rig.wait(f"the Java replica's set to hold {want}", leased, 60)
+    return f"the Java replica recovered from the Rust primary holds its own lease: {seen['ids']}"
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--binary", default=str(rig.REPO / "target" / "debug" / "oss-node"))
@@ -118,7 +137,8 @@ def main():
     failed = False
     try:
         rig.wait("the Rust member to join", lambda: rig.RUST in {n["name"] for n in rig.call("GET", "/_nodes")["nodes"].values()}, 120)
-        for name, case in (("leases", lambda: run(root)), ("rust-primary", rust_primary)):
+        cases = (("leases", lambda: run(root)), ("rust-primary", rust_primary), ("rust-source", rust_source))
+        for name, case in cases:
             try:
                 print(f"PASS {name}:", case(), flush=True)
             except (RuntimeError, AssertionError) as e:

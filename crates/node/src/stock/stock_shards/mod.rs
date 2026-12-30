@@ -30,6 +30,7 @@ pub(crate) mod slot;
 mod split;
 mod state_file;
 mod target_actions;
+mod translog_wire;
 mod upkeep;
 
 use std::sync::Arc;
@@ -140,6 +141,8 @@ mod replica_retry_tests;
 mod replica_support;
 #[cfg(test)]
 mod replica_writes_tests;
+#[cfg(test)]
+mod source_leases_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

@@ -426,8 +426,7 @@ fn writes_during_a_recovery_reach_the_copy() {
     assert_eq!(in_sync(&pair), Some(true));
 }
 
-// The leases the operations carried are the primary's, kept and persisted
-// by the copy.
+// The copy keeps and persists the leases the operations carried.
 #[test]
 fn a_recovered_copy_holds_its_primarys_leases() {
     let root = TempDir::new("stock-primary-source-leases");
@@ -444,10 +443,13 @@ fn a_recovered_copy_holds_its_primarys_leases() {
         })
         .unwrap();
     recover(&pair);
+    // The primary's, with the copy's own lease the recovery made.
+    let now = lock(&slot).with_primary(|_, g| g.leases().clone()).unwrap();
+    assert!(now.contains("a-follower") && now.version() > leases.version());
     let replica = pair.replica.slot(&shard()).unwrap();
-    assert_eq!(lock(&replica).leases.current(), &leases);
+    assert_eq!(lock(&replica).leases.current(), &now);
     let persisted = super::lease_state::read(&pair.replica.dir(&shard())).unwrap();
-    assert_eq!(persisted.as_ref(), Some(&leases));
+    assert_eq!(persisted.as_ref(), Some(&now));
 }
 
 // AC-6

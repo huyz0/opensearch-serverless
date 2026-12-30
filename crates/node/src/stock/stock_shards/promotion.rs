@@ -38,9 +38,9 @@ use oss_transport::stream::{Output, TaskId};
 
 use super::super::data_plane::Assigned;
 use super::super::shard_actions::refuse;
-use super::primary_source::wire;
 use super::primary_writes::Report;
 use super::shards::{StockShards, lock};
+use super::translog_wire::wire;
 
 /// `PrimaryReplicaSyncer.DEFAULT_CHUNK_SIZE`: a batch holds operations up
 /// to this many bytes, and at least one.

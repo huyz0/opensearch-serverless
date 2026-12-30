@@ -40,4 +40,4 @@ Behind `serverless.node.stock_shards` (off by default), as every stock copy. No 
 - A missing lease whose write fails is synced in the background on the next pass, where Java tries no more; the safe commit's document count is the copy's live documents now, not the commit's own count (Java's), so after deletes a gone copy's lease may expire sooner.
 - The first pass runs at once after a primary starts leading, where Java's waits one interval and requires the copy started.
 - The interval is Java's fixed thirty seconds: `index.soft_deletes.retention_lease.sync_interval` is a test-only setting in 3.10.0.
-- The recovery source creating and dropping a recovering copy's lease is the next change; until then the tracker's missing-lease pass creates it on the next sync.
+- The recovery source creating and dropping a recovering copy's lease is [stock-recovery-leases](../stock-recovery-leases/SPEC.md).
