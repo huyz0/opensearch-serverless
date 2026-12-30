@@ -24,3 +24,11 @@ A code review (subagent) found one blocking issue, fixed: a vote in an acceptanc
 Bodies, 2026-12-30, on the branch of its PR. `cargo test -p oss-stock-leader`: 32 passed. `cargo llvm-cov`: publication/bodies.rs 100% of lines. `cargo mutants` on src/publication/bodies.rs: 6 mutants, all unviable (none missed).
 
 - AC-12: `the_whole_state_is_written_once_and_reads_back`, `the_diff_is_written_once_and_makes_the_state_of_the_previous_one`, `a_body_past_the_limit_is_refused` in crates/stock-leader/tests/it/bodies.rs.
+
+Joins, 2026-12-30, on the branch of its PR. `cargo test -p oss-stock-leader`: 44 passed. `cargo llvm-cov`: joins/mod.rs and joins/validate.rs 100% of lines. `cargo mutants` on src/joins and src/service.rs: 94 mutants, none missed (missed at first: a known node rejoining unvalidated, an index at exactly 2.0.0, a node with the decommissioned attribute but another value; tests now assert all three).
+
+- AC-13: `a_node_not_leading_fails_every_join`, `new_nodes_are_added_and_known_ones_succeed_as_they_are`, `a_batch_that_adds_nothing_still_publishes_so_the_joiner_finishes_its_join`, `a_known_node_with_new_roles_is_replaced` in crates/stock-leader/tests/it/joins.rs.
+- AC-14: `a_node_at_another_version_is_refused_in_the_java_words`, `a_cluster_with_an_older_node_refuses_a_newer_one_on_the_minimum`, `indices_must_be_readable_by_the_joining_node`, `a_node_with_a_decommissioned_attribute_is_refused_while_decommissioning`, `remote_store_and_remote_publication_nodes_are_refused`, `a_node_clashing_by_address_or_id_is_refused`, `a_node_clashing_with_one_added_earlier_in_the_batch_is_refused` in crates/stock-leader/tests/it/joins.rs.
+- AC-15: `a_joining_manager_fills_in_the_id_of_the_exclusion_naming_it` in crates/stock-leader/tests/it/joins.rs.
+
+A code review (subagent) found two blocking issues, both fixed: the created version was read unmasked, so every real index refused every joiner (now read as the wire id, with tests on a value a Java manager wrote); a batch that added nothing published nothing, where the Java forces a publication so the joiner finishes its join. Minor ones, fixed: refusals carry the Java exception's name; the remote-node test matches the Java's predicates and a state holding a remote node takes no join; the last eligible node of a name fills its exclusion; clashes within a batch are tested.

@@ -1,4 +1,4 @@
-# Stock cluster leader: the task queue, the service that runs it, the publication round
+# Stock cluster leader: the task queue, the service that runs it, the publication round, joins
 
 ## Serves
 
@@ -20,7 +20,16 @@ Slice 2 adds `Publication` (`Publication`, and what `Coordinator.CoordinatorPubl
 
 `Bodies` writes what a round sends (`serializeFullClusterState`, `serializeDiffClusterState`): the `publish_state` request body for each form, no parent task and the deflated payload led by the whole-state flag, made on first use and shared by every node that gets that form; the diff is `ClusterStateDiff::between` the previous state and the new one. A body past the limit, plain or deflated, is refused.
 
-Not changed: anything outside the new crate, the workspace member list and the docs. Not built: joins, checkers, the reconfigurator, bootstrap, wiring into `oss-node`, `_cluster/pending_tasks`, slow-task logging (the host measures a batch).
+Joins add `execute_joins` and `validate_join` (`JoinTaskExecutor.execute` for a manager already elected, and `addBuiltInJoinValidators`):
+
+- Not the elected manager in the state, every join fails `NotClusterManager`.
+- A node already in the state as the same process with the same roles succeeds unvalidated. Any other is checked (the major version barrier once the state is recovered, then the validators) and added, unless a node of another id has its address or a node of its id is another process (`validateAdd`), each refusal in the Java's words and with the Java exception's name (`IllegalStateException`, `IllegalArgumentException`, `NodeDecommissionedException`, which a joiner acts on). Leading, every batch yields a state to publish, changed or not, as the Java forces a publication so a joining node finishes its join and follows this manager.
+- The validators: the node's version must be compatible with the cluster's highest and lowest, which for a cluster this node leads means 3.10.0, the one version the transport accepts; every index must have been created at a version the node reads (not after its own, not before 2.0.0; `index.version.created` holds the masked id, as `Version.id` writes it, and an index without a readable one refuses the join); a node with the decommissioned attribute value may not join while the decommission is draining, in progress or successful. Remote-store nodes (a state and a segment repository attribute) and remote-publication nodes (a state and a routing-table repository attribute) are refused, and so is every join to a state that holds one, as this manager publishes over the transport only and keeps no repository metadata for them. The cluster's lowest and highest versions are taken before the batch: with one accepted version they cannot widen.
+- A cluster-manager-eligible node that joins gives its id to a voting exclusion that named it before it had one (`_absent_`), the last of that name when several join, which changes the metadata.
+
+Electing this node (`becomeClusterManagerAndTrimConflictingNodes`) stays the caretaker's elected state. Auto-expanding replicas and the post-join reroute are the host's, through `oss-stock-allocation`, on the state returned.
+
+Not changed: anything outside the new crate, the workspace member list and the docs. Not built: the join requests' transport side (pending joins, `join/validate` sent to the joiner), checkers, the reconfigurator, bootstrap, wiring into `oss-node`, `_cluster/pending_tasks`, slow-task logging (the host measures a batch).
 
 ## Acceptance criteria
 
@@ -35,6 +44,9 @@ Not changed: anything outside the new crate, the workspace member list and the d
 - AC-10: a refused acceptance, a failed send or a faulty node fails that node; once the rest cannot make a publish quorum every node fails and the round finishes failed; the coordination state's own rules decide acceptances and quorums (a node not elected refuses every acceptance).
 - AC-11: a cancel before the commit fails every node still in the round with the reason and finishes failed, and later answers are ignored; a cancel after the commit ends the round, which finishes when the local node applies, and a node accepting after it still gets the commit; a failed round hands back no votes; a local node that fails to apply fails the round; the local node must be in the published state; target states have the Java's names.
 - AC-12: the whole-state body reads back as a full publication of the state; the diff body reads back as a diff that makes the state of the previous one; each is written once per round and shared; a body past the limit is refused.
+- AC-13: a node not leading fails every join `NotClusterManager`; new nodes are added in order, a node joining twice in a batch is added once, a known node succeeds unvalidated and a known node with new roles is replaced; a batch that adds nothing, even one whose joins were all refused, still yields the unchanged state to publish.
+- AC-14: a node at another version is refused in the Java's words for the major barrier once recovered and for the highest and lowest versions otherwise; an index created after the node's version or before 2.0.0 refuses it, one at 2.0.0 or with no version does not; a node with the decommissioned attribute value is refused while draining, in progress or successful and accepted otherwise; an index without a readable created version refuses it; remote-store and remote-publication nodes are refused, a node with one repository attribute alone is not, and a cluster holding a remote node takes no join; a node clashing by address or by id with a node of the state or one added earlier in the batch is refused with `IllegalArgumentException`, the decommission refusal is `NodeDecommissionedException`.
+- AC-15: a joining cluster-manager-eligible node fills in the id of the exclusion naming it, the last of the name winning, and the metadata is reported changed; a data node of that name changes nothing.
 - AC-7: the crate depends only on stock and core crates at lower layers (`scripts/check-layering.py`), and its line coverage is at least 95%.
 
 ## Test plan
@@ -43,6 +55,7 @@ Not changed: anything outside the new crate, the workspace member list and the d
 - AC-5, AC-6: `crates/stock-leader/tests/it/service.rs`.
 - AC-8 to AC-11: `crates/stock-leader/tests/it/publication.rs`.
 - AC-12: `crates/stock-leader/tests/it/bodies.rs`.
+- AC-13 to AC-15: `crates/stock-leader/tests/it/joins.rs`.
 - AC-7: `scripts/tree-checks.sh`, `scripts/coverage.sh`.
 
 ## S3 request budget

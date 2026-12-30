@@ -14,13 +14,18 @@
 //!
 //! [`Bodies`] writes what a round sends, each form once.
 //!
-//! Not built yet: joins, the followers checker,
+//! [`execute_joins`] adds joining nodes to the state after the built-in
+//! join validators ([`validate_join`]).
+//!
+//! Not built yet: the join requests' transport side, the followers checker,
 //! the lag detector, the reconfigurator, cluster bootstrap.
 
+pub mod joins;
 pub mod publication;
 pub mod service;
 pub mod tasks;
 
+pub use joins::{JoinRefusal, JoinTask, execute_joins, validate_join};
 pub use publication::{
     Bodies, Coordination, Effect, Finished, Form, Publication, SendFailure, TargetState,
 };

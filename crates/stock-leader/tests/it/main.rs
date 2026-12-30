@@ -5,6 +5,8 @@
 
 /// What a round sends: each form written once.
 mod bodies;
+/// Joins: validation, adding nodes, voting exclusions.
+mod joins;
 /// A publication round: forms, commit, completion, failures.
 mod publication;
 /// Nodes, a fake coordination state and helpers for publication rounds.

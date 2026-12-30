@@ -4,9 +4,9 @@ The work of an elected stock cluster manager, so a Rust node can stay the manage
 
 ## Owns
 
-The queue of cluster-state update tasks (`tasks`: priorities, batching by key, time-outs, the pending-tasks listing, a bound on queued tasks) and the service that runs one batch at a time over the current state, patches the versions of the state it produced and hands it to publication (`service`), and one publication round: a diff or the whole state to each node, the commit on a publish quorum, acks, the end, and the bytes it sends, each form written once (`publication`).
+The queue of cluster-state update tasks (`tasks`: priorities, batching by key, time-outs, the pending-tasks listing, a bound on queued tasks) and the service that runs one batch at a time over the current state, patches the versions of the state it produced and hands it to publication (`service`), and one publication round: a diff or the whole state to each node, the commit on a publish quorum, acks, the end, and the bytes it sends, each form written once (`publication`); joins, validated by the built-in join validators and added to the state (`joins`).
 
-Not built yet: joins and their validation, the followers checker, the lag detector, the reconfigurator, cluster bootstrap.
+Not built yet: the join requests' transport side, the followers checker, the lag detector, the reconfigurator, cluster bootstrap.
 
 ## Depends on
 
@@ -14,4 +14,4 @@ Not built yet: joins and their validation, the followers checker, the lag detect
 
 ## Entry points
 
-`src/lib.rs`: `TaskQueue`, `Priority`, `ManagerService`, `TaskExecutors`, `Publication`, `Coordination`, `Bodies`. Tests, one binary `tests/it/`: `tasks.rs` (the queue's order, batching, time-outs and bound), `service.rs` (batches, version patching, publication outcomes, stepping down), `publication.rs` with `rounds.rs` (publication rounds), `bodies.rs` (what a round sends). Spec: [docs/specs/stock-leader](../../docs/specs/stock-leader/SPEC.md).
+`src/lib.rs`: `TaskQueue`, `Priority`, `ManagerService`, `TaskExecutors`, `Publication`, `Coordination`, `Bodies`, `execute_joins`, `validate_join`. Tests, one binary `tests/it/`: `tasks.rs` (the queue's order, batching, time-outs and bound), `service.rs` (batches, version patching, publication outcomes, stepping down), `publication.rs` with `rounds.rs` (publication rounds), `bodies.rs` (what a round sends), `joins.rs` (joins). Spec: [docs/specs/stock-leader](../../docs/specs/stock-leader/SPEC.md).

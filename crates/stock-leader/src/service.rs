@@ -32,6 +32,15 @@ pub enum TaskFailure {
     },
     /// Its executor refused it, with the executor's reason.
     Refused(String),
+    /// Its executor refused it with the exception the Java throws, named
+    /// by its simple class name, so a sender can act on its type
+    /// (`NodeDecommissionedException` stops a joiner's attempts).
+    Exception {
+        /// The Java exception's simple class name.
+        exception: &'static str,
+        /// Its message.
+        message: String,
+    },
 }
 
 /// What an executor made of a batch (`ClusterTasksResult`).
