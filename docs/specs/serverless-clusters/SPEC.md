@@ -128,5 +128,6 @@ None. The map does nothing until slice 2 routes by it, and it does nothing while
 - Every node must run a build that reads tags before a map is set: an older node reading a tagged id finds no view.
 - A continuation sent on carries the client's credentials, which must be valid in both clusters; the guard runs on each.
 - A node without every role (no slot divert) serves a tagged id by its own part, so another cluster's view is answered missing.
-- A point-in-time search through a node that places continuations keeps a copy of its body, at most 1 MiB (the recorded body's bound) and reserved exactly, to send it on; a longer body is refused 413 there.
+- A search naming no index, through a node that places continuations, keeps a copy of its body, at most 1 MiB (the recorded body's bound) and reserved exactly, to send it on; a longer body is not kept and is refused 413 only when its view is another cluster's.
+- The placing parse reads no document: a percolated indexed document stands in as an empty one of version 1. A body whose placing parse fails (a percolate asking another version) is served here, so a search of another cluster's view that asks a version of a percolated document answers 503 to retry instead of being sent.
 - The Java serverless shell reads the same register. It ignores `serverless.*` keys as it does `serverless.stock.*` today, which is to be confirmed when the shell runs beside it.

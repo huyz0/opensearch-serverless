@@ -272,8 +272,6 @@ impl<S: BlobStore + 'static> SearchService<S> {
     }
 }
 
-/// `SearchContextMissingException`: the view does not exist, was released
-/// or expired.
 /// What a search answers when the view it names was placed elsewhere since
 /// the search was placed: nothing was read, so it is retried.
 pub(super) fn placed_since() -> RestError {
@@ -286,6 +284,8 @@ pub(super) fn placed_since() -> RestError {
     )
 }
 
+/// `SearchContextMissingException`: the view does not exist, was released
+/// or expired.
 pub(super) fn missing(id: &str) -> Answer {
     // ALLOC: error path; one box and one message.
     Answer::Search(Box::new(SearchError::request(

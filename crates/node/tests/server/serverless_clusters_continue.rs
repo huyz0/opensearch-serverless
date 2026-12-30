@@ -133,11 +133,41 @@ fn a_continuation_is_served_by_the_cluster_that_holds_its_view() {
     // The meter counts: the owner read its store for the same searches.
     assert!(store_requests(&b) > 0.0);
 
+    // A body kept to send on is at most the recording's bound: one at it is
+    // sent, one past it refused before anything is sent.
+    let max = oss_reader::dsl::MAX_RECORDED_BYTES;
+    let padded = |len: usize| format!("{body}{}", " ".repeat(len - body.len()));
+    let (status, text) = send(&a, "POST", "/_search", Some(&padded(max)));
+    assert_eq!(status, 200, "{text}");
+    let (status, _) = send(&a, "POST", "/_search", Some(&padded(max + 1)));
+    assert_eq!(status, 413);
+
     // Cleared through a, in b.
     let clear = format!(r#"{{"scroll_id":"{scroll}"}}"#);
     let (status, text) = send(&a, "DELETE", "/_search/scroll", Some(&clear));
     assert_eq!(status, 200, "{text}");
     assert!(text.contains(r#""num_freed":1"#), "{text}");
+
+    // A second view released through a by its path, a stray body dropped.
+    let (status, text) = send(
+        &a,
+        "POST",
+        "/globex_x/_search/point_in_time?keep_alive=1m",
+        None,
+    );
+    assert_eq!(status, 200, "{text}");
+    let second = json(&text)["pit_id"].as_str().expect("id").to_owned();
+    let (status, text) = send(
+        &a,
+        "DELETE",
+        &format!("/_search/point_in_time/{second}"),
+        Some("{}"),
+    );
+    assert_eq!(status, 200, "{text}");
+    assert!(text.contains(r#""successful":true"#), "{text}");
+    let gone = format!(r#"{{"pit":{{"id":"{second}"}}}}"#);
+    let (status, text) = send(&b, "POST", "/_search", Some(&gone));
+    assert_eq!(status, 404, "{text}");
 
     // Released through a by a body, and then not found by its path.
     let (status, text) = send(
@@ -282,4 +312,56 @@ fn a_secured_search_of_a_view_is_placed_before_its_view_is_read() {
     assert_eq!(status, 503, "{text}");
     let (status, text) = search(&format!("{own}.z"));
     assert_eq!(status, 404, "{text}");
+}
+
+// AC-16
+#[test]
+fn a_view_search_percolating_an_indexed_document_is_placed_and_served() {
+    let (dir_a, dir_b) = (TempDir::new("percolate-a"), TempDir::new("percolate-b"));
+    let (a, b) = (boot(dir_a.path(), "na"), boot(dir_b.path(), "nb"));
+    let origins = format!("a=http://{},b=http://{}", a.addr(), b.addr());
+    // globex -> 12846 (b).
+    let slots = "1;_;0-8000=a;8001-16383=b";
+    map(&a, "a", &origins, slots);
+    map(&b, "b", &origins, slots);
+    let mapping =
+        r#"{"mappings":{"properties":{"query":{"type":"percolator"},"msg":{"type":"text"}}}}"#;
+    let (status, text) = send(&b, "PUT", "/globex_q", Some(mapping));
+    assert_eq!(status, 200, "{text}");
+    for (id, doc) in [
+        ("q1", r#"{"query":{"match":{"msg":"hello"}}}"#),
+        ("d1", r#"{"msg":"hello there"}"#),
+        ("d1", r#"{"msg":"hello again"}"#),
+    ] {
+        let (status, text) = send(
+            &b,
+            "PUT",
+            &format!("/globex_q/_doc/{id}?refresh=true"),
+            Some(doc),
+        );
+        assert!(status == 200 || status == 201, "{status} {text}");
+    }
+    let (status, text) = send(
+        &a,
+        "POST",
+        "/globex_q/_search/point_in_time?keep_alive=1m",
+        None,
+    );
+    assert_eq!(status, 200, "{text}");
+    let pit = json(&text)["pit_id"].as_str().expect("id").to_owned();
+    assert!(pit.ends_with(".b"), "{pit}");
+    let found = |node: &oss_node::boot::Node, version: &str| {
+        let body = format!(
+            r#"{{"pit":{{"id":"{pit}"}},"query":{{"percolate":{{"field":"query","index":"globex_q","id":"d1"{version}}}}}}}"#
+        );
+        let (status, text) = send(node, "POST", "/_search", Some(&body));
+        assert_eq!(status, 200, "{text}");
+        assert!(text.contains(r#""_id":"q1""#), "{text}");
+    };
+    // Through the sender the indexed document is placed with a stand-in and
+    // read by the owner; at the owner, too.
+    found(&a, "");
+    found(&b, "");
+    // A version the stand-in does not have: the owner's own parse answers.
+    found(&b, r#","version":2"#);
 }

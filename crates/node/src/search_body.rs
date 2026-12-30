@@ -19,21 +19,24 @@ const MAX_KEPT_BYTES: usize = MAX_RECORDED_BYTES;
 
 /// The body streamed through the recorder, its growth reserved first.
 pub(super) fn record_body(req: &mut Request<'_>) -> Result<Recorder, Answer> {
-    record_body_kept(req, None)
+    record_body_kept(req, None).map(|(rec, _)| rec)
 }
 
 /// [`record_body`], the raw bytes also copied to `kept` when there is one,
 /// each chunk's copy reserved first: a search of a point in time another
-/// serverless cluster holds is sent there as it came.
+/// serverless cluster holds is sent there as it came. A body longer than
+/// [`MAX_KEPT_BYTES`] is not kept: the copy is dropped and its reservation
+/// given back, and `true` says so.
 pub(super) fn record_body_kept(
     req: &mut Request<'_>,
     mut kept: Option<&mut Vec<u8>>,
-) -> Result<Recorder, Answer> {
+) -> Result<(Recorder, bool), Answer> {
     let mut rec = Recorder::new(MAX_RECORDED_BYTES);
     let mut tokenizer = source::tokenizer();
     let body = req.body();
     // What the copy holds reserved, apart from the recording's share.
     let mut copied: usize = 0;
+    let mut over = false;
     loop {
         // What the recording may grow to is reserved before it grows.
         let left = body
@@ -47,12 +50,13 @@ pub(super) fn record_body_kept(
         if more > 0 {
             body.reserve(more).map_err(Answer::Rest)?;
         }
-        if kept.is_some() {
+        let copying = kept.is_some() && !over;
+        if copying {
             // The copy's growth: at most one chunk, the rest given back.
             body.reserve(chunk).map_err(Answer::Rest)?;
         }
         let Some(read) = body.next_chunk().map_err(Answer::Rest)? else {
-            if kept.is_some() {
+            if copying {
                 body.release(chunk);
             }
             break;
@@ -60,9 +64,13 @@ pub(super) fn record_body_kept(
         super::insights::note_body(read);
         tokenizer.feed(read, &mut rec).map_err(bad_request)?;
         let n = read.len();
-        if let Some(kept) = kept.as_deref_mut() {
+        if let Some(kept) = kept.as_deref_mut().filter(|_| copying) {
             if copied.saturating_add(n) > MAX_KEPT_BYTES {
-                return Err(Answer::Rest(RestError::too_large()));
+                *kept = Vec::new();
+                body.release(copied.saturating_add(chunk));
+                copied = 0;
+                over = true;
+                continue;
             }
             // ALLOC: a copy of the body, at most MAX_KEPT_BYTES, its exact
             // growth reserved above.
@@ -74,7 +82,7 @@ pub(super) fn record_body_kept(
         }
     }
     tokenizer.finish(&mut rec).map_err(bad_request)?;
-    Ok(rec)
+    Ok((rec, over))
 }
 
 /// The body, streamed through the recorder, and the URL parameters; its
@@ -194,6 +202,9 @@ pub(super) enum Docs<'a> {
     Refused(&'static str),
     /// Parse a request that will be rejected without reading any documents.
     SyntaxOnly,
+    /// Parse a request only to place it: no document is read, and an indexed
+    /// document a query percolates reads as an empty one.
+    Placing,
 }
 
 impl<S: BlobStore + 'static> super::SearchService<S> {
@@ -252,7 +263,7 @@ impl ParseHost for SearchHost<'_, '_> {
     ) -> Result<Option<Vec<u8>>, DslError> {
         let docs = match self.docs {
             Docs::Read(docs) => docs,
-            Docs::SyntaxOnly => return Ok(None),
+            Docs::SyntaxOnly | Docs::Placing => return Ok(None),
             Docs::Refused(what) => return Err(DslError::unsupported(what)),
         };
         docs.source(index, id, routing).map_err(|e| {
@@ -273,6 +284,8 @@ impl ParseHost for SearchHost<'_, '_> {
         let docs = match self.docs {
             Docs::Read(docs) => docs,
             Docs::SyntaxOnly => return Ok(None),
+            // ALLOC: two bytes, only while a search is placed.
+            Docs::Placing => return Ok(Some((b"{}".to_vec(), 1))),
             Docs::Refused(_) => {
                 return Err(DslError::unsupported(
                     "percolating an indexed document here",
@@ -308,20 +321,33 @@ impl<S: BlobStore + 'static> super::SearchService<S> {
         use crate::route_util::continuation::{Placed, place_or_send};
         // ALLOC: the body's copy, grown and reserved as it is read.
         let mut raw = Vec::new();
-        let rec = record_body_kept(req, Some(&mut raw))?;
+        let (rec, over) = record_body_kept(req, Some(&mut raw))?;
         let copied = raw.len();
-        let probe = parse_recorded_source(req, &rec, None, Docs::SyntaxOnly)?;
-        let placed = match probe.pit.as_ref() {
-            Some(pit) => place_or_send(req, resp, &pit.id, raw).map_err(Answer::Rest)?,
-            None => Placed::Here(""),
+        // A body that does not parse to place it (a lookup's version asked
+        // of the empty stand-in, say) is served here, where its parse
+        // answers for it.
+        let id = parse_recorded_source(req, &rec, None, Docs::Placing)
+            .ok()
+            .and_then(|probe| probe.pit)
+            .map(|pit| pit.id);
+        let Some(id) = id else {
+            req.body().release(copied);
+            return Ok(Some(rec));
+        };
+        let (_, tag) = oss_format::split_view_tag(&id);
+        let placed = if over
+            && req.continued(tag).map_err(Answer::Rest)? == oss_rest::Continued::Elsewhere
+        {
+            // Too long to have been kept, so it cannot be sent on.
+            return Err(Answer::Rest(RestError::too_large()));
+        } else {
+            place_or_send(req, resp, &id, raw).map_err(Answer::Rest)?
         };
         req.body().release(copied);
         match placed {
             Placed::Here(_) => Ok(Some(rec)),
             Placed::Sent => Ok(None),
-            Placed::Missing => Err(super::frozen::missing(
-                probe.pit.as_ref().map_or("", |pit| pit.id.as_str()),
-            )),
+            Placed::Missing => Err(super::frozen::missing(&id)),
         }
     }
 }
