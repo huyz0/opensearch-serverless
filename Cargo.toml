@@ -32,6 +32,7 @@ members = [
     "crates/stock-cluster-state",
     "crates/stock-coordination",
     "crates/stock-manager",
+    "crates/stock-leader",
     "crates/transport",
     "crates/stock-wire",
     "crates/coordinator",

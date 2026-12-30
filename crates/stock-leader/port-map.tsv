@@ -1,0 +1,4 @@
+rust_path	kind	java_source	note
+src/lib.rs	new		crate root: module list and re-exports
+src/tasks.rs	port	server/src/main/java/org/opensearch/cluster/service/TaskBatcher.java@3.10.0	batching by key over the prioritized executor (PrioritizedOpenSearchThreadPoolExecutor), Priority.java, PendingClusterTask; a batch removes every run of its key (Java skips them later and lists them), the queue is bounded
+src/service.rs	port	server/src/main/java/org/opensearch/cluster/service/ClusterManagerService.java@3.10.0	runTasks, patchVersions, ClusterTasksResult; publication outcome as FailedToCommitClusterStateException for the tasks taken only; step-down fails the queue at once; no executor runs off the manager yet (runOnlyOnClusterManager false comes with joins)
