@@ -64,7 +64,7 @@ jobs:
           JOB: ${{ matrix.job }}
         run: |
           case "$JOB" in
-            coverage)       scripts/coverage.sh --locked --fail-under-lines 95 ;;
+            coverage)       scripts/coverage-lane.sh ;;
             slow-tests)     scripts/slow-tests.sh ;;
             k8s-membership) scripts/k8s-membership.sh ;;
             # The prebuilt cargo-fuzz defaults to its own musl target, which
@@ -89,6 +89,15 @@ jobs:
                             CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
                             cargo clippy --locked --workspace --all-targets --all-features --target aarch64-unknown-linux-gnu -- -D warnings ;;
           esac
+      # Line-level misses for whoever raises coverage, kept a week.
+      - name: keep the coverage report
+        if: always() && matrix.job == 'coverage'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: target/coverage
+          retention-days: 7
+          if-no-files-found: ignore
       - name: keep the fuzz reproducer
         if: failure() && matrix.job == 'fuzz'
         uses: actions/upload-artifact@v4

@@ -1,0 +1,103 @@
+# Line coverage on main twice a day between nightlies (docs/ci.md), so a slip
+# under the floors is named within hours, with the PRs merged since the last
+# measured commit. Skipped when no crate changed since that commit. A red run
+# opens (or comments on) the issue titled "coverage".
+name: coverage
+
+on:
+  schedule:
+    - cron: "17 11 * * *"
+    - cron: "17 19 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: coverage
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+  actions: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  LUCENE_RUST_DATA_CACHE: /home/runner/.cache/lucene-rust-data
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # The last commit measured: this workflow's or the nightly's last
+      # finished run on main.
+      - name: anything to measure
+        id: since
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          last=""
+          for wf in coverage.yml nightly.yml; do
+            sha=$(gh api "repos/$REPO/actions/workflows/$wf/runs?branch=main&status=completed&per_page=1" --jq '.workflow_runs[0].head_sha // empty' || true)
+            if [ -n "$sha" ] && git cat-file -e "$sha" 2>/dev/null; then
+              if [ -z "$last" ] || git merge-base --is-ancestor "$last" "$sha"; then last=$sha; fi
+            fi
+          done
+          echo "last=$last" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = schedule ] && [ -n "$last" ] && git diff --quiet "$last" HEAD -- crates plugins Cargo.lock; then
+            echo "no crate changed since $last"; echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: reclaim unused preinstalled toolchains
+        if: steps.since.outputs.run == 'true'
+        run: |
+          sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
+          df -h "$GITHUB_WORKSPACE"
+      - if: steps.since.outputs.run == 'true'
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        if: steps.since.outputs.run == 'true'
+        with:
+          key: coverage
+      - uses: actions/cache@v4
+        if: steps.since.outputs.run == 'true'
+        with:
+          path: ~/.cache/lucene-rust-data
+          key: lucene-rust-data-${{ hashFiles('Cargo.lock') }}
+          restore-keys: lucene-rust-data-
+      - uses: taiki-e/install-action@v2
+        if: steps.since.outputs.run == 'true'
+        with:
+          tool: cargo-llvm-cov,cargo-nextest
+      - name: run
+        if: steps.since.outputs.run == 'true'
+        run: scripts/coverage-lane.sh
+      - name: keep the coverage report
+        if: always() && steps.since.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: target/coverage
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: report failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LAST: ${{ steps.since.outputs.last }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          merged=""
+          if [ -n "$LAST" ]; then merged=$(git log --format='- %s' "$LAST..HEAD" -- crates plugins Cargo.lock | head -40); fi
+          body=$(printf 'Coverage failed on main: %s\n\nMerged since %s:\n%s\n' "$URL" "${LAST:-the last run}" "${merged:-(none found)}")
+          n=$(gh issue list --state open --search '"coverage" in:title' --json number,title --jq '.[] | select(.title == "coverage") | .number' | head -1)
+          if [ -n "$n" ]; then gh issue comment "$n" --body "$body"
+          else gh issue create --title coverage --body "$body"; fi
