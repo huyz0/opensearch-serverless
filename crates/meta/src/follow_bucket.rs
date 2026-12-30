@@ -147,8 +147,10 @@ impl FollowCopy {
     }
 }
 
-/// The first 128 bits of the SHA-256 of a leader commit's bytes.
-pub(crate) fn digest(commit: &[u8]) -> [u8; 16] {
+/// The first 128 bits of the SHA-256 of a leader commit's bytes: what a
+/// step remembers of it, and what a follower node tells a leader poller.
+#[must_use]
+pub fn digest(commit: &[u8]) -> [u8; 16] {
     use sha2::{Digest, Sha256};
     let full = Sha256::digest(commit);
     let mut out = [0u8; 16];
@@ -158,8 +160,7 @@ pub(crate) fn digest(commit: &[u8]) -> [u8; 16] {
 
 /// Why a step from a bucket member stops: the bucket's manifest no longer
 /// names the leader as its member.
-pub(crate) const NOT_A_MEMBER: &str =
-    "the leader index is not a member of the bucket it was followed in";
+pub const NOT_A_MEMBER: &str = "the leader index is not a member of the bucket it was followed in";
 
 /// A member of a shared bucket is one shard, shard 0, as the reader reads it.
 pub(crate) fn one_shard(shard: u32) -> Result<(), RestoreError> {

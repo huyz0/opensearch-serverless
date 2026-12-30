@@ -10,6 +10,8 @@
 //! follows, and [`step`] for a step.
 
 mod held;
+mod poller;
+mod pull;
 mod registry;
 mod settle;
 mod step;
@@ -88,6 +90,8 @@ pub(crate) struct Stream {
     /// Each remote's store and base, with the settings snapshot it was
     /// resolved from: resolved again once the snapshot changes.
     leaders: Mutex<HashMap<String, Leader>>,
+    /// The leader buckets this node answers other nodes' asks for.
+    polled: poller::Polled,
 }
 
 /// A resolved remote.
@@ -135,6 +139,17 @@ pub(super) fn start(service: &Arc<ReplicationService>) {
         .role
         .migration_nudges()
         .set_follow(Box::new(move |follower: &str| told.nudged(follower)));
+    let asked = Arc::downgrade(service);
+    service
+        .role
+        .migration_nudges()
+        .set_leader_poll(Box::new(move |ask| match asked.upgrade() {
+            Some(service) => service.leader_poll(ask),
+            None => oss_transport::actions::leader_poll::LeaderPollResponse::ReadYourself(
+                // ALLOC: one reason an answer, once the service is gone.
+                "replication is not running on the poller".to_owned(),
+            ),
+        }));
     if let Some(fleet) = &service.fleet {
         let watched = Arc::downgrade(&stream);
         // Told only when the live processes change, not at each renewal.

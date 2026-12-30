@@ -15,10 +15,10 @@ use oss_node::boot::{Node, NodeConfig, start};
 
 use crate::replication_follow::{call, json, start_follow, wait_count, wait_status};
 
-const BUCKET: &str = "replbucket";
+pub(crate) const BUCKET: &str = "replbucket";
 
 /// A node on `server` under `base`, with buckets on for a leader.
-fn boot(server: &S3Server, base: &str, buckets: bool) -> Node {
+pub(crate) fn boot(server: &S3Server, base: &str, buckets: bool) -> Node {
     let endpoint = server.endpoint();
     let config = NodeConfig::from_lookup(|key| {
         Some(
@@ -44,7 +44,7 @@ fn boot(server: &S3Server, base: &str, buckets: bool) -> Node {
 }
 
 /// Writes documents `from..to` into `index` and flushes it.
-fn index_docs(node: &Node, index: &str, from: u32, to: u32) {
+pub(crate) fn index_docs(node: &Node, index: &str, from: u32, to: u32) {
     let mut bulk = String::new();
     for n in from..to {
         bulk.push_str(&format!(
@@ -58,7 +58,7 @@ fn index_docs(node: &Node, index: &str, from: u32, to: u32) {
 }
 
 /// The bucket `index` is a member of, from its descriptor in `store`.
-fn bucket_of(store: &Emulator, index: &str) -> String {
+pub(crate) fn bucket_of(store: &Emulator, index: &str) -> String {
     use oss_blob::BlobStore;
     let key = oss_format::descriptor_key("lead/", index).expect("key");
     let mut buf = vec![0u8; 1 << 16];
@@ -75,7 +75,7 @@ fn bucket_of(store: &Emulator, index: &str) -> String {
 }
 
 /// Waits until `index` counts `want`, for at most `within`.
-fn wait_count_within(node: &Node, index: &str, want: u64, within: Duration) {
+pub(crate) fn wait_count_within(node: &Node, index: &str, want: u64, within: Duration) {
     let started = Instant::now();
     loop {
         let r = call(node, "GET", &format!("/{index}/_count"), None);
@@ -88,7 +88,7 @@ fn wait_count_within(node: &Node, index: &str, want: u64, within: Duration) {
 }
 
 /// GETs of the leader's bucket manifests so far.
-fn bucket_reads(store: &Emulator) -> u64 {
+pub(crate) fn bucket_reads(store: &Emulator) -> u64 {
     store.requests_under(S3Op::Get, "lead/buckets/")
 }
 
@@ -196,7 +196,7 @@ fn followers_of_one_leader_bucket_share_a_read_a_round() {
 }
 
 /// The uuid of leader index `index`, from its descriptor in `store`.
-fn uuid_of(store: &Emulator, index: &str) -> String {
+pub(crate) fn uuid_of(store: &Emulator, index: &str) -> String {
     use oss_blob::BlobStore;
     let key = oss_format::descriptor_key("lead/", index).expect("key");
     let mut buf = vec![0u8; 1 << 16];

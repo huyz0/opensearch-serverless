@@ -11,9 +11,8 @@ use std::sync::Arc;
 use oss_cluster::placement::{ShardKey, owner, takes_shards};
 use oss_format::NodeLease;
 use oss_rest::Exception;
-use oss_transport::actions::placement::{HandedResponse, PrepareRequest, PrepareResponse};
+use oss_transport::actions::placement::HandedResponse;
 use oss_transport::actions::read::GetRequest;
-use oss_transport::actions::tail::ShardRef;
 use oss_transport::actions::write::BulkRequest;
 use oss_transport::client::CallError;
 use oss_writer::bulk::{IndexInfo, ItemResult, Owner, Planned, Purpose};
@@ -263,6 +262,17 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
         self.ask_nudge(node, oss_transport::actions::migrate::ADOPT_ACTION, id)
     }
 
+    fn leader_poll_remote(
+        &self,
+        node: &str,
+        ask: &oss_transport::actions::leader_poll::LeaderPollRequest,
+    ) -> Result<oss_transport::actions::leader_poll::LeaderPollResponse, String> {
+        self.send
+            .leader_poll(node, ask)
+            // ALLOC: error path; one message.
+            .map_err(|e| format!("[{node}] could not be asked: {e:?}"))
+    }
+
     fn follow_nudge_remote(&self, node: &str, follower: &str) -> Result<bool, String> {
         self.ask_nudge(
             node,
@@ -280,38 +290,13 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
         generation: i64,
         readers: Vec<String>,
     ) -> PrepareOutcome {
-        let Ok(number) = i32::try_from(shard) else {
-            return PrepareOutcome::Failed("a shard number past the wire's range".to_owned());
-        };
-        let request = PrepareRequest {
-            parent: oss_transport::stream::TaskId::default(),
-            shard: ShardRef {
-                // ALLOC: one request's strings.
-                index_name: index_name.to_owned(),
-                index_uuid: index_uuid.to_owned(),
-                shard: number,
-            },
-            // ALLOC: as above.
-            from: self.self_id.clone(),
-            term,
-            generation,
-            readers: crate::prepare_handler::readers_to_carry(readers, node, &self.self_id),
-        };
-        match self.send.prepare(node, &request) {
-            Ok(PrepareResponse {
-                ephemeral_id: Some(id),
-                refused: None,
-            }) => PrepareOutcome::Ready(id),
-            Ok(PrepareResponse { refused, .. }) => PrepareOutcome::Refused(
-                // ALLOC: error path; one message.
-                refused.unwrap_or_else(|| "the node did not prepare the shard".to_owned()),
-            ),
-            Err(ForwardError::Failed(CallError::Remote(e))) if e.is_action_not_found() => {
-                PrepareOutcome::Unsupported
-            }
-            // ALLOC: error path; one message.
-            Err(e) => PrepareOutcome::Failed(format!("{e:?}")),
-        }
+        self.ask_prepare(
+            node,
+            (index_name, index_uuid),
+            shard,
+            (term, generation),
+            readers,
+        )
     }
 
     fn handed_remote(

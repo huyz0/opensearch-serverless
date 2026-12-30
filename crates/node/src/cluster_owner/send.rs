@@ -1,5 +1,6 @@
 //! The call a forward makes to a shard's owner, and the transport's.
 
+use oss_transport::actions::leader_poll::{LeaderPollRequest, LeaderPollResponse};
 use oss_transport::actions::migrate::{
     CountRequest, CountResponse, IdsRequest, IdsResponse, NudgeRequest, NudgeResponse,
 };
@@ -92,6 +93,20 @@ pub trait BulkSend: Send + Sync {
     ) -> Result<NudgeResponse, ForwardError> {
         Err(ForwardError::NoPeer)
     }
+
+    /// Asks node `node_id`, a leader bucket's poller, for the members that
+    /// moved. A sender with no transport asks no one.
+    ///
+    /// # Errors
+    ///
+    /// [`ForwardError`]: nothing sent, the node gone, or the call failed.
+    fn leader_poll(
+        &self,
+        _node_id: &str,
+        _request: &LeaderPollRequest,
+    ) -> Result<LeaderPollResponse, ForwardError> {
+        Err(ForwardError::NoPeer)
+    }
 }
 
 impl<L: Leases> BulkSend for BulkForwarder<L> {
@@ -140,5 +155,13 @@ impl<L: Leases> BulkSend for BulkForwarder<L> {
         request: &NudgeRequest,
     ) -> Result<NudgeResponse, ForwardError> {
         BulkForwarder::nudge(self, node_id, action, request)
+    }
+
+    fn leader_poll(
+        &self,
+        node_id: &str,
+        request: &LeaderPollRequest,
+    ) -> Result<LeaderPollResponse, ForwardError> {
+        BulkForwarder::leader_poll(self, node_id, request)
     }
 }

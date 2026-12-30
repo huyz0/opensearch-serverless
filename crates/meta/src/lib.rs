@@ -115,7 +115,7 @@ pub use doc_cache::{DEFAULT_DOC_CACHE_BYTES, DocSetCache, DocSnapshot};
 pub use doc_set::{DocSet, Put, Token};
 pub use error::MetaError;
 pub use follow_apply::{FollowCopy, Followed, Seen, ShardAt};
-pub use follow_bucket::LeaderBucket;
+pub use follow_bucket::{LeaderBucket, NOT_A_MEMBER, digest as commit_digest};
 pub use grow_buf::{Grow, GrowBuf};
 pub use lifecycle::{
     DEFAULT_RECLAIM_DELAY_MILLIS, Deleted, HeadAt, IndexLifecycle, Purged, ReclaimQueue,

@@ -10,6 +10,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use oss_cluster::{EarlyRevoke, LeaseClock, Verdict};
+use oss_transport::actions::leader_poll::{
+    LEADER_POLL_ACTION, LeaderPollRequest, LeaderPollResponse,
+};
 use oss_transport::actions::migrate::{
     COUNT_ACTION, CountRequest, CountResponse, IDS_ACTION, IdsRequest, IdsResponse, NudgeRequest,
     NudgeResponse,
@@ -118,6 +121,10 @@ const PREPARE_HINT_BYTES: usize = 256;
 /// The size a migration's count request is expected to stay within: the
 /// shard's index name and uuid, and a flag.
 const COUNT_HINT_BYTES: usize = 256;
+
+/// The size a leader poll is expected to stay within: a bucket's members,
+/// each a uuid and a digest.
+const LEADER_POLL_HINT_BYTES: usize = 4_096;
 
 thread_local! {
     static CAP: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
@@ -380,6 +387,31 @@ impl<L: Leases> BulkForwarder<L> {
             |out| request.write(out),
         )?;
         NudgeResponse::read(&mut Input::new(answer.message())).map_err(|_| ForwardError::BadAnswer)
+    }
+
+    /// Asks node `node_id`, the poller of a leader bucket, for the members
+    /// that moved.
+    ///
+    /// # Errors
+    ///
+    /// [`ForwardError`]: nothing sent, the node gone, or the call failed.
+    pub fn leader_poll(
+        &self,
+        node_id: &str,
+        request: &LeaderPollRequest,
+    ) -> Result<LeaderPollResponse, ForwardError> {
+        let (lease, address) = owner_of(&self.leases, node_id)?;
+        let answer = signed_call(
+            &self.client,
+            &self.auth,
+            LEADER_POLL_ACTION,
+            (&lease, address),
+            self.timeout,
+            LEADER_POLL_HINT_BYTES,
+            |out| request.write(out),
+        )?;
+        LeaderPollResponse::read(&mut Input::new(answer.message()))
+            .map_err(|_| ForwardError::BadAnswer)
     }
 }
 

@@ -1,9 +1,11 @@
 //! Distinguishes failed refresh work from an owner that could not serve it,
-//! and asks an owner for a migration's count.
+//! asks an owner for a migration's count, and asks a node to prepare a
+//! shard for a hand-over.
 
 use oss_transport::actions::migrate::{
     CountRequest, CountResponse, IdsRequest, IdsResponse, PageDoc,
 };
+use oss_transport::actions::placement::{PrepareRequest, PrepareResponse};
 use oss_transport::actions::tail::ShardRef;
 use oss_transport::actions::write::BulkRequest;
 use oss_transport::client::CallError;
@@ -11,7 +13,7 @@ use oss_writer::bulk::IndexInfo;
 
 use crate::forward::ForwardError;
 use crate::push_link::Leases;
-use crate::writer::RefreshFailure;
+use crate::writer::{PrepareOutcome, RefreshFailure};
 
 use super::{BulkSend, ClusterRoutes, IndexSource, NOT_OWNER_MARK};
 
@@ -142,5 +144,51 @@ fn transport_failure(error: ForwardError) -> RefreshFailure {
         RefreshFailure::Unavailable(reason)
     } else {
         RefreshFailure::Failed(reason)
+    }
+}
+
+impl<S: IndexSource, L: Leases, B: BulkSend> ClusterRoutes<S, L, B> {
+    /// Asks `node` to prepare `shard` for this node's hand-over at `term`
+    /// and `generation`, carrying `readers`.
+    pub(super) fn ask_prepare(
+        &self,
+        node: &str,
+        (index_name, index_uuid): (&str, &str),
+        shard: u32,
+        (term, generation): (i64, i64),
+        readers: Vec<String>,
+    ) -> PrepareOutcome {
+        let Ok(number) = i32::try_from(shard) else {
+            return PrepareOutcome::Failed("a shard number past the wire's range".to_owned());
+        };
+        let request = PrepareRequest {
+            parent: oss_transport::stream::TaskId::default(),
+            shard: ShardRef {
+                // ALLOC: one request's strings.
+                index_name: index_name.to_owned(),
+                index_uuid: index_uuid.to_owned(),
+                shard: number,
+            },
+            // ALLOC: as above.
+            from: self.self_id.clone(),
+            term,
+            generation,
+            readers: crate::prepare_handler::readers_to_carry(readers, node, &self.self_id),
+        };
+        match self.send.prepare(node, &request) {
+            Ok(PrepareResponse {
+                ephemeral_id: Some(id),
+                refused: None,
+            }) => PrepareOutcome::Ready(id),
+            Ok(PrepareResponse { refused, .. }) => PrepareOutcome::Refused(
+                // ALLOC: error path; one message.
+                refused.unwrap_or_else(|| "the node did not prepare the shard".to_owned()),
+            ),
+            Err(ForwardError::Failed(CallError::Remote(e))) if e.is_action_not_found() => {
+                PrepareOutcome::Unsupported
+            }
+            // ALLOC: error path; one message.
+            Err(e) => PrepareOutcome::Failed(format!("{e:?}")),
+        }
     }
 }
