@@ -224,3 +224,21 @@ fn a_decider_answers_always_for_what_it_does_not_judge() {
         Decision::Multi(Vec::new())
     );
 }
+
+#[test]
+fn same_host_takes_only_true_or_false() {
+    let state = decided("no_settings");
+    let nodes = RoutingNodes::new(&state, &DelayClock::new(), 0).unwrap();
+    let unassigned = copy(&state, 2);
+    let n4 = nodes.node("n4").unwrap();
+    for (value, ok) in [("true", true), ("false", true), ("TRUE", false)] {
+        let mut settings = oss_stock_cluster_state::wire::settings::Settings::default();
+        settings.0.insert(
+            "cluster.routing.allocation.same_shard.host".into(),
+            SettingValue::String(value.into()),
+        );
+        let round = RoutingAllocation::new(&nodes, &state, &settings, 0);
+        let answer = same_shard::SameShard.can_allocate_on(&unassigned, n4, &round);
+        assert_eq!(answer.is_ok(), ok, "{value}");
+    }
+}

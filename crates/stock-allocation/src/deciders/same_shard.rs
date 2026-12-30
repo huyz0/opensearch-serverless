@@ -8,6 +8,7 @@
 use oss_transport::node::DiscoveryNode;
 
 use super::{Answer, Decider};
+use crate::AllocationError;
 use crate::allocation::RoutingAllocation;
 use crate::copy::Copy;
 use crate::decision::Kind;
@@ -47,10 +48,18 @@ impl Decider for SameShard {
                 });
             }
         }
-        let same_host = round
-            .settings()
-            .get(SAME_HOST)
-            .is_some_and(|v| v.eq_ignore_ascii_case("true"));
+        let same_host = match round.settings().get(SAME_HOST) {
+            None | Some("false") => false,
+            Some("true") => true,
+            Some(v) => {
+                return Err(AllocationError::Setting {
+                    key: SAME_HOST.to_owned(),
+                    message: format!(
+                        "Failed to parse value [{v}] as only [true] or [false] are allowed."
+                    ),
+                });
+            }
+        };
         if !same_host {
             return Ok(round.decision(Kind::Yes, NAME, || {
                 "this node does not hold a copy of this shard".to_owned()
