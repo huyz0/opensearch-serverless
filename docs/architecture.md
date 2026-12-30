@@ -113,6 +113,8 @@ graph TD
     oss-shard-engine --> oss-ext
     oss-state --> oss-blob
     oss-stock-allocation --> oss-stock-cluster-state
+    oss-stock-allocation --> oss-stock-coordination
+    oss-stock-allocation --> oss-stock-wire
     oss-stock-allocation --> oss-transport
     oss-stock-cluster-state --> oss-transport
     oss-stock-coordination --> oss-transport
