@@ -9,21 +9,30 @@
 //! mode.
 
 pub mod awareness;
+pub mod cluster_rebalance;
 mod composite;
+pub mod concurrent_rebalance;
 pub mod concurrent_recoveries;
+pub mod deployment;
 pub mod enable;
 pub mod filter;
 pub mod max_retry;
 pub mod node_filters;
+pub mod node_load;
 pub mod node_version;
+mod pool;
 pub mod rebalance_only_when_active;
+pub mod remote_store_migration;
 pub mod replica_after_primary;
 pub mod resize;
 pub mod restore_in_progress;
 pub mod same_shard;
 pub mod search_replica;
 mod setting;
+pub mod shards_limit;
 pub mod snapshot_in_progress;
+pub mod target_pool;
+pub mod throttling;
 
 use oss_stock_cluster_state::metadata::index::IndexMetadata;
 use oss_transport::node::DiscoveryNode;
@@ -137,7 +146,7 @@ pub trait Decider: Send + Sync {
     }
 }
 
-/// The deciders ported so far, in `ClusterModule`'s order; each reads its
+/// `ClusterModule`'s deciders in its order, but for the disk thresholds; each reads its
 /// settings from the round.
 pub(crate) fn stock() -> Vec<Box<dyn Decider>> {
     vec![
@@ -145,6 +154,8 @@ pub(crate) fn stock() -> Vec<Box<dyn Decider>> {
         Box::new(resize::Resize),
         Box::new(replica_after_primary::ReplicaAfterPrimaryActive),
         Box::new(rebalance_only_when_active::RebalanceOnlyWhenActive),
+        Box::new(cluster_rebalance::ClusterRebalance),
+        Box::new(concurrent_rebalance::ConcurrentRebalance),
         Box::new(concurrent_recoveries::ConcurrentRecoveries),
         Box::new(enable::Enable),
         Box::new(node_version::NodeVersion),
@@ -153,9 +164,18 @@ pub(crate) fn stock() -> Vec<Box<dyn Decider>> {
         Box::new(filter::Filter),
         Box::new(search_replica::SearchReplica),
         Box::new(same_shard::SameShard),
+        Box::new(throttling::Throttling),
+        Box::new(shards_limit::ShardsLimit),
         Box::new(awareness::Awareness),
+        Box::new(node_load::NodeLoad),
+        Box::new(target_pool::TargetPool),
+        Box::new(deployment::Deployment),
+        Box::new(remote_store_migration::RemoteStoreMigration),
     ]
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod settings_tests;

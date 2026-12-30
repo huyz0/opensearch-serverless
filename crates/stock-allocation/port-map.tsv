@@ -41,3 +41,13 @@ src/deciders/node_version.rs	port	server/src/main/java/org/opensearch/cluster/ro
 src/deciders/snapshot_in_progress.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/SnapshotInProgressAllocationDecider.java@3.10.0	primaries being snapshotted stay put
 src/deciders/restore_in_progress.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/RestoreInProgressAllocationDecider.java@3.10.0	snapshot restores whose restore ended
 src/deciders/search_replica.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/SearchReplicaAllocationDecider.java@3.10.0	search replicas on search nodes only
+src/deciders/settings_tests.rs	new		unit tests of settings that do not parse and paths no recording reaches
+src/deciders/pool.rs	port	server/src/main/java/org/opensearch/cluster/routing/RoutingPool.java@3.10.0	local-only and remote-capable pools
+src/deciders/cluster_rebalance.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/ClusterRebalanceAllocationDecider.java@3.10.0	allow_rebalance gate
+src/deciders/concurrent_rebalance.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/ConcurrentRebalanceAllocationDecider.java@3.10.0	cap on concurrent rebalances
+src/deciders/throttling.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/ThrottlingAllocationDecider.java@3.10.0	per-node recovery caps
+src/deciders/shards_limit.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/ShardsLimitAllocationDecider.java@3.10.0	shards per node, per index and cluster
+src/deciders/node_load.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/NodeLoadAwareAllocationDecider.java@3.10.0	load awareness over provisioned capacity
+src/deciders/target_pool.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/TargetPoolAllocationDecider.java@3.10.0	warm and local pools
+src/deciders/deployment.rs	port	server/src/main/java/org/opensearch/cluster/deployment/DeploymentAllocationDecider.java@3.10.0	no primaries on drained deployments, with DeploymentStateService.getNodeDeploymentState
+src/deciders/remote_store_migration.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/RemoteStoreMigrationAllocationDecider.java@3.10.0	remote-store compatibility and migration

@@ -114,7 +114,7 @@ fn answer(
 #[test]
 fn every_recorded_decision_is_javas() {
     let cases = cases();
-    assert!(cases.len() >= 32, "fixtures missing");
+    assert!(cases.len() >= 48, "fixtures missing");
     let deciders = Deciders::stock();
     let mut failures = Vec::new();
     let mut asked = 0;
@@ -168,7 +168,7 @@ fn every_recorded_decision_is_javas() {
             }
         }
     }
-    assert!(asked > 1100, "only {asked} decisions read");
+    assert!(asked > 2100, "only {asked} decisions read");
     assert!(
         failures.is_empty(),
         "{} of {asked} differ:\n{}",

@@ -33,6 +33,17 @@ import org.opensearch.cluster.routing.allocation.decider.MaxRetryAllocationDecid
 import org.opensearch.cluster.routing.allocation.decider.ReplicaAfterPrimaryActiveAllocationDecider;
 import org.opensearch.cluster.routing.allocation.decider.SameShardAllocationDecider;
 import org.opensearch.cluster.routing.allocation.decider.ConcurrentRecoveriesAllocationDecider;
+import org.opensearch.cluster.routing.allocation.decider.ClusterRebalanceAllocationDecider;
+import org.opensearch.cluster.routing.allocation.decider.ConcurrentRebalanceAllocationDecider;
+import org.opensearch.cluster.routing.allocation.decider.NodeLoadAwareAllocationDecider;
+import org.opensearch.cluster.routing.allocation.decider.RemoteStoreMigrationAllocationDecider;
+import org.opensearch.cluster.routing.allocation.decider.ShardsLimitAllocationDecider;
+import org.opensearch.cluster.routing.allocation.decider.TargetPoolAllocationDecider;
+import org.opensearch.cluster.routing.allocation.decider.ThrottlingAllocationDecider;
+import org.opensearch.cluster.deployment.Deployment;
+import org.opensearch.cluster.deployment.DeploymentAllocationDecider;
+import org.opensearch.cluster.deployment.DeploymentMetadata;
+import org.opensearch.cluster.deployment.DeploymentState;
 import org.opensearch.cluster.routing.allocation.decider.EnableAllocationDecider;
 import org.opensearch.cluster.routing.allocation.decider.NodeVersionAllocationDecider;
 import org.opensearch.cluster.routing.allocation.decider.RebalanceOnlyWhenActiveAllocationDecider;
@@ -89,6 +100,16 @@ public final class DeciderRecordings {
         TransportAddress address = new TransportAddress(InetAddress.getByAddress(new byte[] { 10, 0, 0, (byte) last }), 9300);
         return new DiscoveryNode(id, id, id + "-eph", "h" + last, "10.0.0." + last, address, Collections.emptyMap(),
             new HashSet<>(Arrays.asList(roles)), version);
+    }
+
+    /** A data node with remote segment and translog repositories. */
+    static DiscoveryNode remote(String id, int last) throws Exception {
+        TransportAddress address = new TransportAddress(InetAddress.getByAddress(new byte[] { 10, 0, 0, (byte) last }), 9300);
+        Map<String, String> a = new TreeMap<>();
+        a.put("remote_store.segment.repository", "seg");
+        a.put("remote_store.translog.repository", "tl");
+        return new DiscoveryNode(id, id, id + "-eph", "h" + last, "10.0.0." + last, address, a,
+            new HashSet<>(Arrays.asList(DiscoveryNodeRole.DATA_ROLE)), Version.V_3_10_0);
     }
 
     /** An unassigned primary restoring from a snapshot taken by `version`. */
@@ -168,6 +189,25 @@ public final class DeciderRecordings {
         write(op, copy.getIndexName(), copy.id(), pos, node, off, on);
     }
 
+    interface Question {
+        Decision ask(RoutingAllocation a);
+    }
+
+    /** Writes a question's answers; one Java asserts it never asks (a started copy's canAllocate) is left out. */
+    void ask(String op, String index, int shard, int pos, String node, Question q, RoutingAllocation off, RoutingAllocation on) {
+        Decision a, b;
+        try {
+            a = q.ask(off);
+            b = q.ask(on);
+        } catch (AssertionError e) {
+            skipped++;
+            return;
+        }
+        write(op, index, shard, pos, node, a, b);
+    }
+
+    int skipped;
+
     void write(String op, String index, int shard, int pos, String node, Decision off, Decision on) {
         out.println("a " + op + " " + index + " " + shard + " " + pos + " " + node + " " + type(off) + " " + type(on));
         List<Decision> parts = on instanceof Decision.Multi ? ((Decision.Multi) on).getDecisions() : List.of(on);
@@ -191,6 +231,20 @@ public final class DeciderRecordings {
             ConcurrentRecoveriesAllocationDecider.CLUSTER_ROUTING_ALLOCATION_CLUSTER_CONCURRENT_RECOVERIES_SETTING,
             EnableAllocationDecider.CLUSTER_ROUTING_ALLOCATION_ENABLE_SETTING,
             EnableAllocationDecider.CLUSTER_ROUTING_REBALANCE_ENABLE_SETTING,
+            ClusterRebalanceAllocationDecider.CLUSTER_ROUTING_ALLOCATION_ALLOW_REBALANCE_SETTING,
+            ConcurrentRebalanceAllocationDecider.CLUSTER_ROUTING_ALLOCATION_CLUSTER_CONCURRENT_REBALANCE_SETTING,
+            ThrottlingAllocationDecider.CLUSTER_ROUTING_ALLOCATION_NODE_INITIAL_PRIMARIES_RECOVERIES_SETTING,
+            ThrottlingAllocationDecider.CLUSTER_ROUTING_ALLOCATION_NODE_INITIAL_REPLICAS_RECOVERIES_SETTING,
+            ThrottlingAllocationDecider.CLUSTER_ROUTING_ALLOCATION_NODE_CONCURRENT_RECOVERIES_SETTING,
+            ThrottlingAllocationDecider.CLUSTER_ROUTING_ALLOCATION_NODE_CONCURRENT_INCOMING_RECOVERIES_SETTING,
+            ThrottlingAllocationDecider.CLUSTER_ROUTING_ALLOCATION_NODE_CONCURRENT_OUTGOING_RECOVERIES_SETTING,
+            ShardsLimitAllocationDecider.CLUSTER_TOTAL_SHARDS_PER_NODE_SETTING,
+            ShardsLimitAllocationDecider.CLUSTER_TOTAL_PRIMARY_SHARDS_PER_NODE_SETTING,
+            ShardsLimitAllocationDecider.CLUSTER_TOTAL_REMOTE_CAPABLE_SHARDS_PER_NODE_SETTING,
+            NodeLoadAwareAllocationDecider.CLUSTER_ROUTING_ALLOCATION_LOAD_AWARENESS_PROVISIONED_CAPACITY_SETTING,
+            NodeLoadAwareAllocationDecider.CLUSTER_ROUTING_ALLOCATION_LOAD_AWARENESS_SKEW_FACTOR_SETTING,
+            NodeLoadAwareAllocationDecider.CLUSTER_ROUTING_ALLOCATION_LOAD_AWARENESS_ALLOW_UNASSIGNED_PRIMARIES_SETTING,
+            NodeLoadAwareAllocationDecider.CLUSTER_ROUTING_ALLOCATION_LOAD_AWARENESS_FLAT_SKEW_SETTING,
             AwarenessAllocationDecider.CLUSTER_ROUTING_ALLOCATION_AWARENESS_ATTRIBUTE_SETTING,
             AwarenessAllocationDecider.CLUSTER_ROUTING_ALLOCATION_AWARENESS_FORCE_GROUP_SETTING));
         List<AllocationDecider> list = List.of(
@@ -198,6 +252,8 @@ public final class DeciderRecordings {
             new ResizeAllocationDecider(),
             new ReplicaAfterPrimaryActiveAllocationDecider(),
             new RebalanceOnlyWhenActiveAllocationDecider(),
+            new ClusterRebalanceAllocationDecider(merged, cs),
+            new ConcurrentRebalanceAllocationDecider(merged, cs),
             new ConcurrentRecoveriesAllocationDecider(merged, cs),
             new EnableAllocationDecider(merged, cs),
             new NodeVersionAllocationDecider(merged),
@@ -206,7 +262,13 @@ public final class DeciderRecordings {
             new FilterAllocationDecider(merged, cs),
             new SearchReplicaAllocationDecider(),
             new SameShardAllocationDecider(merged, cs),
-            new AwarenessAllocationDecider(merged, cs));
+            new ThrottlingAllocationDecider(merged, cs),
+            new ShardsLimitAllocationDecider(merged, cs),
+            new AwarenessAllocationDecider(merged, cs),
+            new NodeLoadAwareAllocationDecider(merged, cs),
+            new TargetPoolAllocationDecider(),
+            new DeploymentAllocationDecider(),
+            new RemoteStoreMigrationAllocationDecider(merged, cs));
         AllocationDeciders deciders = new AllocationDeciders(list);
         ignoringDisable = name.endsWith("_ignoring_disable");
         out.println("case " + name);
@@ -222,8 +284,8 @@ public final class DeciderRecordings {
                     RoutingAllocation on = allocation(deciders, state, true);
                     write("alone", copy, pos, "-", deciders.canAllocate(copy, off), deciders.canAllocate(copy, on));
                     for (String n : dataNodes) {
-                        write("allocate", copy, pos, n, deciders.canAllocate(copy, off.routingNodes().node(n), off),
-                            deciders.canAllocate(copy, on.routingNodes().node(n), on));
+                        ask("allocate", copy.getIndexName(), copy.id(), pos, n,
+                            a -> deciders.canAllocate(copy, a.routingNodes().node(n), a), off, on);
                     }
                     if (copy.assignedToNode()) {
                         String n = copy.currentNodeId();
@@ -234,8 +296,8 @@ public final class DeciderRecordings {
                     write("rebalance", copy, pos, "-", deciders.canRebalance(copy, off), deciders.canRebalance(copy, on));
                     if (copy.primary() && copy.unassigned()) {
                         for (String n : dataNodes) {
-                            write("force", copy, pos, n, deciders.canForceAllocatePrimary(copy, off.routingNodes().node(n), off),
-                                deciders.canForceAllocatePrimary(copy, on.routingNodes().node(n), on));
+                            ask("force", copy.getIndexName(), copy.id(), pos, n,
+                                a -> deciders.canForceAllocatePrimary(copy, a.routingNodes().node(n), a), off, on);
                         }
                     }
                 }
@@ -433,6 +495,84 @@ public final class DeciderRecordings {
         searchable.copies.add(searchCopy(searchable, 0, null, null));
         record("search_replicas", state(Settings.EMPTY, searching, searchable));
 
+        AllocationRecordings.Idx busyA = new AllocationRecordings.Idx("a", 1, 0).c(0, "n1", true, 'I', "a0");
+        AllocationRecordings.Idx busyB = new AllocationRecordings.Idx("b", 1, 2).c(0, "n2", true, 'S', "b0")
+            .c(0, "n3", false, 'I', "b1").c(0, null, false, 'U', null).sync(0, "b0").term(0, 1);
+        AllocationRecordings.Idx busyC = new AllocationRecordings.Idx("c", 1, 1).c(0, "n2", true, 'S', "c0").sync(0, "c0").term(0, 1);
+        busyC.copies.add(failedCopy(busyC, 0, false, 1));
+        AllocationRecordings.Idx busyD = new AllocationRecordings.Idx("d", 1, 0).c(0, null, true, 'U', null);
+        AllocationRecordings.Idx busyE = new AllocationRecordings.Idx("e", 1, 1).r(0, "n2", true, "e0", "n4", "x0")
+            .c(0, null, false, 'U', null).sync(0, "e0").term(0, 1);
+        record("throttling", state(cluster(
+            "cluster.routing.allocation.node_concurrent_recoveries", "1",
+            "cluster.routing.allocation.node_initial_primaries_recoveries", "1",
+            "cluster.routing.allocation.node_initial_replicas_recoveries", "1"), zoned, busyA, busyB, busyC, busyD, busyE));
+        record("throttling_defaults", state(Settings.EMPTY, zoned, busyA, busyB, busyC, busyD, busyE));
+        record("throttling_split_limits", state(cluster(
+            "cluster.routing.allocation.node_concurrent_incoming_recoveries", "3",
+            "cluster.routing.allocation.node_concurrent_outgoing_recoveries", "0"), zoned, busyA, busyB, busyC, busyD, busyE));
+
+        AllocationRecordings.Idx limited = new AllocationRecordings.Idx("j", 2, 1)
+            .c(0, "n1", true, 'S', "j0").c(0, null, false, 'U', null).c(1, "n2", true, 'S', "j1").c(1, "n1", false, 'S', "k1")
+            .sync(0, "j0").sync(1, "j1", "k1").term(0, 1).term(1, 1)
+            .set("index.routing.allocation.total_shards_per_node", "1")
+            .set("index.routing.allocation.total_primary_shards_per_node", "1");
+        record("shards_limit", state(cluster(
+            "cluster.routing.allocation.total_shards_per_node", "2",
+            "cluster.routing.allocation.total_primary_shards_per_node", "1"), zoned, three, limited));
+        record("shards_limit_index_only", state(Settings.EMPTY, zoned, three, limited));
+
+        record("rebalance_primaries_active", state(cluster("cluster.routing.allocation.allow_rebalance", "indices_primaries_active",
+            "cluster.routing.allocation.cluster_concurrent_rebalance", "-1"), zoned, two));
+        record("rebalance_primaries_inactive", state(cluster("cluster.routing.allocation.allow_rebalance", "indicesPrimariesActive"),
+            zoned, busyA));
+        record("rebalance_all_inactive", state(Settings.EMPTY, zoned, busyA));
+        record("rebalance_always_throttled", state(cluster("cluster.routing.allocation.allow_rebalance", "always",
+            "cluster.routing.allocation.cluster_concurrent_rebalance", "1"), zoned,
+            new AllocationRecordings.Idx("i", 1, 2).r(0, "n1", true, "p0", "n4", "x0").c(0, "n2", false, 'S', "r0")
+                .c(0, "n3", false, 'S', "r1").sync(0, "p0", "r0", "r1").term(0, 1)));
+
+        List<DiscoveryNode> pools = List.of(
+            versioned("n1", 11, Version.V_3_10_0, DiscoveryNodeRole.DATA_ROLE),
+            versioned("w1", 31, Version.V_3_10_0, DiscoveryNodeRole.WARM_ROLE),
+            versioned("w2", 32, Version.V_3_10_0, DiscoveryNodeRole.WARM_ROLE, DiscoveryNodeRole.DATA_ROLE));
+        AllocationRecordings.Idx snapshotIndex = new AllocationRecordings.Idx("rs", 1, 1).c(0, "w1", true, 'S', "s0")
+            .c(0, null, false, 'U', null).sync(0, "s0").term(0, 1).set("index.store.type", "remote_snapshot")
+            .set("index.routing.allocation.total_remote_capable_shards_per_node", "1");
+        AllocationRecordings.Idx localIndex = new AllocationRecordings.Idx("l", 1, 1).c(0, "n1", true, 'S', "l0")
+            .c(0, "w2", false, 'S', "l1").sync(0, "l0", "l1").term(0, 1);
+        record("target_pools", state(cluster("cluster.routing.allocation.total_remote_capable_shards_per_node", "2"), pools,
+            snapshotIndex, localIndex));
+
+        record("node_load", state(cluster("cluster.routing.allocation.load_awareness.provisioned_capacity", "4",
+            "cluster.routing.allocation.load_awareness.skew_factor", "0"), zoned, three, limited));
+        record("node_load_tight", state(cluster("cluster.routing.allocation.load_awareness.provisioned_capacity", "14"),
+            zoned, three, limited));
+        record("node_load_no_unassigned_primaries", state(cluster(
+            "cluster.routing.allocation.load_awareness.provisioned_capacity", "8",
+            "cluster.routing.allocation.load_awareness.skew_factor", "12.5",
+            "cluster.routing.allocation.load_awareness.flat_skew", "3",
+            "cluster.routing.allocation.load_awareness.allow_unassigned_primaries", "false"), zoned, two, limited));
+
+        ClusterState plainTwo = state(Settings.EMPTY, zoned, two, three);
+        Metadata deployed = Metadata.builder(plainTwo.metadata()).putCustom(DeploymentMetadata.TYPE,
+            new DeploymentMetadata(Map.of("blue", new Deployment(DeploymentState.DRAIN, Map.of("zone", "a"))))).build();
+        record("deployment", AllocationRecordings.readBack(AllocationRecordings.bytes(
+            ClusterState.builder(plainTwo).metadata(deployed).build())));
+
+        List<DiscoveryNode> migrating = List.of(
+            remote("n1", 11), remote("n2", 12),
+            versioned("n3", 13, Version.V_3_10_0, DiscoveryNodeRole.DATA_ROLE));
+        AllocationRecordings.Idx remoteIndex = new AllocationRecordings.Idx("ri", 1, 2).c(0, "n3", true, 'S', "p0")
+            .c(0, null, false, 'U', null).c(0, null, false, 'U', null).sync(0, "p0").term(0, 1)
+            .set("index.remote_store.enabled", "true").set("index.remote_store.segment.repository", "seg")
+            .set("index.remote_store.translog.repository", "tl").set("index.replication.type", "SEGMENT");
+        AllocationRecordings.Idx docrepIndex = new AllocationRecordings.Idx("di", 1, 1).c(0, "n1", true, 'S', "q0")
+            .c(0, null, false, 'U', null).sync(0, "q0").term(0, 1);
+        record("migration_none", state(cluster("cluster.remote_store.compatibility_mode", "mixed"), migrating, remoteIndex, docrepIndex));
+        record("migration_to_remote", state(cluster("cluster.remote_store.compatibility_mode", "mixed",
+            "cluster.migration.direction", "remote_store"), migrating, remoteIndex, docrepIndex));
+
         ClusterState plainThree = state(Settings.EMPTY, zoned, three);
         record("snapshot_in_progress", snapshotting(plainThree, plainThree.metadata().index("i").getIndex(), 0, "n1"));
     }
@@ -440,7 +580,9 @@ public final class DeciderRecordings {
     public static void main(String[] args) throws Exception {
         Path dir = Path.of(args[0]);
         try (PrintWriter out = new PrintWriter(Files.newBufferedWriter(dir.resolve("deciders.txt"), StandardCharsets.UTF_8))) {
-            new DeciderRecordings(out).record();
+            DeciderRecordings r = new DeciderRecordings(out);
+            r.record();
+            System.err.println("questions Java asserts it never asks, left out: " + r.skipped);
         }
     }
 }

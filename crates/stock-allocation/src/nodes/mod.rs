@@ -316,6 +316,25 @@ impl RoutingNodes {
             .unwrap_or_default()
     }
 
+    /// `numberOfOwningShards` and `numberOfOwningPrimaryShards` of node
+    /// `id`, or their `ForIndex` forms: copies not relocating away.
+    pub fn owning_counts(&self, id: &str, index: Option<&str>) -> (usize, usize) {
+        let Some(node) = self.nodes.get(id) else {
+            return (0, 0);
+        };
+        node.shards
+            .iter()
+            .filter(|(shard, _)| index.is_none_or(|name| shard.index.name == name))
+            .filter_map(|(_, slot)| self.at(*slot))
+            .filter(|c| !c.relocating())
+            .fold((0, 0), |(all, primaries), c| {
+                (
+                    all.saturating_add(1),
+                    primaries.saturating_add(usize::from(c.primary())),
+                )
+            })
+    }
+
     /// Takes node `id` out of the round (the dead-node iterator's remove).
     pub(crate) fn remove_node(&mut self, id: &str) {
         self.nodes.remove(id);
