@@ -1,5 +1,5 @@
 //! A route node of one of several serverless clusters behind one endpoint
-//! (spec `docs/specs/serverless-clusters`, AC-10 to AC-13): a request whose
+//! (spec `docs/specs/serverless-clusters`): a request whose
 //! path names only another cluster's names goes to that cluster's route
 //! nodes, marked as a hop, and its answer comes back unchanged.
 //!
@@ -10,7 +10,8 @@
 //! request naming two clusters' names is refused, and one naming none, or
 //! a pattern, stays here. A marked request is never forwarded again
 //! ([`hop`]). Without a map nothing is placed and the node is what it is
-//! without it.
+//! without it; while the map set does not read, an unmarked request stays
+//! here (its creates are refused) and a marked one is answered `503`.
 
 mod forward;
 mod hop;
@@ -45,16 +46,34 @@ impl oss_rest::Divert for Slots {
         let Some(names) = names::named(req.path()) else {
             return Ok(false);
         };
-        if let Some(marker) = req.header(HOP_HEADER) {
-            let mapped = routing.and_then(Result::ok);
-            hop::received(marker, &names, mapped.as_deref())?;
-            return Ok(false);
-        }
-        match routing {
-            None => Ok(false),
-            Some(Err(_)) => Err(unread()),
-            Some(Ok(mapped)) => Ok(owner(&mapped, &names)?.is_some()),
-        }
+        sends(routing, req.header(HOP_HEADER), &names)
+    }
+}
+
+/// Whether a request naming `names`, marked `marker`, is sent to another
+/// cluster under `routing`.
+///
+/// # Errors
+///
+/// As [`hop::received`] for a marked request, `503` for one marked while
+/// the map does not read, and [`owner`]'s refusal.
+fn sends(
+    routing: Option<Result<Arc<Mapped>, String>>,
+    marker: Option<&str>,
+    names: &[String],
+) -> Result<bool, RestError> {
+    if let Some(marker) = marker {
+        let mapped = match routing {
+            Some(Err(_)) => return Err(unread()),
+            Some(Ok(mapped)) => Some(mapped),
+            None => None,
+        };
+        hop::received(marker, names, mapped.as_deref())?;
+        return Ok(false);
+    }
+    match routing {
+        None | Some(Err(_)) => Ok(false),
+        Some(Ok(mapped)) => Ok(owner(&mapped, names)?.is_some()),
     }
 }
 

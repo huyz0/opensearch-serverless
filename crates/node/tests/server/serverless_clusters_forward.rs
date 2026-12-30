@@ -88,6 +88,17 @@ fn a_request_naming_another_clusters_names_is_served_by_that_cluster() {
     assert_eq!(status, 503, "{text}");
     assert!(text.contains("no longer owns"), "{text}");
 
+    // A marked request at the owner is served there.
+    let r = support::request_with(
+        b.addr(),
+        "GET",
+        "/globex_x/_count",
+        None,
+        None,
+        &[("x-serverless-hop", "a;1;16384/_")],
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+
     // A client's own marker is no hop: a refuses a name it does not own.
     let r = support::request_with(
         a.addr(),

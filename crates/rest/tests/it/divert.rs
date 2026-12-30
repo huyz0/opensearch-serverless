@@ -263,3 +263,21 @@ fn diverts_are_asked_in_the_order_they_were_added() {
     let r = c.request(&request("GET", "/other/_search", JSON, b"", ""));
     assert_eq!(r.json()["local"], true);
 }
+
+#[test]
+fn a_diverted_request_reads_no_parameter_a_routed_one_left_behind() {
+    // One worker serves both requests, so the routed one's bound index
+    // parameter, longer than the diverted path, is the worker's last.
+    let config = oss_rest::ServerConfig {
+        workers: 1,
+        ..small()
+    };
+    let server = start(config, routes().with_divert(Arc::new(Stock), echo));
+    let mut c = Client::connect(server.local_addr());
+    let long = format!("/{}/_search", "a".repeat(64));
+    let r = c.request(&request("GET", &long, JSON, b"", ""));
+    assert_eq!(r.json()["local"], true);
+    let r = c.request(&request("GET", "/stock", JSON, b"", ""));
+    assert_eq!(r.status, 200, "{:?}", String::from_utf8_lossy(&r.body));
+    assert_eq!(r.json()["diverted"], "/stock");
+}

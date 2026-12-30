@@ -63,7 +63,7 @@ pub(super) fn received(
     }
     let ours = fingerprint
         .split_once('/')
-        .is_some_and(|(slots, sep)| slots == SLOTS.to_string() && sep == map.separator());
+        .is_some_and(|(slots, sep)| slots.parse::<u16>() == Ok(SLOTS) && sep == map.separator());
     if !ours {
         return Err(refused(
             "the serverless hop marker's slot count or separator differs from this cluster's slot map",

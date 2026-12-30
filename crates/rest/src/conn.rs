@@ -301,7 +301,12 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
         }
     }
     let resolved = match diverted {
-        Some(route) => Resolved::Found(route),
+        // A diverted route binds no parameter: none left by the worker's
+        // last request may be read against this path.
+        Some(route) => {
+            bound.clear();
+            Resolved::Found(route)
+        }
         None => shared.router.resolve(method, path, bound),
     };
     let route = match resolved {

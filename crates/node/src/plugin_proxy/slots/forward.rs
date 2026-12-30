@@ -71,8 +71,10 @@ impl Forward {
         if declared.is_some_and(|n| n > self.max_body) {
             return Err(RestError::too_large());
         }
-        // ALLOC: one chunk buffer a forwarded request, CHUNK bytes, reserved first.
-        req.body().reserve(relay::CHUNK.max(PEEK))?;
+        // ALLOC: one chunk buffer a forwarded request, and on a 409 a peek
+        // of PEEK bytes and one more beside it, reserved first.
+        req.body()
+            .reserve(relay::CHUNK.saturating_add(PEEK).saturating_add(1))?;
         let marker = hop::marker(&mapped);
         let by = start.checked_add(SEND_BY).unwrap_or(start);
         let answer = relay::send_marked_by(
@@ -109,6 +111,11 @@ fn moved(body: &[u8]) -> bool {
 #[cfg(test)]
 pub(super) fn moved_for_tests(body: &[u8]) -> bool {
     moved(body)
+}
+
+#[cfg(test)]
+pub(super) fn failed_for_tests(e: Failed) -> RestError {
+    failed(e)
 }
 
 /// What a forward that failed answers: `503` only when nothing was sent.

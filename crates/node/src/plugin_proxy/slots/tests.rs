@@ -78,6 +78,43 @@ fn a_marked_request_is_served_only_by_the_owner_of_its_names() {
 }
 
 #[test]
+fn only_a_forward_that_never_connected_is_answered_retry() {
+    use crate::plugin_proxy::relay::Failed;
+    let status = |e| forward::failed_for_tests(e).status();
+    assert_eq!(status(Failed::Connect("refused".into())), 503);
+    assert_eq!(status(Failed::Timeout), 504);
+    assert_eq!(status(Failed::Other("reset".into())), 502);
+    assert_eq!(status(Failed::TooLarge), 413);
+    assert_eq!(status(Failed::Target("x".into())), 400);
+}
+
+#[test]
+fn a_map_that_does_not_read_keeps_requests_here_and_refuses_hops() {
+    let unread = || Some(Err(String::from("unread")));
+    let globex = names(&["globex_x"]);
+    assert!(!sends(unread(), None, &globex).unwrap());
+    assert_eq!(
+        sends(unread(), Some("a;3;16384/_"), &globex)
+            .unwrap_err()
+            .status(),
+        503
+    );
+    // Without a map: nothing is sent, and a marked request is refused.
+    assert!(!sends(None, None, &globex).unwrap());
+    assert_eq!(
+        sends(None, Some("a;3;16384/_"), &globex)
+            .unwrap_err()
+            .status(),
+        400
+    );
+    // With one: another's names are sent, a marked request never is.
+    let at_a = live("a");
+    assert!(sends(at_a.routing(), None, &globex).unwrap());
+    let at_b = live("b");
+    assert!(!sends(at_b.routing(), Some("a;3;16384/_"), &globex).unwrap());
+}
+
+#[test]
 fn a_moved_answer_is_told_from_any_other_conflict() {
     assert!(forward::moved_for_tests(
         br#"{"error":{"type":"serverless_slot_moved_exception"},"status":409}"#
