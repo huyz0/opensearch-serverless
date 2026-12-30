@@ -335,11 +335,16 @@ impl<S: BlobStore + 'static> super::SearchService<S> {
             return Ok(Some(rec));
         };
         let (_, tag) = oss_format::split_view_tag(&id);
-        let placed = if over
-            && req.continued(tag).map_err(Answer::Rest)? == oss_rest::Continued::Elsewhere
-        {
-            // Too long to have been kept, so it cannot be sent on.
-            return Err(Answer::Rest(RestError::too_large()));
+        let placed = if over {
+            // Too long to have been kept: placed by one answer, and never
+            // sent on with the copy it does not have.
+            match req.continued(tag).map_err(Answer::Rest)? {
+                oss_rest::Continued::Here => Placed::Here(""),
+                oss_rest::Continued::Gone => Placed::Missing,
+                oss_rest::Continued::Elsewhere => {
+                    return Err(Answer::Rest(RestError::too_large()));
+                }
+            }
         } else {
             place_or_send(req, resp, &id, raw).map_err(Answer::Rest)?
         };

@@ -141,6 +141,9 @@ fn a_continuation_is_served_by_the_cluster_that_holds_its_view() {
     assert_eq!(status, 200, "{text}");
     let (status, _) = send(&a, "POST", "/_search", Some(&padded(max + 1)));
     assert_eq!(status, 413);
+    // At the owner, whose view it is, the long body is served.
+    let (status, text) = send(&b, "POST", "/_search", Some(&padded(max + 1)));
+    assert_eq!(status, 200, "{text}");
 
     // Cleared through a, in b.
     let clear = format!(r#"{{"scroll_id":"{scroll}"}}"#);
