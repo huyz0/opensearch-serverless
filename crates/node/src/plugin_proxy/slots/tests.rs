@@ -124,3 +124,35 @@ fn a_moved_answer_is_told_from_any_other_conflict() {
     ));
     assert!(!forward::moved_for_tests(b"not json"));
 }
+
+#[test]
+fn an_item_is_served_here_only_when_its_name_is_this_clusters() {
+    use oss_rest::ItemPlace as _;
+    // globex: slot 12846 (b); tenant-42: 3554 (a).
+    let at_a = items::SlotItems::new(live("a"));
+    assert!(at_a.place("tenant-42_x").is_ok());
+    assert!(at_a.place(".plugins-x").is_ok());
+    let (status, e) = at_a.place("globex_x").unwrap_err();
+    assert_eq!(status, 400);
+    assert_eq!(e.kind(), "illegal_argument_exception");
+    assert!(
+        e.reason()
+            .starts_with(crate::settings::clusters_live::ELSEWHERE),
+        "{}",
+        e.reason()
+    );
+    assert!(!e.reason().contains("[b]"), "{}", e.reason());
+    assert!(items::SlotItems::new(live("b")).place("globex_x").is_ok());
+
+    // Without a map, or while it does not read, every name is served here.
+    let none = items::SlotItems::new(Arc::new(LiveClusters::default()));
+    assert!(none.place("globex_x").is_ok());
+    let unread = Arc::new(LiveClusters::default());
+    let held: &[(&str, &str)] = &[
+        (SLOTS_KEY, "garbage"),
+        (ORIGINS_KEY, ORIGINS),
+        (SELF_KEY, "a"),
+    ];
+    unread.apply(&held);
+    assert!(items::SlotItems::new(unread).place("globex_x").is_ok());
+}

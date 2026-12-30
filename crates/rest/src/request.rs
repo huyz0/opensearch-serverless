@@ -40,6 +40,7 @@ pub struct Request<'a> {
     pub(crate) body: Body<'a>,
     pub(crate) renamed: Option<Renamed>,
     pub(crate) index_map: Option<crate::namespace::Held>,
+    pub(crate) item_place: Option<crate::namespace::Placer>,
     pub(crate) remote: Option<std::net::SocketAddr>,
 }
 
@@ -85,6 +86,22 @@ impl<'a> Request<'a> {
     /// [`Request::path_param`] for `index` and [`Request::map_index`].
     pub fn set_index_map(&mut self, map: crate::namespace::Held) {
         self.index_map = Some(map);
+    }
+
+    /// Whether an item of this request may name `name` here: `Ok` when the
+    /// router places no items.
+    ///
+    /// # Errors
+    ///
+    /// The item's refusal and its status.
+    pub fn place_item(&self, name: &str) -> Result<(), (u16, crate::error::Exception)> {
+        self.item_place.as_ref().map_or(Ok(()), |p| p.place(name))
+    }
+
+    /// The item placement set on this request, to carry into a reader that
+    /// holds the body.
+    pub fn item_place(&self) -> Option<crate::namespace::Placer> {
+        self.item_place.clone()
     }
 
     /// The map set on this request, to carry into a reader that holds the body.

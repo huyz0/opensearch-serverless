@@ -98,6 +98,9 @@ fn a_map_is_written_and_a_change_that_breaks_its_rules_is_refused() {
     assert_eq!(shown["persistent"]["serverless.clusters.self"], "a");
 }
 
+/// The start of every refusal of a name another serverless cluster holds.
+const HELD_ELSEWHERE: &str = "the request names indices that another serverless cluster holds";
+
 fn settings(node: &Node) -> Value {
     let r = support::request(
         node.addr(),
@@ -147,22 +150,26 @@ fn a_name_is_created_only_in_a_slot_this_cluster_may_create_in() {
     assert_eq!(status, 200, "{text}");
 
     // A path naming b's name is sent to b; a bulk item naming it is not,
-    // and its auto-create is refused here.
+    // and is refused here, naming no cluster.
     let text = bulk(&node, "globex_y");
-    assert!(text.contains("serverless cluster [b]"), "{text}");
+    assert!(text.contains(HELD_ELSEWHERE), "{text}");
+    assert!(!text.contains("[b]"), "{text}");
     assert!(text.contains(r#""status":400"#), "{text}");
     let (status, text) = create(&node, "PUT", "/tenant-42_x");
     assert_eq!(status, 200, "{text}");
 
-    // initech's slot moves to this cluster: no create while it moves...
+    // initech's slot moves to this cluster and tenant-42's away from it:
+    // a moving slot is its owner's, and its owner creates nothing in it...
     let (status, text) = put(
         &node,
-        r#""serverless.clusters.slots":"2;_;0-8000=a;8001-12000=b>a;12001-16383=b""#,
+        r#""serverless.clusters.slots":"2;_;0-3000=a;3001-4000=a>b;4001-8000=a;8001-12000=b>a;12001-16383=b""#,
     );
     assert_eq!(status, 200, "{text}");
-    let text = bulk(&node, "initech_x");
+    let text = bulk(&node, "tenant-42_y");
     assert!(text.contains("moves"), "{text}");
     assert!(text.contains(r#""status":503"#), "{text}");
+    let text = bulk(&node, "initech_x");
+    assert!(text.contains(HELD_ELSEWHERE), "{text}");
 
     // ...nor within the pause once gained.
     let now = std::time::SystemTime::now()
@@ -184,4 +191,58 @@ fn a_name_is_created_only_in_a_slot_this_cluster_may_create_in() {
     );
     assert_eq!(status, 400, "{text}");
     assert!(text.contains("keeps its gained time"), "{text}");
+}
+
+fn ask(node: &Node, method: &str, path: &str, body: &str) -> Value {
+    let r = support::request(node.addr(), method, path, Some(body.as_bytes()));
+    assert_eq!(r.status, 200, "{path}: {}", r.text());
+    serde_json::from_str(&r.text()).expect("json")
+}
+
+// AC-14
+#[test]
+fn an_item_naming_another_clusters_name_is_refused_alone() {
+    let dir = TempDir::new("serverless-clusters-items");
+    let node = boot(dir.path());
+    // Indices made before a map was set: globex's slot then goes to b, so
+    // its index here is misplaced and takes no more reads or writes.
+    for index in ["globex_x", "tenant-42_x"] {
+        let (status, text) = create(&node, "PUT", &format!("/{index}/_doc/1?refresh=true"));
+        assert!(status == 200 || status == 201, "{text}");
+    }
+    let (status, text) = put(
+        &node,
+        r#""serverless.clusters.origins":"a=http://10.0.0.1:9200,b=http://10.0.0.2:9200","serverless.clusters.self":"a","serverless.clusters.slots":"1;_;0-8000=a;8001-16383=b""#,
+    );
+    assert_eq!(status, 200, "{text}");
+
+    let refused = |item: &Value| {
+        let text = item.to_string();
+        assert!(text.contains(HELD_ELSEWHERE), "{text}");
+        assert!(!text.contains("[b]"), "{text}");
+    };
+
+    let body = "{\"index\":{\"_index\":\"globex_x\",\"_id\":\"2\"}}\n{\"n\":2}\n\
+                {\"index\":{\"_index\":\"tenant-42_x\",\"_id\":\"2\"}}\n{\"n\":2}\n";
+    let answer = ask(&node, "POST", "/_bulk?refresh=true", body);
+    let items = answer["items"].as_array().expect("items");
+    assert_eq!(items[0]["index"]["status"], 400, "{answer}");
+    refused(&items[0]);
+    assert_eq!(items[1]["index"]["status"], 201, "{answer}");
+
+    let body = r#"{"docs":[{"_index":"globex_x","_id":"1"},{"_index":"tenant-42_x","_id":"1"}]}"#;
+    let answer = ask(&node, "POST", "/_mget", body);
+    refused(&answer["docs"][0]);
+    assert_eq!(answer["docs"][1]["found"], true, "{answer}");
+
+    let body = "{\"index\":\"globex_x\"}\n{}\n{\"index\":\"tenant-42_x\"}\n{}\n";
+    let answer = ask(&node, "POST", "/_msearch", body);
+    let responses = answer["responses"].as_array().expect("responses");
+    refused(&responses[0]);
+    assert_eq!(responses[1]["hits"]["total"]["value"], 2, "{answer}");
+
+    let body = r#"{"docs":[{"_index":"globex_x","_id":"1"},{"_index":"tenant-42_x","_id":"1"}]}"#;
+    let answer = ask(&node, "POST", "/_mtermvectors", body);
+    refused(&answer["docs"][0]);
+    assert_eq!(answer["docs"][1]["found"], true, "{answer}");
 }

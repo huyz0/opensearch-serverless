@@ -180,3 +180,51 @@ fn the_tap_sees_the_body_before_filter_path_cuts_it() {
     assert_eq!(seen, br#"{"a":1,"hits":{"_source":{"b":2}}}"#);
     assert_eq!(dropped, 1, "one tap, ended with its response");
 }
+
+#[derive(Debug)]
+struct OnlyOurs;
+
+impl oss_rest::ItemPlace for OnlyOurs {
+    fn place(&self, name: &str) -> Result<(), (u16, oss_rest::Exception)> {
+        if name.starts_with("ours") {
+            Ok(())
+        } else {
+            Err((
+                400,
+                oss_rest::Exception::new("illegal_argument_exception", "not ours"),
+            ))
+        }
+    }
+}
+
+#[test]
+fn the_item_place_reaches_every_routed_handler_and_its_readers() {
+    let place = |req: &mut Request<'_>, resp: &mut Response<'_>| {
+        let ours = req.place_item("ours_x").is_ok();
+        let theirs = req.place_item("theirs_x").map_err(|(s, _)| s);
+        let carried = req.item_place().is_some_and(|p| p.place("ours_y").is_ok());
+        resp.send(
+            200,
+            "text/plain; charset=UTF-8",
+            format!("{ours} {theirs:?} {carried}").as_bytes(),
+        )
+    };
+    let router = Router::new()
+        .route(Method::Get, "/_x", &[], place)
+        .expect("route")
+        .with_item_place(Arc::new(OnlyOurs));
+    let server = start(small(), router);
+    let mut client = Client::connect(server.local_addr());
+    let reply = client.request(&get("/_x"));
+    assert_eq!(reply.status, 200);
+    assert_eq!(reply.body, b"true Err(400) true");
+
+    // Without one, every name is served.
+    let router = Router::new()
+        .route(Method::Get, "/_x", &[], place)
+        .expect("route");
+    let server = start(small(), router);
+    let mut client = Client::connect(server.local_addr());
+    let reply = client.request(&get("/_x"));
+    assert_eq!(reply.body, b"true Ok(()) false");
+}

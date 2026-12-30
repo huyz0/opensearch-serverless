@@ -236,7 +236,11 @@ fn handle(
     // ALLOC: one entry a distinct index name the items give, bounded by the items.
     let mut resolved: HashMap<&str, Result<IndexInfo, RestError>> = HashMap::new();
     for name in &names {
-        resolved.insert(*name, service.resolve(name));
+        let found = req
+            .place_item(name)
+            .map_err(|(status, e)| RestError::exception(status, e))
+            .and_then(|()| service.resolve(name));
+        resolved.insert(*name, found);
     }
     if resolved.values().any(|index| {
         index
