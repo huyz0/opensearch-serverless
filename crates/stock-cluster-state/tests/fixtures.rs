@@ -128,6 +128,46 @@ fn a_diff_shares_the_indices_it_leaves_alone() {
     );
 }
 
+/// A diff made from two recorded states is, byte for byte, the diff the
+/// Java manager wrote between them. One allowance: Java compares cluster
+/// blocks by identity (`ClusterBlocks` has no `equals`), so it can send
+/// unchanged blocks whole; there the blocks are taken from Java's diff
+/// before comparing, and must equal the state's.
+#[test]
+fn a_diff_made_from_two_states_is_the_one_java_wrote() {
+    let registry = support::registry();
+    let ctx = WireCtx::new(WireVersion::SHELL, &registry).unwrap();
+    let mut made = 0;
+    let mut differ = Vec::new();
+    for set in support::SETS {
+        for (name, bytes) in support::recorded(set, "diff-") {
+            let mut parts = name.trim_start_matches("diff-").split('-');
+            let from: i64 = parts.next().unwrap().parse().unwrap();
+            let to: i64 = parts.next().unwrap().parse().unwrap();
+            if from == 0 {
+                continue;
+            }
+            let (before, after) = (state_of(set, from, &ctx), state_of(set, to, &ctx));
+            let mut diff = ClusterStateDiff::between(&before, &after, &ctx).unwrap();
+            let java = ClusterStateDiff::from_bytes(&bytes, &ctx).unwrap();
+            if diff.blocks.0.is_none() && java.blocks.0.is_some() {
+                assert_eq!(java.blocks.0.as_ref(), Some(&after.blocks), "{set}/{name}");
+                diff.blocks = java.blocks.clone();
+            }
+            let mut written = Vec::new();
+            diff.write(&mut Output::new(&mut written, 1 << 24), &ctx)
+                .unwrap();
+            if written != bytes {
+                differ.push(format!("{set}/{name}"));
+            }
+            assert_eq!(diff.apply(&before, &ctx).unwrap(), after, "{set}/{name}");
+            made += 1;
+        }
+    }
+    assert!(made >= 60);
+    assert!(differ.is_empty(), "differ from Java's bytes: {differ:?}");
+}
+
 #[test]
 fn a_diff_applies_only_to_the_state_it_was_made_from() {
     let registry = support::registry();

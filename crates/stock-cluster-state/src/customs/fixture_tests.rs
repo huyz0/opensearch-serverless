@@ -84,6 +84,12 @@ pub(super) fn decode(
     custom
 }
 
+/// Customs whose recorded diff lists entries in an order the Java took
+/// from a hash set or a map other than the custom's own, which a diff
+/// made here does not follow; only the order differs (the made diff still
+/// applies to the custom after, checked above).
+const HASH_ORDERED_DIFFS: &[&str] = &["opensearch-knn-blocked-models", "replication_metadata"];
+
 fn check(scope: CustomScope, name: &str, registry: &CustomRegistry) {
     let ctx = WireCtx::new(WireVersion::SHELL, registry).unwrap();
     let rec = recorded(&root().join(scope_dir(scope)).join(name));
@@ -120,6 +126,20 @@ fn check(scope: CustomScope, name: &str, registry: &CustomRegistry) {
             applied.eq_custom(after.as_ref()),
             "{name} diff-{a}-{b} applied"
         );
+        // The diff made from two unequal customs applies too, and is
+        // Java's own bytes when the custom before is the one recorded at `a`.
+        if before.eq_custom(after.as_ref()) {
+            continue;
+        }
+        let made = codec.diff(before.as_ref(), after.as_ref()).unwrap();
+        let remade = made.apply(before.as_ref()).unwrap();
+        assert!(remade.eq_custom(after.as_ref()), "{name} diff-{a}-{b} made");
+        if rec.full.iter().any(|(v, _)| v == a) && !HASH_ORDERED_DIFFS.contains(&name) {
+            let mut written = Vec::new();
+            made.write(&mut Output::new(&mut written, 1 << 20), &ctx)
+                .unwrap();
+            assert_eq!(&written, bytes, "{name} diff-{a}-{b} made, bytes");
+        }
     }
 }
 

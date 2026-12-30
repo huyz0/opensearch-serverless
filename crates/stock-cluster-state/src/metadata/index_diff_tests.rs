@@ -201,3 +201,40 @@ fn in_sync_ids_change_only_by_upsert() {
     );
     assert!(InSync.apply(&(), None).is_err());
 }
+
+#[test]
+fn a_made_diff_carries_each_part_in_its_own_form_and_applies() {
+    let before = index();
+    let mut after = index();
+    after.version = 5;
+    after
+        .custom_data
+        .insert("ccr".into(), strings(&[("leader", "b"), ("since", "1")]));
+    after
+        .custom_data
+        .insert("new".into(), strings(&[("k", "v")]));
+    after
+        .in_sync_allocation_ids
+        .insert(0, Set::from_vec(vec!["id1".to_owned()]));
+    after.mappings.remove("_doc");
+    let diff = IndexMetadataDiff::between(&before, &after);
+    assert_eq!(diff.version, 5);
+    assert_eq!(diff.mappings.deletes, vec!["_doc".to_owned()]);
+    assert_eq!(diff.custom_data.diffs.len(), 1);
+    assert_eq!(diff.custom_data.upserts.len(), 1);
+    let ccr = &diff.custom_data.diffs[0].1;
+    assert!(ccr.deletes.is_empty());
+    assert_eq!(
+        ccr.upserts,
+        vec![
+            ("leader".to_owned(), "b".to_owned()),
+            ("since".to_owned(), "1".to_owned())
+        ]
+    );
+    // In-sync ids have no diff of their own: a changed set goes whole.
+    assert_eq!(diff.in_sync_allocation_ids.upserts.len(), 1);
+    assert!(diff.rollover_infos.diffs.is_empty() && diff.rollover_infos.upserts.is_empty());
+    assert_eq!(diff.apply(&before).unwrap(), after);
+    let gone = StringMapDiff::between(&strings(&[("a", "1"), ("b", "2")]), &strings(&[("b", "2")]));
+    assert_eq!((gone.deletes, gone.upserts), (vec!["a".to_owned()], vec![]));
+}
