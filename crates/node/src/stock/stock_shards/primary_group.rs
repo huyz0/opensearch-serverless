@@ -265,7 +265,6 @@ impl Group {
     }
 
     /// Whether a handoff is under way.
-    #[cfg(test)]
     pub(super) fn is_handing_off(&self) -> bool {
         self.tracker.is_handoff_in_progress()
     }
@@ -310,6 +309,17 @@ impl Group {
         let own = self.own.clone();
         self.tracker.update_local_checkpoint(&own, local_checkpoint);
         self.tracker.global_checkpoint()
+    }
+
+    /// Whether another in-sync copy knows a global checkpoint older than
+    /// the primary's (`getInSyncGlobalCheckpoints`), which a sync would
+    /// move. The primary's own is its translog's, which it syncs itself.
+    pub(super) fn lags(&self) -> bool {
+        let global_checkpoint = self.tracker.global_checkpoint();
+        self.tracker
+            .in_sync_global_checkpoints()
+            .iter()
+            .any(|(id, known)| *id != self.own && *known < global_checkpoint)
     }
 
     /// A copy answered at `local_checkpoint`, knowing `global_checkpoint`:

@@ -11,6 +11,7 @@ mod flush;
 mod history;
 mod open;
 mod ops;
+mod periodic;
 mod recovering;
 mod schema;
 
