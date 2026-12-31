@@ -131,14 +131,20 @@ impl ReplicationService {
                 Ready::No => {}
                 Ready::Lagging => passed.lagging = true,
                 Ready::At(at) => passed.next = Some(passed.next.map_or(at, |n| n.min(at))),
-                Ready::Now => {
-                    if let Err(why) = self.retire_move(entry)
-                        && passed.failed.is_none()
-                    {
-                        // ALLOC: one id and reason a pass.
-                        passed.failed = Some(format!("[{}]: {why}", entry.id()));
+                Ready::Now => match self.retire_move(entry) {
+                    Ok(None) => {}
+                    // Stopped by the map before the end: looked at again.
+                    Ok(Some(Ready::At(at))) => {
+                        passed.next = Some(passed.next.map_or(at, |n| n.min(at)));
                     }
-                }
+                    Ok(Some(_)) => passed.lagging = true,
+                    Err(why) => {
+                        if passed.failed.is_none() {
+                            // ALLOC: one id and reason a pass.
+                            passed.failed = Some(format!("[{}]: {why}", entry.id()));
+                        }
+                    }
+                },
             }
         }
         Ok(passed)
@@ -151,11 +157,12 @@ impl ReplicationService {
         run
     }
 
-    /// Retires the copies of `entry`'s move, from where its record left off.
-    fn retire_move(&self, entry: &Entry) -> Result<(), String> {
+    /// Retires the copies of `entry`'s move, from where its record left off:
+    /// what the map said when it stopped the walk before its end, if it did.
+    fn retire_move(&self, entry: &Entry) -> Result<Option<Ready>, String> {
         let (id, run) = (entry.id(), self.retire_run());
         let Some(entry) = self.retire_take(entry, &id, &run)? else {
-            return Ok(());
+            return Ok(None);
         };
         let mut progress = entry.retire.clone();
         let reserved = self
@@ -169,17 +176,15 @@ impl ReplicationService {
         loop {
             // The map judged again before each page, from memory.
             let hold = self.live.retire_hold_ms();
-            let mapped = match self.live.routing() {
-                Some(Ok(mapped))
-                    if ready(&mapped, &entry, crate::clock::now_millis(), hold) == Ready::Now =>
-                {
-                    mapped
-                }
-                _ => {
-                    self.retire_save(&id, &run, &progress, false)?;
-                    return Ok(());
-                }
+            let Some(Ok(mapped)) = self.live.routing() else {
+                self.retire_save(&id, &run, &progress, false)?;
+                return Ok(Some(Ready::Lagging));
             };
+            let stopped = ready(&mapped, &entry, crate::clock::now_millis(), hold);
+            if stopped != Ready::Now {
+                self.retire_save(&id, &run, &progress, false)?;
+                return Ok(Some(stopped));
+            }
             // LIST: one page of the catalog's names, from the record's cursor.
             let (names, next, _) = self
                 .descriptors
@@ -210,7 +215,7 @@ impl ReplicationService {
             // after it counts none of them again.
             if found || pages % CHECKPOINT_PAGES == 0 || saved.elapsed() >= CHECKPOINT_EVERY {
                 if !self.retire_save(&id, &run, &progress, false)? {
-                    return Ok(());
+                    return Ok(None);
                 }
                 saved = Instant::now();
             }
@@ -229,7 +234,7 @@ impl ReplicationService {
                 sealed_left = progress.sealed_left
             );
         }
-        Ok(())
+        Ok(None)
     }
 
     /// Takes `entry`'s move for `run` and marks it `retiring`: the entry as

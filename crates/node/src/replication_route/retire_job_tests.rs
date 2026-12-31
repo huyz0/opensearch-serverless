@@ -54,7 +54,7 @@ fn a_lagging_record_is_looked_at_again_soon_and_less_often_each_time() {
     inner.passed(0, Ok(Passed::default()));
     inner.passed(0, lagging());
     assert_eq!(inner.due_at, Some(LAG_MILLIS));
-    for _ in 0..20 {
+    for _ in 1..MAX_LAGS {
         inner.passed(0, lagging());
     }
     assert_eq!(inner.due_at, Some(MAX_RETRY_MILLIS));
@@ -91,4 +91,44 @@ fn failures_back_off_then_wait_for_a_trigger_and_a_new_designation_starts_over()
     assert!(!inner.due(0, false, Some(2)));
     assert!(inner.due(0, true, Some(2)));
     assert_eq!(inner.failures, 0);
+}
+
+#[test]
+fn a_record_left_behind_its_flip_stops_being_looked_at_and_holds_outlive_failures() {
+    let mut inner = Inner::default();
+    assert!(inner.due(0, true, Some(1)));
+    for _ in 0..MAX_LAGS {
+        inner.passed(
+            0,
+            Ok(Passed {
+                lagging: true,
+                ..Passed::default()
+            }),
+        );
+        assert!(inner.due_at.is_some());
+    }
+    inner.passed(
+        0,
+        Ok(Passed {
+            lagging: true,
+            ..Passed::default()
+        }),
+    );
+    assert_eq!(inner.due_at, None);
+    assert!(!inner.due(u64::MAX, true, Some(1)));
+    // A hold found before a failed read still brings its pass, even once
+    // the job gave up.
+    inner.passed(
+        0,
+        Ok(Passed {
+            next: Some(1_000_000_000),
+            ..Passed::default()
+        }),
+    );
+    for _ in 0..MAX_FAILURES {
+        inner.passed(0, Err("store down".into()));
+    }
+    assert_eq!((inner.retry_at, inner.due_at), (None, Some(1_000_000_000)));
+    assert!(!inner.due(999_999_999, true, Some(1)));
+    assert!(inner.due(1_000_000_000, true, Some(1)));
 }

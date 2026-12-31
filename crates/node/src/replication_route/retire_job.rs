@@ -6,8 +6,9 @@
 //! A pass runs when this node becomes the designated one, when its map's
 //! epoch changes, when a move is recorded `flipped` here, at the earliest
 //! hold end the last pass found, while a move's record lags a flip the map
-//! shows (30 s, doubling to 10 min), and after a failed pass (5 s, doubling
-//! to 10 min; after 8 failures in a row only a trigger brings the next).
+//! shows (30 s, doubling to 10 min, 8 looks, then only a trigger), and
+//! after a failed pass (5 s, doubling to 10 min; after 8 failures in a row
+//! only a trigger or a hold's end brings the next).
 //! Between them the job reads nothing: it wakes every few seconds only to
 //! look at what this node already holds in memory, so an idle cluster's
 //! job makes no request.
@@ -27,8 +28,12 @@ const RETRY_MILLIS: u64 = 5_000;
 const LAG_MILLIS: u64 = 30_000;
 /// The longest wait after failed passes, or while a record lags.
 const MAX_RETRY_MILLIS: u64 = 600_000;
-/// Failed passes in a row after which only a trigger brings the next.
+/// Failed passes in a row after which only a trigger or a hold's end
+/// brings the next.
 const MAX_FAILURES: u32 = 8;
+/// Passes in a row finding a record lagging after which only a trigger
+/// looks again: a record a run left behind its flip waits for one.
+const MAX_LAGS: u32 = 8;
 
 /// What the job remembers between its looks.
 #[derive(Default)]
@@ -55,14 +60,16 @@ impl Inner {
     fn passed(&mut self, now: u64, passed: Result<super::retire_pass::Passed, String>) {
         let (next, lagging, failed) = match passed {
             Ok(p) => (p.next, p.lagging, p.failed),
-            Err(why) => (None, false, Some(why)),
+            // The open moves did not read: what the last pass found stands.
+            Err(why) => (self.due_at, false, Some(why)),
         };
         self.lagged = if lagging {
             self.lagged.saturating_add(1)
         } else {
             0
         };
-        let lag_at = lagging.then(|| now.saturating_add(backoff(LAG_MILLIS, self.lagged)));
+        let lag_at = (lagging && self.lagged <= MAX_LAGS)
+            .then(|| now.saturating_add(backoff(LAG_MILLIS, self.lagged)));
         self.due_at = [next, lag_at].into_iter().flatten().min();
         match failed {
             None => {
@@ -97,11 +104,11 @@ impl Inner {
         }
         let at = |t: Option<u64>| t.is_some_and(|t| t <= now);
         if self.failures > 0 {
-            // Failed: the backoff brings the next pass, or once it gave
-            // up, a trigger.
+            // Failed: the backoff or a hold's end brings the next pass, or
+            // once it gave up, a trigger too.
             return match self.retry_at {
-                Some(_) => at(self.retry_at),
-                None => moved || woken,
+                Some(_) => at(self.retry_at) || at(self.due_at),
+                None => moved || woken || at(self.due_at),
             };
         }
         moved || woken || at(self.due_at)
