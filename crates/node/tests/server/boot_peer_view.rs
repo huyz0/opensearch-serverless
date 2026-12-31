@@ -19,7 +19,7 @@ fn boot(root: &str, id: &str, peer_view: bool) -> Node {
                 "OSS_NODE_ID" => id,
                 "OSS_STORE" => "fs",
                 "OSS_FS_ROOT" => root,
-                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => crate::spare_addr(),
                 // A tick (at most 5 s) shorter than the 10 s refresh period,
                 // as at the shipped 60 s: with a tick as long as the period a
                 // pulled view is mostly too old to keep every copy to the

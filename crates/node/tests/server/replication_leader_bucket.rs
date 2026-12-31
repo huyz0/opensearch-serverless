@@ -33,7 +33,7 @@ pub(crate) fn boot(server: &S3Server, base: &str, buckets: bool) -> Node {
                 "OSS_S3_REGION" => "us-east-1",
                 "OSS_S3_ACCESS_KEY" => "replaccess",
                 "OSS_S3_SECRET_KEY" => "replsecret",
-                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => crate::spare_addr(),
                 "OSS_BUCKETS_ENABLED" if buckets => "true",
                 "OSS_REPLICATION_REMOTE_ROOTS" if !buckets => "replbucket/lead/",
                 _ => return None,

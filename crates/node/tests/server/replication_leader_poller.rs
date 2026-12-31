@@ -36,7 +36,7 @@ fn boot_follower(server: &S3Server, id: &str) -> Node {
                 "OSS_S3_REGION" => "us-east-1",
                 "OSS_S3_ACCESS_KEY" => "replaccess",
                 "OSS_S3_SECRET_KEY" => "replsecret",
-                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => crate::spare_addr(),
                 "OSS_REPLICATION_REMOTE_ROOTS" => "replbucket/lead/",
                 "OSS_JANITOR_EVERY_MS" => "100",
                 "OSS_LEASE_TTL_MS" => "3000",

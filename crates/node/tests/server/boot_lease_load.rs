@@ -20,7 +20,7 @@ fn a_started_nodes_lease_reports_its_cap_and_what_it_holds() {
                 "OSS_NODE_ID" => "n1",
                 "OSS_STORE" => "fs",
                 "OSS_FS_ROOT" => root.as_str(),
-                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => crate::spare_addr(),
                 "OSS_LEASE_TTL_MS" => "300",
                 "OSS_MAX_SHARDS" => "50",
                 _ => return None,
