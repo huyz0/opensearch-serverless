@@ -53,6 +53,7 @@ fn a_more_urgent_reroute_promotes_the_pending_one() {
         &[],
     );
     in_flight(&mut l);
+    assert!(!l.is_idle(), "a publication is in flight");
     // The post-join reroute (HIGH) is pending.
     l.reroute("urgent", Priority::Urgent, 0);
     let _ = taken(&calls);
@@ -60,13 +61,16 @@ fn a_more_urgent_reroute_promotes_the_pending_one() {
     let seen = settle(&mut l, 30_000, &[]);
     assert_eq!(taken(&calls), ["reroute urgent at 30000"]);
     assert_eq!(applied(&seen).len(), 2, "the join, then one reroute");
+    assert!(l.is_idle(), "the reroute ran and nothing is queued");
 }
 
 #[test]
 fn a_failed_reroute_publishes_nothing_is_logged_and_the_next_request_runs() {
     let (mut l, calls) = routed(Setup::default(), &["reroute"]);
+    assert!(l.is_idle());
     l.reroute("first", Priority::Normal, 0);
     let seen = settle(&mut l, 0, &[]);
+    assert!(l.is_idle(), "a failed reroute leaves nothing queued");
     assert!(applied(&seen).is_empty());
     assert_eq!(
         failed_tasks(&seen),

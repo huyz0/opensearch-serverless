@@ -238,6 +238,17 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
         self.service.pending(now_ms)
     }
 
+    /// Whether it leads with nothing to do until a request, an answer or
+    /// a wake: no task queued or held back, no publication in flight. A
+    /// reroute asked for runs as a task, so once idle again it has run.
+    pub fn is_idle(&self) -> bool {
+        self.life == Life::Leading
+            && self.round.is_none()
+            && self.service.queued() == 0
+            && self.owed_removals.is_empty()
+            && self.owed_reroute.is_none()
+    }
+
     /// The highest term seen.
     pub fn max_term_seen(&self) -> i64 {
         self.max_term_seen

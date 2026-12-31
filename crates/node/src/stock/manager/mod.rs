@@ -18,7 +18,7 @@ mod handing_on;
 mod leader_settings;
 mod stand;
 
-pub(crate) use handing_on::handing_on;
+pub(crate) use handing_on::{Answering, Unserved, handing_on};
 
 pub(crate) use stand::{Out, Stand, owns, random_long};
 
