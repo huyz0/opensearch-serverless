@@ -88,6 +88,19 @@ pub(crate) const LEADER_POLLER: BoolSetting = BoolSetting::new(
 )
 .dynamic();
 
+/// `serverless.replication.leader_check_millis`: how long a follow lands
+/// nothing before its leader's descriptor is read to see whether the leader
+/// is still the index it follows.
+pub(crate) const LEADER_CHECK_MILLIS: LongSetting = LongSetting::new(
+    "serverless.replication.leader_check_millis",
+    3_600_000,
+    1_000,
+    604_800_000,
+    Scope::Node,
+    "Milliseconds a follow may land nothing before the node serving it reads its leader's descriptor once, to learn whether the leader was deleted, replaced or moved; a follow that lands is not read. A shard that finds no leader commit reads it once after the follow is taken on, too.",
+)
+.dynamic();
+
 /// Every stream worker setting, for the node's registry.
 pub(crate) static SETTINGS: &[&Setting] = &[
     POLL_MILLIS.setting(),
@@ -97,6 +110,7 @@ pub(crate) static SETTINGS: &[&Setting] = &[
     REGISTRY_READ_MILLIS.setting(),
     MAX_FOLLOWED_SHARDS.setting(),
     LEADER_POLLER.setting(),
+    LEADER_CHECK_MILLIS.setting(),
 ];
 
 /// The worker's settings as one read of them found them.
@@ -109,6 +123,7 @@ pub(crate) struct Tuning {
     pub(crate) registry: u64,
     pub(crate) max_shards: usize,
     pub(crate) leader_poller: bool,
+    pub(crate) leader_check: u64,
 }
 
 impl Tuning {
@@ -130,6 +145,7 @@ impl Tuning {
             leader_poller: values
                 .and_then(|v| LEADER_POLLER.get(v).ok())
                 .unwrap_or(LEADER_POLLER.default()),
+            leader_check: get(&LEADER_CHECK_MILLIS),
         }
     }
 }
@@ -140,7 +156,7 @@ mod tests {
 
     #[test]
     fn every_setting_is_dynamic_and_named_under_replication() {
-        assert_eq!(SETTINGS.len(), 7);
+        assert_eq!(SETTINGS.len(), 8);
         for s in SETTINGS {
             assert!(s.key.starts_with("serverless.replication."), "{}", s.key);
             assert!(s.dynamic, "{} is not dynamic", s.key);
@@ -158,9 +174,10 @@ mod tests {
                 t.copies,
                 t.registry,
                 t.max_shards,
-                t.leader_poller
+                t.leader_poller,
+                t.leader_check
             ),
-            (10_000, 300_000, 50, 2, 1_800_000, 100_000, true)
+            (10_000, 300_000, 50, 2, 1_800_000, 100_000, true, 3_600_000)
         );
         let values: std::collections::BTreeMap<String, String> = [
             ("serverless.replication.poll_millis", "5000"),

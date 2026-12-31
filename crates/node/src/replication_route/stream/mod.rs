@@ -10,6 +10,7 @@
 //! follows, and [`step`] for a step.
 
 mod held;
+mod leader;
 mod poller;
 mod pull;
 mod registry;
