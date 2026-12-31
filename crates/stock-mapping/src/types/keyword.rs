@@ -19,7 +19,8 @@ pub(crate) const fn norms(default: bool) -> Param {
     };
     Param::new("norms", d, parse_bool)
         .updateable()
-        .merging(|old, new| old == new || (old.flag() && !new.flag()))
+        // Turned off, never on again.
+        .merging(|old, new| old == new || old.flag())
 }
 
 /// `TypeParsers.resolveSimilarity`: a similarity of the index, or `null`.

@@ -221,9 +221,11 @@ fn a_bad_existing_mapping_or_source_is_named() {
         &[],
         Some(r#"{"_doc":{"properties":{"g":{"type":"geo_point"}}}}"#),
     );
-    assert_eq!(
-        put_mapping(&[&refused], b"{}", LIMIT).unwrap_err().kind,
-        Kind::Unsupported
+    let refusal = put_mapping(&[&refused], b"{}", LIMIT).unwrap_err();
+    assert_eq!(refusal.kind, Kind::Unsupported);
+    assert!(
+        refusal.message.contains("[geo_point]") && !refusal.message.contains("recover"),
+        "{refusal}"
     );
     let a = index("a", &[], Some(r#"{"_doc":{}}"#));
     assert_eq!(
@@ -238,16 +240,39 @@ fn a_bad_existing_mapping_or_source_is_named() {
         put_mapping(&[&a], b"{\"_doc\":{}}", 3).unwrap_err().kind,
         Kind::Unsupported
     );
-    let deep = format!("{}{}", "[".repeat(65), "]".repeat(65));
-    assert_eq!(
-        put_mapping(&[&a], deep.as_bytes(), LIMIT).unwrap_err().kind,
-        Kind::Unsupported
-    );
-    let in_strings = format!(
-        "{{\"_doc\":{{\"_meta\":{{\"s\":\"{}\\\"\"}}}}}}",
-        "[".repeat(70)
-    );
-    assert!(put_mapping(&[&a], in_strings.as_bytes(), LIMIT).is_ok());
+    // Nesting: `{"_doc":{"_meta":{"a":...}}}` as deep as allowed, and one
+    // past it; brackets in strings, escaped quotes among them, do not count.
+    let nested = |depth: usize, before: &str| {
+        format!(
+            r#"{{"_doc":{{"_meta":{{"s":"{before}",{}"z":1{}}}}}}}"#,
+            r#""a":{"#.repeat(depth - 3),
+            "}".repeat(depth - 3)
+        )
+    };
+    assert!(put_mapping(&[&a], nested(64, "").as_bytes(), LIMIT).is_ok());
+    let deep = put_mapping(&[&a], nested(65, "").as_bytes(), LIMIT).unwrap_err();
+    assert!(deep.message.contains("nesting bounds"), "{deep}");
+    let brackets = format!(r#"\"{}\\\"{}"#, "[".repeat(70), "{".repeat(70));
+    assert!(put_mapping(&[&a], nested(64, &brackets).as_bytes(), LIMIT).is_ok());
+    let after_string = format!(r#"["x",{}{}]"#, "[".repeat(65), "]".repeat(65));
+    let deep = put_mapping(&[&a], after_string.as_bytes(), LIMIT).unwrap_err();
+    assert!(deep.message.contains("nesting bounds"), "{deep}");
+    // Sizes: the update and the merged mapping may be as long as the bound.
+    let exact = br#"{"_doc":{"properties":{"x":{"type":"long"}}}}"#;
+    let merged = put_mapping(&[&a], exact, exact.len()).unwrap().unwrap();
+    assert_eq!(source_of(&merged[0]).len(), exact.len());
+    let unwrapped = br#"{"properties":{"xy":{"type":"long"}}}"#;
+    let e = put_mapping(&[&a], unwrapped, unwrapped.len() - 1).unwrap_err();
+    assert!(e.message.contains("a mapping update of"), "{e}");
+    let e = put_mapping(&[&a], unwrapped, unwrapped.len()).unwrap_err();
+    assert!(e.message.contains("a merged mapping of"), "{e}");
+    // The JSON reader's own size bound, past `max_source_bytes`.
+    let mut huge = br#"{"_doc":{}}"#.to_vec();
+    huge.resize(oss_doc::mapping::json::MAX_MAPPING_BYTES, b' ');
+    assert!(put_mapping(&[&a], &huge, usize::MAX).is_ok());
+    huge.push(b' ');
+    let e = put_mapping(&[&a], &huge, usize::MAX).unwrap_err();
+    assert!(e.message.contains("size or nesting bounds"), "{e}");
     let refused_settings = index(
         "d",
         &[(

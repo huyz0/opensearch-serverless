@@ -367,3 +367,50 @@ case review_doc_shapes_strict_object
 existing {"_doc":{"dynamic":"false","properties":{"open":{"type":"object","dynamic":"true"}}}}
 doc {"ignored":"x","open":{"kept":"y","sub":{"z":1}}}
 end
+
+case empty_lists_and_object_dynamic
+update {"_doc":{"properties":{"k":{"type":"keyword","fields":[1]}}}}
+update {"_doc":{"properties":{"o":{"type":"object","derived":[1]}}}}
+update {"_doc":{"properties":{"o":{"type":"object","properties":[1]}}}}
+update {"_doc":{"properties":{"o":{"type":"object","derived":[],"properties":[]},"k":{"type":"keyword","fields":[]}}}}
+update {"_doc":{"properties":{"o":{"type":"object","dynamic":"false_allow_templates"}}}}
+update {"_doc":{"properties":{"p":[1]}}}
+update {"_doc":{"properties":{"p":[],"q":{"type":"long"}}}}
+end
+
+case mutant_boundaries
+settings {"index":{"mapping":{"nested_fields":{"limit":2}}}}
+update {"_doc":{"properties":{"n1":{"type":"nested"},"n2":{"type":"nested"}}}}
+update {"_doc":{"properties":{"n3":{"type":"nested"}}}}
+update {"_doc":{"properties":{"b1":{"type":"byte","null_value":127},"b2":{"type":"byte","null_value":-128},"s1":{"type":"short","null_value":"-32768"}}}}
+update {"_doc":{"properties":{"b3":{"type":"byte","null_value":128}}}}
+update {"_doc":{"properties":{"b4":{"type":"byte","null_value":-129}}}}
+update {"_doc":{"properties":{"h1":{"type":"half_float","null_value":65519}}}}
+update {"_doc":{"properties":{"h2":{"type":"half_float","null_value":65520}}}}
+update {"_doc":{"properties":{"h3":{"type":"half_float","null_value":-65520}}}}
+update {"_doc":{"properties":{"l1":{"type":"long","null_value":"007"},"l2":{"type":"long","null_value":-0},"l3":{"type":"long","null_value":"-0"},"u1":{"type":"unsigned_long","null_value":"18446744073709551615"},"u2":{"type":"unsigned_long","null_value":42}}}}
+update {"_doc":{"properties":{"l4":{"type":"long","null_value":"+5"}}}}
+update! {"_doc":{"properties":{"l5":{"type":"long","null_value":"1.5"}}}}
+update! {"_doc":{"properties":{"l6":{"type":"long","null_value":true}}}}
+end
+
+case keyword_norms_and_multi_value
+existing {"_doc":{"properties":{"a":{"type":"keyword","norms":true},"b":{"type":"keyword"},"m":{"type":"keyword","multi_value":true}}}}
+update {"_doc":{"properties":{"a":{"type":"keyword","norms":false}}}}
+update {"_doc":{"properties":{"a":{"type":"keyword","norms":true}}}}
+update {"_doc":{"properties":{"b":{"type":"keyword","norms":false}}}}
+update {"_doc":{"properties":{"m":{"type":"keyword","multi_value":false}}}}
+update {"_doc":{"properties":{"m":{"type":"keyword","multi_value":true}}}}
+update {"_doc":{"properties":{"m":{"type":"keyword"}}}}
+update {"_doc":{"properties":{"b":{"type":"keyword","multi_value":false}}}}
+end
+
+case text_analyzer_writes
+settings {"index":{"analysis":{"filter":{"syn":{"type":"synonym","synonyms":["a,b"],"updateable":true}},"analyzer":{"s":{"tokenizer":"standard","filter":["syn"]}}}}}
+update {"_doc":{"properties":{"t1":{"type":"text","search_analyzer":"simple"}}}}
+update {"_doc":{"properties":{"t2":{"type":"text","search_quote_analyzer":"simple"}}}}
+update {"_doc":{"properties":{"t3":{"type":"text","search_analyzer":"s"}}}}
+update {"_doc":{"properties":{"t4":{"type":"text","index_prefixes":null,"fielddata_frequency_filter":null}}}}
+update {"_doc":{"properties":{"t6":{"type":"text","index_prefixes":null}}}}
+update! {"_doc":{"properties":{"t5":{"type":"text","analyzer":"s"}}}}
+end

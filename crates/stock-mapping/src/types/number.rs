@@ -1,6 +1,6 @@
 //! `NumberFieldMapper` and its `NumberType`s' parse of a `null_value`.
 
-use oss_doc::mapping::json::{Json, is_integral, java_double, java_float};
+use oss_doc::mapping::json::{Json, java_double, java_float};
 
 use crate::ctx::IndexContext;
 use crate::error::{Failure, Result};
@@ -101,38 +101,22 @@ fn parse_number(kind: Kind, n: &Json) -> Result<String> {
     }
 }
 
-/// `objectToLong` and `objectToUnsignedLong`, for integers as written; a
-/// decimal or a number past `long` is refused as unsupported.
+/// `objectToLong` and `objectToUnsignedLong`, for integers: the value
+/// as Java prints it; a decimal or a number past the type is refused as
+/// unsupported.
 fn parse_long(kind: Kind, n: &Json) -> Result<String> {
     let text = match n {
-        // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
-        Json::Num(t) if is_integral(t) => t.trim_start_matches('+').to_owned(),
-        Json::Str(s)
-            if !s.is_empty()
-                && s.trim_start_matches('-')
-                    .bytes()
-                    .all(|b| b.is_ascii_digit()) =>
-        {
-            s.clone()
-        }
-        _ => {
-            return Err(Failure::unsupported(format_args!(
-                "the null_value [{}]",
-                shown(n)
-            )));
-        }
+        Json::Num(t) => t.trim_start_matches('+'),
+        Json::Str(s) => s.as_str(),
+        _ => "",
     };
-    let ok = match kind {
-        Kind::Long => text.parse::<i64>().is_ok(),
-        _ => text.parse::<u64>().is_ok(),
+    let parsed = match kind {
+        // ALLOC: one number's digits.
+        Kind::Long => text.parse::<i64>().map(|v| v.to_string()),
+        // ALLOC: one number's digits.
+        _ => text.parse::<u64>().map(|v| v.to_string()),
     };
-    if !ok {
-        return Err(Failure::unsupported(format_args!(
-            "the null_value [{}]",
-            shown(n)
-        )));
-    }
-    Ok(text)
+    parsed.map_err(|_| Failure::unsupported(format_args!("the null_value [{}]", shown(n))))
 }
 
 macro_rules! number_type {

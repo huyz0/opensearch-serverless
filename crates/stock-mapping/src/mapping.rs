@@ -151,10 +151,9 @@ fn extract(
         // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
         return Ok((type_name.to_owned(), Vec::new()));
     };
-    let resolved = match existing_type {
-        Some(t) if type_name == SINGLE_MAPPING_NAME => t,
-        _ => type_name,
-    };
+    // `resolveDocumentType`: an update comes as `_doc`, which names the
+    // existing mapping's type; a recovery has no existing type.
+    let resolved = existing_type.unwrap_or(type_name);
     if first != type_name && first != resolved {
         // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
         return Ok((type_name.to_owned(), root.clone()));

@@ -55,13 +55,12 @@ pub(crate) fn boolean_named(node: &Json, name: &str) -> Result<bool> {
 /// `Integer.parseInt`.
 pub(crate) fn integer(node: &Json) -> Result<i32> {
     match node {
-        Json::Num(t) if is_integral(t) => t
+        // Past an `int`, or not integral (a fraction or an exponent), Java
+        // truncates or overflows; neither is ported.
+        Json::Num(t) => t
             .trim_start_matches('+')
             .parse::<i32>()
             .map_err(|_| Failure::unsupported(format_args!("an integer parameter of [{t}]"))),
-        Json::Num(t) => Err(Failure::unsupported(format_args!(
-            "an integer parameter of [{t}]"
-        ))),
         _ => {
             let s = text(node);
             s.parse::<i32>().map_err(|_| number_format(&s))
@@ -129,21 +128,14 @@ fn java_parse_float(s: &str) -> Result<f64> {
     Ok(if negative { -magnitude } else { magnitude })
 }
 
-/// Digits with an optional point (at least one digit in all), then an
-/// optional exponent with digits.
+/// What `Double.parseDouble` takes of an unsigned body that Rust's own
+/// parse would also take: digits, a point and an exponent only (Rust's
+/// parse alone also takes `inf`, `nan` and a second sign).
 fn java_decimal(body: &str) -> bool {
-    let (mantissa, exponent) = match body.split_once(['e', 'E']) {
-        Some((m, e)) => (m, Some(e)),
-        None => (body, None),
-    };
-    let mantissa_ok = mantissa.bytes().all(|b| b == b'.' || b.is_ascii_digit())
-        && mantissa.bytes().any(|b| b.is_ascii_digit())
-        && mantissa.matches('.').count() <= 1;
-    let exponent_ok = exponent.is_none_or(|e| {
-        let e = e.strip_prefix(['+', '-']).unwrap_or(e);
-        !e.is_empty() && e.bytes().all(|b| b.is_ascii_digit())
-    });
-    mantissa_ok && exponent_ok
+    !body.starts_with(['+', '-'])
+        && body
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'e' | b'E' | b'+' | b'-'))
 }
 
 /// `NumberFormatException.forInputString`.
@@ -301,6 +293,17 @@ mod tests {
         assert_eq!(double(&j("\".\"")).unwrap_err().kind, Kind::NumberFormat);
         assert!(double(&j("\"-Infinity\"")).unwrap() < 0.0);
         assert_eq!(double(&j("\"abc\"")).unwrap_err().kind, Kind::NumberFormat);
+        for refused in ["inf", "-infinity", "nan", "+-1", "-+1", "1e5x"] {
+            let text = format!("\"{refused}\"");
+            assert_eq!(
+                double(&j(&text)).unwrap_err().kind,
+                Kind::NumberFormat,
+                "{refused}"
+            );
+        }
+        assert_eq!(double(&j("\"+1.5\"")).unwrap(), 1.5);
+        assert_eq!(double(&j("\" 1.5e-1d \"")).unwrap(), 0.15);
+        assert_eq!(double(&j("\".5E+1\"")).unwrap(), 5.0);
         assert_eq!(double(&j("true")).unwrap_err().kind, Kind::NumberFormat);
         assert_eq!(float(&j("[]")).unwrap_err().kind, Kind::NumberFormat);
     }

@@ -318,3 +318,44 @@ existing_out {"_doc":{"dynamic":"false","properties":{"open":{"type":"object","d
 doc_update {"_doc":{"dynamic":"false","properties":{"open":{"dynamic":"true","properties":{"kept":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}},"sub":{"properties":{"z":{"type":"long"}}}}}}}}
 merged 1 {"_doc":{"dynamic":"false","properties":{"open":{"dynamic":"true","properties":{"kept":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}},"sub":{"properties":{"z":{"type":"long"}}}}}}}}
 end
+case empty_lists_and_object_dynamic
+error MapperParsingException expected map for property [fields] on field [[1]] or [fields] but got a class java.util.ArrayList
+error OpenSearchParseException derived must be a map type
+error OpenSearchParseException properties must be a map type
+merged 1 {"_doc":{"properties":{"k":{"type":"keyword"},"o":{"type":"object"}}}}
+merged 1 {"_doc":{"properties":{"k":{"type":"keyword"},"o":{"type":"object","dynamic":"false_allow_templates"}}}}
+error MapperParsingException Expected map for property [fields] on field [p] but got a class java.lang.String
+merged 1 {"_doc":{"properties":{"k":{"type":"keyword"},"o":{"type":"object","dynamic":"false_allow_templates"},"q":{"type":"long"}}}}
+end
+case mutant_boundaries
+merged 1 {"_doc":{"properties":{"n1":{"type":"nested"},"n2":{"type":"nested"}}}}
+error IllegalArgumentException Limit of nested fields [2] has been exceeded
+merged 1 {"_doc":{"properties":{"b1":{"type":"byte","null_value":127},"b2":{"type":"byte","null_value":-128},"n1":{"type":"nested"},"n2":{"type":"nested"},"s1":{"type":"short","null_value":-32768}}}}
+error IllegalArgumentException Value [128] is out of range for a byte
+error IllegalArgumentException Value [-129] is out of range for a byte
+merged 1 {"_doc":{"properties":{"b1":{"type":"byte","null_value":127},"b2":{"type":"byte","null_value":-128},"h1":{"type":"half_float","null_value":65519.0},"n1":{"type":"nested"},"n2":{"type":"nested"},"s1":{"type":"short","null_value":-32768}}}}
+error IllegalArgumentException [half_float] supports only finite values, but got [65520.0]
+error IllegalArgumentException [half_float] supports only finite values, but got [-65520.0]
+merged 1 {"_doc":{"properties":{"b1":{"type":"byte","null_value":127},"b2":{"type":"byte","null_value":-128},"h1":{"type":"half_float","null_value":65519.0},"l1":{"type":"long","null_value":7},"l2":{"type":"long","null_value":0},"l3":{"type":"long","null_value":0},"n1":{"type":"nested"},"n2":{"type":"nested"},"s1":{"type":"short","null_value":-32768},"u1":{"type":"unsigned_long","null_value":18446744073709551615},"u2":{"type":"unsigned_long","null_value":42}}}}
+merged 1 {"_doc":{"properties":{"b1":{"type":"byte","null_value":127},"b2":{"type":"byte","null_value":-128},"h1":{"type":"half_float","null_value":65519.0},"l1":{"type":"long","null_value":7},"l2":{"type":"long","null_value":0},"l3":{"type":"long","null_value":0},"l4":{"type":"long","null_value":5},"n1":{"type":"nested"},"n2":{"type":"nested"},"s1":{"type":"short","null_value":-32768},"u1":{"type":"unsigned_long","null_value":18446744073709551615},"u2":{"type":"unsigned_long","null_value":42}}}}
+error IllegalArgumentException Value [1.5] has a decimal part
+error NumberFormatException For input string: "true"
+end
+case keyword_norms_and_multi_value
+existing_out {"_doc":{"properties":{"a":{"type":"keyword","norms":true},"b":{"type":"keyword"},"m":{"type":"keyword","multi_value":true}}}}
+merged 1 {"_doc":{"properties":{"a":{"type":"keyword"},"b":{"type":"keyword"},"m":{"type":"keyword","multi_value":true}}}}
+error IllegalArgumentException Mapper for [a] conflicts with existing mapper:\n\tCannot update parameter [norms] from [false] to [true]
+merged 0 {"_doc":{"properties":{"a":{"type":"keyword"},"b":{"type":"keyword"},"m":{"type":"keyword","multi_value":true}}}}
+error IllegalArgumentException Mapper for [m] conflicts with existing mapper:\n\tCannot update parameter [multi_value] from [true] to [false]
+merged 0 {"_doc":{"properties":{"a":{"type":"keyword"},"b":{"type":"keyword"},"m":{"type":"keyword","multi_value":true}}}}
+merged 0 {"_doc":{"properties":{"a":{"type":"keyword"},"b":{"type":"keyword"},"m":{"type":"keyword","multi_value":true}}}}
+merged 1 {"_doc":{"properties":{"a":{"type":"keyword"},"b":{"type":"keyword","multi_value":false},"m":{"type":"keyword","multi_value":true}}}}
+end
+case text_analyzer_writes
+merged 1 {"_doc":{"properties":{"t1":{"type":"text","analyzer":"default","search_analyzer":"simple"}}}}
+merged 1 {"_doc":{"properties":{"t1":{"type":"text","analyzer":"default","search_analyzer":"simple"},"t2":{"type":"text","analyzer":"default","search_analyzer":"default","search_quote_analyzer":"simple"}}}}
+merged 1 {"_doc":{"properties":{"t1":{"type":"text","analyzer":"default","search_analyzer":"simple"},"t2":{"type":"text","analyzer":"default","search_analyzer":"default","search_quote_analyzer":"simple"},"t3":{"type":"text","analyzer":"default","search_analyzer":"s"}}}}
+error MapperParsingException [fielddata_frequency_filter] on mapper [t4] of type [text] must not have a [null] value
+merged 1 {"_doc":{"properties":{"t1":{"type":"text","analyzer":"default","search_analyzer":"simple"},"t2":{"type":"text","analyzer":"default","search_analyzer":"default","search_quote_analyzer":"simple"},"t3":{"type":"text","analyzer":"default","search_analyzer":"s"},"t6":{"type":"text"}}}}
+error MapperException analyzer [s] contains filters [syn] that are not allowed to run in index time mode.
+end

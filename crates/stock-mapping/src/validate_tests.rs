@@ -52,6 +52,7 @@ fn type_names_are_checked_as_java_checks_them() {
         let got = type_name(name).unwrap_err().to_string();
         assert!(got.starts_with(want), "{name}: {got}");
     }
+    assert!(type_name(&"t".repeat(255)).is_ok());
     assert!(
         long.len() == 256
             && type_name(&long)

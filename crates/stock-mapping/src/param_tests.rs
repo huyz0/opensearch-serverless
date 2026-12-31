@@ -81,6 +81,13 @@ fn meta_is_checked_and_sorted() {
     let many: Vec<String> = (0..101).map(|i| format!(r#""k{i}":"v""#)).collect();
     let many = format!("{{{}}}", many.join(","));
     assert!(parse_meta(&c, "f", &parse(many.as_bytes()).unwrap()).is_err());
+    // Each limit itself is allowed.
+    let at_limits: Vec<String> = (0..99)
+        .map(|i| format!(r#""k{i}":"v""#))
+        .chain([format!(r#""{}":"{}""#, "k".repeat(255), "v".repeat(10_000))])
+        .collect();
+    let at_limits = format!("{{{}}}", at_limits.join(","));
+    assert!(parse_meta(&c, "f", &parse(at_limits.as_bytes()).unwrap()).is_ok());
 }
 
 #[test]

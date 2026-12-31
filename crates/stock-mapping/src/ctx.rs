@@ -416,6 +416,52 @@ mod tests {
     }
 
     #[test]
+    fn edges_of_partitioning_versions_and_single_filters() {
+        assert!(
+            !ctx(&[("index.routing_partition_size", "1")])
+                .unwrap()
+                .partitioned
+        );
+        let before = |v: i64| {
+            ctx(&[("index.version.created", &v.to_string())])
+                .unwrap()
+                .created_before_3_2
+        };
+        assert!(before(3_010_099));
+        assert!(!before(V_3_2_0));
+        assert!(before(3_010_099 | VERSION_MASK));
+        assert!(!before(3_100_099 | VERSION_MASK));
+        let c = ctx(&[
+            ("index.analysis.analyzer.one.filter", "syn"),
+            ("index.analysis.analyzer.two.tokenizer", "syn"),
+            ("index.analysis.filter.syn.updateable", "true"),
+        ])
+        .unwrap();
+        assert!(c.search_only("one") && !c.search_only("two"));
+    }
+
+    #[test]
+    fn trusted_strings_are_the_formats_and_locales_of_the_mapping() {
+        let mut c = ctx(&[]).unwrap();
+        assert!(!c.trusts("x"));
+        let source = oss_doc::mapping::json::parse(
+            br#"{"_doc":{"dynamic_date_formats":["a","b"],"name":"n","list":["l"],
+                "dynamic_templates":[{"t":{"mapping":{"format":"f","locale":"de"}}}],
+                "properties":{"d":{"print_format":"p","date_formats":"s","format":1}}}}"#,
+        )
+        .unwrap();
+        c.trust_strings_of(&source);
+        for s in ["a", "b", "f", "de", "p", "s"] {
+            assert!(c.trusts(s), "{s}");
+        }
+        for s in ["n", "l", "1", "_doc"] {
+            assert!(!c.trusts(s), "{s}");
+        }
+        c.trust_all();
+        assert!(c.trusts("anything"));
+    }
+
+    #[test]
     fn settings_this_port_does_not_follow_are_refused() {
         assert!(ctx(&[("index.derived_source.enabled", "true")]).is_err());
         assert!(ctx(&[("index.derived_source.enabled", "false")]).is_ok());
