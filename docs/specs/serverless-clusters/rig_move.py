@@ -5,7 +5,9 @@ tenant-42's index with every document a acknowledged, stopped before
 its flip and resumed by a second run, writes acknowledged by the source
 while it follows reaching the target; then a move of tenant-7's slots is called off after its
 land and a, the owner, takes writes again with b holding no copy; and a
-move of a span holding an alias is refused and called off.
+move of a span holding an alias is refused and called off; last, a
+retires its sealed copy of tenant-42's index once the hold passed (AC-37,
+about 6 minutes).
 
   rig_move.py [--bin target/debug/oss-node]
 
@@ -204,6 +206,25 @@ def main():
         must(a, "PUT", "/tenant-8_z/_doc/1?refresh=true", {"n": 1})
         print("map:", must(a, "GET", "/_cluster/settings?flat_settings=true")
               ["persistent"]["serverless.clusters.slots"])
+        # AC-37: a retires its sealed copy of tenant-42's index once the
+        # hold passed (the setting's minimum, 390 s).
+        must(a, "PUT", "/_cluster/settings", {"persistent": {
+            "serverless.clusters.retire_hold_seconds": 390}})
+        began = time.monotonic()
+        rc, err = tool(*clusters, "--slots", "0-5000", "--to", "b", "--retire", "--from", "a",
+                       "--wait-seconds", "120")
+        if rc != 0:
+            raise SystemExit(f"FAIL: retire: {err}")
+        print(f"retired after {time.monotonic() - began:.0f} s")
+        if any(i["index"] == "tenant-42_x" for i in must(a, "GET", "/_cat/indices?format=json")):
+            raise SystemExit("FAIL: a keeps its copy after the retire")
+        for url in (a, b):
+            if count(url, "tenant-42_x") != want + 1:
+                raise SystemExit(f"FAIL: after the retire {url} counts "
+                                 f"{count(url, 'tenant-42_x')} of {want + 1}")
+        rc, err = tool(*clusters, "--slots", "0-5000", "--to", "b", "--retire", "--from", "a")
+        if rc != 0:
+            raise SystemExit(f"FAIL: a retire run again: {err}")
         print("PASS")
     finally:
         for proc in procs:

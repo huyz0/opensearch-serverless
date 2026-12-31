@@ -9,7 +9,7 @@
 use oss_format::{
     ClusterSettings, ClusterValues, ORIGINS_KEY, Origins, SELF_KEY, SLOTS_KEY, SlotMap,
 };
-use oss_types::settings::{Scope, Setting, Source, StrSetting};
+use oss_types::settings::{IntSetting, Scope, Setting, Source, StrSetting};
 
 /// `serverless.clusters.slots`: which cluster owns each slot.
 pub(crate) const SLOTS: StrSetting = StrSetting::new(
@@ -38,8 +38,25 @@ pub(crate) const SELF: StrSetting = StrSetting::new(
 )
 .dynamic();
 
+/// `serverless.clusters.retire_hold_seconds`: how long after a slot's
+/// gained time the cluster that moved it away may retire its sealed copy.
+pub(crate) const RETIRE_HOLD: IntSetting = IntSetting::new(
+    "serverless.clusters.retire_hold_seconds",
+    3_900,
+    390,
+    604_800,
+    Scope::Node,
+    "Seconds after a slot's gained time before the serverless cluster it moved away from may retire its sealed copy of an index in it: at least the gain pause and 10 s, and by default past the longest scroll or point-in-time keep-alive (1 h) and a margin, so views opened before the move end first.",
+)
+.dynamic();
+
 /// Every setting this module defines, for the node's registry.
-pub static SETTINGS: &[&Setting] = &[SLOTS.setting(), ORIGINS.setting(), SELF.setting()];
+pub static SETTINGS: &[&Setting] = &[
+    SLOTS.setting(),
+    ORIGINS.setting(),
+    SELF.setting(),
+    RETIRE_HOLD.setting(),
+];
 
 /// Whether `key` is one of these settings.
 pub(crate) fn names(key: &str) -> bool {

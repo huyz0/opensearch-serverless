@@ -196,6 +196,33 @@ impl<'a> IndexLifecycle<'a> {
         now_millis: i64,
         removed: impl FnOnce(&str, u32),
     ) -> Result<Option<Deleted>, MetaError> {
+        self.delete_as(name, expected_uuid, now_millis, removed, false)
+    }
+
+    /// [`Self::delete_index_with`] for the source's retire of a copy a move
+    /// sealed and ended elsewhere: refused 409 unless the record is sealed,
+    /// and asked no change check. The caller decides the move ended.
+    ///
+    /// # Errors
+    /// As for [`Self::delete_index`], and 409 when not sealed.
+    pub fn retire_index_with(
+        &mut self,
+        name: &str,
+        expected_uuid: Option<&str>,
+        now_millis: i64,
+        removed: impl FnOnce(&str, u32),
+    ) -> Result<Option<Deleted>, MetaError> {
+        self.delete_as(name, expected_uuid, now_millis, removed, true)
+    }
+
+    fn delete_as(
+        &mut self,
+        name: &str,
+        expected_uuid: Option<&str>,
+        now_millis: i64,
+        removed: impl FnOnce(&str, u32),
+        retire: bool,
+    ) -> Result<Option<Deleted>, MetaError> {
         let Some(read) = self.read(name)? else {
             return Ok(None);
         };
@@ -204,7 +231,13 @@ impl<'a> IndexLifecycle<'a> {
         }
         // Before the heads are read and the intent filed: a sealed or
         // frozen index costs a refused delete nothing.
-        self.descriptors.check_delete_held(name, read.held)?;
+        if retire {
+            if !read.held.sealed {
+                return Err(crate::descriptors::not_sealed(name));
+            }
+        } else {
+            self.descriptors.check_delete_held(name, read.held)?;
+        }
         let conditional = self.descriptors.deletes == DeleteMode::Conditional;
         let owned = if conditional {
             self.heads.read_all_of(name, read.shards, &read.uuid)?
@@ -224,10 +257,14 @@ impl<'a> IndexLifecycle<'a> {
             };
             self.queue.enqueue(&intent, now_millis)?;
         }
-        if !self
-            .descriptors
-            .delete_if_unchanged(name, read.held, now_millis)?
-        {
+        let gone = if retire {
+            self.descriptors
+                .delete_sealed_if_unchanged(name, read.held, now_millis)?
+        } else {
+            self.descriptors
+                .delete_if_unchanged(name, read.held, now_millis)?
+        };
+        if !gone {
             return Ok(None);
         }
         removed(&read.uuid, read.shards);

@@ -14,6 +14,8 @@ use oss_format::{ORIGINS_KEY, Origins, SELF_KEY, SLOTS_KEY, SlotGate, SlotMap};
 use oss_meta::{CreateCheck, MetaError};
 use oss_types::settings::{IntSetting, Scope, Setting, Source};
 
+use super::clusters::RETIRE_HOLD;
+
 /// `serverless.clusters.gain_pause_seconds`: how long a cluster that gained
 /// a slot creates nothing in it, so a create already sent to the old owner
 /// cannot land after the new owner created the same name. Its floor covers
@@ -113,6 +115,7 @@ pub(crate) struct LiveClusters {
     /// tell whether a map is set, so it creates nothing.
     answered: AtomicBool,
     pause_ms: AtomicU64,
+    retire_hold_ms: AtomicU64,
     max_forwards: AtomicUsize,
 }
 
@@ -125,6 +128,7 @@ impl Default for LiveClusters {
             })),
             answered: AtomicBool::new(false),
             pause_ms: AtomicU64::new(pause_ms(GAIN_PAUSE.default())),
+            retire_hold_ms: AtomicU64::new(pause_ms(RETIRE_HOLD.default())),
             max_forwards: AtomicUsize::new(usize::try_from(MAX_FORWARDS.default()).unwrap_or(1)),
         }
     }
@@ -146,6 +150,10 @@ impl LiveClusters {
     fn follow(&self, held: &dyn Source) {
         if let Ok(seconds) = GAIN_PAUSE.get(held) {
             self.pause_ms.store(pause_ms(seconds), Ordering::Relaxed);
+        }
+        if let Ok(seconds) = RETIRE_HOLD.get(held) {
+            self.retire_hold_ms
+                .store(pause_ms(seconds), Ordering::Relaxed);
         }
         if let Ok(most) = MAX_FORWARDS.get(held) {
             self.max_forwards
@@ -286,6 +294,16 @@ impl LiveClusters {
             }
             Held::None | Held::Unread(_) => None,
         }
+    }
+
+    /// How long after a slot's gained time its old owner may retire a copy:
+    /// the hold, and never less than the gain pause with its skew.
+    pub(crate) fn retire_hold_ms(&self) -> u64 {
+        let pause = self
+            .pause_ms
+            .load(Ordering::Relaxed)
+            .saturating_add(SKEW_MS);
+        self.retire_hold_ms.load(Ordering::Relaxed).max(pause)
     }
 
     /// The requests a node sends to other clusters at once.
