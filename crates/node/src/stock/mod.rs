@@ -225,7 +225,11 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     server_config.handshake_timeout = std::time::Duration::ZERO;
     server_config.idle_timeout = std::time::Duration::ZERO;
     server_config.security = config.tls.clone();
-    let handing_on = manager::handing_on(config.manager.is_some(), &mut server_config);
+    let handing_on = manager::handing_on(
+        config.manager.is_some(),
+        (&mut server_config, &mut handlers),
+        &committed,
+    );
     // A member serving a mode opens its object store once, for the signed
     // actions' secret and for the bucket.
     let store = match &config.data {
