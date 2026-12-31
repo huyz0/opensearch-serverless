@@ -1,0 +1,188 @@
+//! `GET /_serverless/slot_moves/_names`: an administrator's page through
+//! the catalog names this cluster holds in slots its map moves to another
+//! cluster, the candidates a move resolves. A call makes one LIST of at
+//! most [`MAX_LIST_KEYS`] catalog names and reads no descriptor; the names
+//! are placed by the map in memory. They are raw catalog names: indices,
+//! aliases, data streams, and names deleted but not yet swept alike, so
+//! the caller reads each one's kind. A moving slot takes no creates, so the
+//! list is final once every node of this cluster has read the moving
+//! epoch; a move lists again after its seal.
+
+use std::io::Write as _;
+use std::sync::Arc;
+
+use oss_blob::MAX_LIST_KEYS;
+use oss_meta::{DescriptorStore, MAX_NAME_BYTES, MetaError};
+use oss_rest::{
+    Exception, JSON, Method, Request, Response, RestError, RouteError, Router, write_json_str,
+};
+
+use crate::settings::clusters_live::{LiveClusters, Mapped, is_local};
+
+/// The query parameters a page takes.
+const PARAMS: &[&str] = &["target", "after"];
+
+/// What a page holds at most: the raw names one LIST answers and the same
+/// names escaped into the answer, at most six bytes a byte, with room for
+/// each key's prefix and the framing.
+const ANSWER_BYTES: usize = MAX_LIST_KEYS * (MAX_NAME_BYTES * 7 + 256);
+
+/// The names a source pages through, over the map it follows.
+struct Names {
+    live: Arc<LiveClusters>,
+    descriptors: DescriptorStore,
+}
+
+impl Names {
+    fn page(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+        let target = req.param("target").ok_or_else(|| {
+            RestError::illegal_argument("[target] names the cluster slots move to")
+        })?;
+        oss_format::check_cluster_id(&target)
+            .map_err(|e| RestError::illegal_argument(format!("[target]: {e}")))?;
+        let after = req.param("after");
+        if after.as_ref().is_some_and(|a| a.len() > MAX_NAME_BYTES) {
+            return Err(RestError::illegal_argument(format!(
+                "[after] is a catalog name of at most {MAX_NAME_BYTES} bytes"
+            )));
+        }
+        let mapped = match self.live.routing() {
+            Some(Ok(mapped)) => mapped,
+            Some(Err(why)) => return Err(unavailable(&why)),
+            None => return Err(no_move(&target)),
+        };
+        if !moves_to(&mapped, &target) {
+            return Err(no_move(&target));
+        }
+        req.body().reserve(ANSWER_BYTES)?;
+        let (names, next, inspected) = self
+            .descriptors
+            .raw_names_after("", after.as_deref(), MAX_LIST_KEYS)
+            .map_err(|e| match e {
+                MetaError::InvalidArgument(_) | MetaError::InvalidName(_) => {
+                    RestError::illegal_argument(e.to_string())
+                }
+                _ => unavailable(&e.to_string()),
+            })?;
+        let moving = names
+            .iter()
+            .filter(|name| moving_to(&mapped, name, &target));
+        // ALLOC: the answer, within ANSWER_BYTES reserved above.
+        let mut out: Vec<u8> = Vec::with_capacity(64);
+        write!(out, "{{\"epoch\":{},\"names\":[", mapped.map().epoch())?;
+        for (at, name) in moving.enumerate() {
+            if at > 0 {
+                out.push(b',');
+            }
+            write_json_str(&mut out, name)?;
+        }
+        out.extend_from_slice(b"],\"next\":");
+        match next {
+            Some(next) => write_json_str(&mut out, &next)?,
+            None => out.extend_from_slice(b"null"),
+        }
+        write!(out, ",\"inspected\":{inspected}}}")?;
+        resp.send(200, JSON, &out)
+    }
+}
+
+/// Whether `mapped` moves any slot from this cluster to `target`.
+fn moves_to(mapped: &Mapped, target: &str) -> bool {
+    (0..oss_format::SLOTS).any(|slot| {
+        mapped
+            .map()
+            .place(slot)
+            .is_some_and(|at| at.owner == mapped.this() && at.target == Some(target))
+    })
+}
+
+/// Whether `name` is this cluster's and its slot moves to `target`.
+fn moving_to(mapped: &Mapped, name: &str, target: &str) -> bool {
+    if is_local(name) {
+        return false;
+    }
+    let at = mapped.map().place_name(name);
+    at.owner == mapped.this() && at.target == Some(target)
+}
+
+fn no_move(target: &str) -> RestError {
+    RestError::exception(
+        409,
+        Exception::new(
+            "serverless_slot_move_exception",
+            // ALLOC: error path; one message.
+            format!("this cluster's slot map moves no slot of its own to [{target}]"),
+        ),
+    )
+}
+
+fn unavailable(why: &str) -> RestError {
+    RestError::exception(
+        503,
+        Exception::new(
+            "serverless_slot_unavailable_exception",
+            // ALLOC: error path; one message.
+            format!("the names are not listed now ({why}); retry"),
+        ),
+    )
+}
+
+/// `router` with the listing over the map `live` follows and the catalog
+/// `descriptors` holds.
+///
+/// # Errors
+///
+/// The route is already registered.
+pub(crate) fn mount(
+    router: Router,
+    live: &Arc<LiveClusters>,
+    descriptors: DescriptorStore,
+) -> Result<Router, RouteError> {
+    // ALLOC: once a node.
+    let names = Arc::new(Names {
+        live: Arc::clone(live),
+        descriptors,
+    });
+    router.route(
+        Method::Get,
+        "/_serverless/slot_moves/_names",
+        PARAMS,
+        move |req: &mut Request<'_>, resp: &mut Response<'_>| names.page(req, resp),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use oss_format::{ORIGINS_KEY, SELF_KEY, SLOTS_KEY};
+
+    fn mapped(slots: &str) -> Arc<Mapped> {
+        let live = LiveClusters::default();
+        let held: &[(&str, &str)] = &[
+            (SLOTS_KEY, slots),
+            (SELF_KEY, "a"),
+            (ORIGINS_KEY, "a=http://h:1,b=http://h:2,c=http://h:3"),
+        ];
+        live.apply(&held);
+        match live.routing() {
+            Some(Ok(mapped)) => mapped,
+            _ => panic!("the map reads"),
+        }
+    }
+
+    // tenant-42 -> 3554, globex -> 12846.
+    #[test]
+    fn only_this_clusters_names_moving_to_the_target_are_listed() {
+        let map = mapped("4;_;0-5000=a>b!;5001-8000=a;8001-16383=c>a");
+        assert!(moves_to(&map, "b"));
+        assert!(!moves_to(&map, "a"));
+        assert!(!moves_to(&map, "c"));
+        assert!(moving_to(&map, "tenant-42_x", "b"));
+        assert!(moving_to(&map, ".ds-tenant-42_s-000001", "b"));
+        assert!(!moving_to(&map, "tenant-42_x", "c"));
+        // Another cluster's moving slot, and the cluster's own names.
+        assert!(!moving_to(&map, "globex_x", "a"));
+        assert!(!moving_to(&map, ".plugins-ml-config", "b"));
+    }
+}
