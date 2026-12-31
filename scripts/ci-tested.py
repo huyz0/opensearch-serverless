@@ -13,6 +13,9 @@
                                         DIR for ci-changes.py --retest-each,
                                         and prints batch=<n> and trees=<list>
                                         (batch=0 when any part is unknown)
+  ci-tested.py refreshed REPO           refreshed=<sha>: the `main` commit the
+                                        last passed scheduled run built the
+                                        caches on (empty when none)
   ci-tested.py --self-test              prove the decisions on fixed examples
 
 The merge queue checks the very tree that then lands on `main`, so the `main`
@@ -131,6 +134,12 @@ def merged(repo, sha, tree=None):
     return False
 
 
+def refreshed(page):
+    """The head of the newest passed scheduled run in a runs page, or None."""
+    done = [r for r in page if r.get("event") == "schedule" and r.get("conclusion") == "success"]
+    return max(done, key=lambda r: r["created_at"])["head_sha"] if done else None
+
+
 def head_parent(repo, head):
     """The `main` the newest passed code run of pull request head `head` was merged with."""
     # Newest first: the latest run was merged with the latest `main`.
@@ -240,12 +249,23 @@ def self_test():
     ]
     bad += [f"chain({lines}) -> {got}, expected {want}" for lines, want in chains
             if (got := chain(lines, base)) != want]
+    sched = lambda sha, at, conclusion="success", event="schedule": {
+        "head_sha": sha, "created_at": at, "conclusion": conclusion, "event": event}
+    refreshes = [
+        ([sched(p, "2026-12-31T02:41:00Z"), sched(h, "2026-12-31T04:41:00Z")], h),
+        # A failed refresh did not fill the caches; a push run is no refresh.
+        ([sched(p, "2026-12-31T02:41:00Z"), sched(h, "2026-12-31T04:41:00Z", "failure"),
+          sched(other, "2026-12-31T05:00:00Z", event="push")], p),
+        ([], None),
+    ]
+    bad += [f"refreshed({page}) -> {got}, expected {want}" for page, want in refreshes
+            if (got := refreshed(page)) != want]
     refs = [("gh-readonly-queue/main/pr-2403-48def115b", 2403),
             ("refs/heads/gh-readonly-queue/main/pr-7-0123abc", 7),
             ("refs/heads/main", None),
             ("gh-readonly-queue/main/pr-x-0123", None)]
     bad += [f"pr_number({ref}) -> {got}, expected {want}" for ref, want in refs if (got := pr_number(ref)) != want]
-    total = 2 + len(cases) + len(trees) + len(chains) + len(refs)
+    total = 2 + len(cases) + len(trees) + len(chains) + len(refreshes) + len(refs)
     print("\n".join(bad) if bad else f"ci-tested: self-test ok ({total} cases)")
     return 1 if bad else 0
 
@@ -253,13 +273,17 @@ def self_test():
 def main():
     if "--self-test" in sys.argv:
         return self_test()
-    mode, repo, what = sys.argv[1], sys.argv[2], sys.argv[3]
+    mode, repo = sys.argv[1], sys.argv[2]
+    what = sys.argv[3] if len(sys.argv) > 3 else ""
     try:
         if mode == "merged":
             tree = sys.argv[4] if len(sys.argv) > 4 else None
             print(f"verified={str(merged(repo, what, tree)).lower()}")
         elif mode == "parent":
             print(f"tested_parent={parent(repo, what) or ''}")
+        elif mode == "refreshed":
+            page = gh(f"repos/{repo}/actions/workflows/ci.yml/runs?event=schedule&branch=main&per_page=10")
+            print(f"refreshed={refreshed(page['workflow_runs']) or ''}")
         elif mode == "batch":
             count, trees = batch(repo, what)
             print(f"batch={count}")
@@ -271,7 +295,7 @@ def main():
     # check rather than failing the job.
     except Exception as e:  # noqa: BLE001
         print(f"::warning::could not read earlier runs ({e}); running every check", file=sys.stderr)
-        print({"merged": "verified=false", "parent": "tested_parent="}.get(mode, "batch=0\ntrees="))
+        print({"merged": "verified=false", "parent": "tested_parent=", "refreshed": "refreshed="}.get(mode, "batch=0\ntrees="))
     return 0
 
 
