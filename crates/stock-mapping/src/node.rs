@@ -203,7 +203,7 @@ pub(crate) fn check_no_remaining(members: &Members, message: &str) -> Result<()>
     Err(Failure::parsing(out))
 }
 
-/// `check_no_remaining` for a field: "Mapping definition for [name] has
+/// `check_no_remaining` for a field: "Mapping definition for \[name\] has
 /// unsupported parameters: ".
 pub(crate) fn check_field_remaining(name: &str, members: &Members) -> Result<()> {
     // ALLOC: error path only when members remain; the prefix is short.
