@@ -12,8 +12,10 @@
 //! (`oss_stock_manager::caretaker`) until it handed the role to a Java
 //! node.
 
+mod allocation;
 mod files;
 mod handing_on;
+mod leader_settings;
 mod stand;
 
 pub(crate) use handing_on::handing_on;

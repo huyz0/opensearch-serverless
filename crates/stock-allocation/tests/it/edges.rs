@@ -195,6 +195,29 @@ fn a_delay_runs_on_the_clock_kept_between_rounds() {
         next_delayed_allocation(&after, &settings, &DelayClock::new(), half, half).unwrap(),
         Some(MINUTE)
     );
+    // A clock read from the state at `half` keeps that time across rounds.
+    let read = DelayClock::read(&after, half).unwrap();
+    assert_eq!(read.len(), 2);
+    let later = half.saturating_add(HALF);
+    assert_eq!(
+        next_delayed_allocation(&after, &settings, &read, later, later).unwrap(),
+        Some(HALF)
+    );
+    let mut broken = after.clone();
+    let table = broken.routing_table.indices.make_mut("j").unwrap();
+    let mut copies = table.shards.remove(&0).unwrap();
+    let assigned = copies
+        .shards
+        .iter()
+        .find(|c| c.current_node_id.is_some())
+        .unwrap()
+        .clone();
+    copies.shards.push(assigned);
+    table.shards.insert(0, copies);
+    assert!(matches!(
+        DelayClock::read(&broken, half),
+        Err(AllocationError::Inconsistent { .. })
+    ));
 
     // A later round past the minute clears both markers; another failure triggers it.
     let s0 = shard(&after, "j", "0");
