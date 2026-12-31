@@ -23,6 +23,18 @@ Reading ahead alone gave no measurable gain: with it, 8.5% of 1,000-document bul
 
 No setting: measured with no downside on the rig (AC-9: indexing throughput up about 33% at one shard, search p99 after the load no worse, peak resident memory up about 80 MiB of about 520), so per the switches rule the change is on with no switch.
 
+### Translog sync outside the lock
+
+With segments built outside the lock, a non-refresh bulk still fsynced the translog generation and `translog.ckp` holding the copy, so bulks on one copy queued behind each fsync. Java splits `TranslogWriter.syncUpTo`: the buffer is written and the checkpoint taken under the writer's lock, then the fsync and the checkpoint write run under a separate sync lock, and `IndexShard.sync` groups waiting requests (`AsyncIOProcessor`) so one fsync serves many. This follows Java.
+
+- `oss-stock-engine` translog (`translog/sync.rs`, `translog_sync.rs`): `Translog::take_sync` writes out the buffer, takes the checkpoint and numbers it (an epoch, in the order taken) as the newest offered; `TranslogSync::run` takes the translog's sync lock, returns at once when a later epoch is already durable, else fsyncs the generation of the newest checkpoint offered, then writes and fsyncs `translog.ckp`, so syncs waiting behind one fsync share the next. The checkpoint is marked synced when taken, so a roll, trim, snapshot or close that follows syncs through the same lock, waiting for a sync in flight. A failed run closes the translog; a sync run after its translog closed or was dropped writes nothing, so it cannot put an older `translog.ckp` back over one the reopened copy wrote. The order fsync generation, then checkpoint is kept.
+- `LocalShard`: `take_sync` gives a `PendingSync` (with the global checkpoint at the take), `PendingSync::run` an outcome, and `finish_sync` marks the sequence numbers persisted and raises the synced global checkpoint, or fails the engine if the run failed. An outcome from a translog since closed changes nothing on the new one, and a failed one still fails the bulk. `sync` is the three in a row.
+- Node `stock_shards` `bulk` (`primary_bulk.rs`): a bulk without `refresh` takes the sync holding the copy, lets the copy go, builds a taken segment (so holders waiting for the build do not wait for the fsync too), runs the sync, then locks the copy again (without waiting for a build) to finish it, and answers. A refresh bulk syncs holding the copy as before, since its commit follows. Replica writes and other syncs are unchanged.
+
+Refresh here is a Lucene commit, so a refresh or realtime get can now commit operations whose translog fsync is still running; the commit's local checkpoint is the processed one, as in Java, and nothing is acknowledged before its fsync.
+
+No setting: AC-13 measured no downside (indexing, search p99 and peak memory equal to main within noise), so by the same rule as above the change is on with no switch.
+
 Not changed: any request, answer, translog or Lucene content, or the hybrid writer.
 
 ## Acceptance criteria
@@ -37,6 +49,10 @@ Not changed: any request, answer, translog or Lucene content, or the hybrid writ
 - AC-7: a stock shard's published flush is searched after a refresh; a failed build fails the shard, which then refuses a take (`crates/stock-engine/tests/engine_taken_flush.rs`).
 - AC-8: four threads bulking with a small buffer, one bulk in four refreshing, build segments, keep every document and leave no build marked; while a bulk's build is held, another bulk applies, while a refresh and a refresh bulk of only conflicts wait and succeed after the publish, the copy still held; a holder that may commit waits for a build, a bulk does not until the copy stalls, then waits too (`crates/node/src/stock/stock_shards/primary_bulk_tests.rs`).
 - AC-9: on the rig, the data node bench at 1 shard (800,000 documents, 6 clients) indexes faster than main in alternating runs of the same binary pair, with search p99 and peak memory recorded (`scripts/stock-rig/bench/datanode.py --binary`, provisional).
+- AC-10: a sync run after a later one finds its checkpoint durable, with one fsync for both; nothing taken is durable before it runs; syncs waiting behind a held fsync share one more; a roll waits for a running sync and covers a taken one; a failed fsync closes the translog; a sync with nothing new fsyncs nothing and the translog keeps what a roll made durable even when a taken sync is dropped; a sync taken before a roll failed halfway fails too; a sync run after its translog was dropped and the files reopened writes nothing and the reopened checkpoint survives a power loss (`crates/stock-engine/tests/translog_sync_split.rs`); every existing translog crash, Java format and edge test passes.
+- AC-11: a shard's taken sync marks its operations persisted and raises the synced global checkpoint only when finished, and a failed one fails the shard when finished; syncs finished in reverse order never lower either checkpoint; a sync from a translog since dropped changes nothing on the reopened shard and, if it failed, errs without failing it (`crates/stock-engine/tests/engine_sync_split.rs`).
+- AC-12: a node bulk answers with its operations persisted and the global checkpoint synced; while one bulk's fsync is held, another bulk applies and the first neither answers nor has its operations marked persisted until the fsync runs; four threads bulking with refreshes keep every document (`crates/node/src/stock/stock_shards/primary_bulk_tests.rs`).
+- AC-13: on the rig, the data node bench at 1 shard (800,000 documents, 6 clients), alternating main and branch binaries, with search p99 and peak memory recorded (`scripts/stock-rig/bench/datanode.py --binary`, provisional).
 
 ## S3 request budget
 

@@ -265,3 +265,73 @@ fn while_a_bulk_builds_other_bulks_apply_and_a_refresh_waits_for_it() {
         );
     });
 }
+
+#[test]
+fn a_bulk_answers_once_its_sync_without_the_copy_persisted_it() {
+    let root = TempDir::new("stock-bulk-sync");
+    let engine = shards(&root);
+    let copy = assigned(true, "new shard recovery", "a0");
+    engine.open(&state(), &copy).unwrap();
+    let slot = engine.slot(&copy.shard).unwrap();
+    for b in 0..3 {
+        let answer = engine
+            .bulk(BulkRequest {
+                index: INDEX.into(),
+                shard: 0,
+                operations: (0..5).map(|d| wide(&format!("{b}-{d}"), d, 10)).collect(),
+                ..BulkRequest::default()
+            })
+            .unwrap();
+        assert!(answer.outcomes.iter().all(|o| o.failure.is_none()));
+        let stats = lock_now(&slot).with(|s| s.seq_no_stats()).unwrap();
+        assert_eq!(stats.local_checkpoint, stats.max_seq_no, "bulk {b}");
+        assert_eq!(stats.max_seq_no, 5 * b + 4);
+        let synced = lock_now(&slot)
+            .with(|s| s.synced_global_checkpoint())
+            .unwrap();
+        assert_eq!(
+            synced, stats.max_seq_no,
+            "one copy: the global checkpoint is synced"
+        );
+    }
+}
+
+#[test]
+fn while_a_bulk_syncs_without_the_copy_another_applies_and_it_answers_after() {
+    let root = TempDir::new("stock-bulk-sync-paused");
+    let engine = shards(&root);
+    let copy = assigned(true, "new shard recovery", "a0");
+    engine.open(&state(), &copy).unwrap();
+    let slot = engine.slot(&copy.shard).unwrap();
+    let building = Arc::clone(&lock_now(&slot).building);
+    let (started, on_start) = mpsc::sync_channel(1);
+    let (go, on_go) = mpsc::sync_channel(1);
+    *building.sync_pause.lock().unwrap() = Some((started, on_go));
+    let ops = |from: usize| -> Vec<BulkOperation<'static>> {
+        (from..from + 5)
+            .map(|i| wide(&i.to_string(), i, 10))
+            .collect()
+    };
+    let (sent, done) = mpsc::sync_channel(1);
+    thread::scope(|scope| {
+        let engine = &engine;
+        scope.spawn(move || {
+            assert!(send(engine, ops(0), false).iter().all(Option::is_none));
+            sent.send(()).unwrap();
+        });
+        on_start.recv().unwrap();
+        // The first bulk's fsync is held: the copy is free for another.
+        assert!(send(engine, ops(100), false).iter().all(Option::is_none));
+        assert!(done.try_recv().is_err(), "the first has not answered");
+        let stats = lock_now(&slot).with(|s| s.seq_no_stats()).unwrap();
+        assert_eq!(stats.max_seq_no, 9);
+        assert_eq!(
+            stats.local_checkpoint, -1,
+            "the first bulk's operations are not yet marked persisted"
+        );
+        go.send(()).unwrap();
+        done.recv().unwrap();
+    });
+    let stats = lock_now(&slot).with(|s| s.seq_no_stats()).unwrap();
+    assert_eq!(stats.local_checkpoint, 9);
+}

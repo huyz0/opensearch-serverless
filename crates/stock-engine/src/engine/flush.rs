@@ -13,6 +13,7 @@ use std::sync::atomic::Ordering;
 use oss_shard_engine::CommitPoint;
 
 use super::{EngineError, LocalShard};
+use crate::translog::{TranslogError, TranslogId, TranslogSync};
 
 impl LocalShard<'_> {
     /// Syncs the translog: every operation added so far is durable, the
@@ -23,11 +24,49 @@ impl LocalShard<'_> {
     ///
     /// The translog failing, which fails the shard.
     pub fn sync(&mut self) -> Result<(), EngineError> {
+        let taken = self.take_sync()?;
+        let ran = taken.run();
+        self.finish_sync(ran)
+    }
+
+    /// The first half of [`Self::sync`], holding the shard: writes out the
+    /// translog's buffer and takes its checkpoint. Run what it returns with
+    /// [`PendingSync::run`] after letting the shard go (Java's
+    /// `IndexShard.sync(location, listener)`), then hand the outcome to
+    /// [`Self::finish_sync`] holding it again.
+    ///
+    /// # Errors
+    ///
+    /// The translog failing, which fails the shard.
+    pub fn take_sync(&mut self) -> Result<PendingSync, EngineError> {
         self.ensure_open()?;
         let global_checkpoint = self.global_checkpoint;
-        match self.translog.sync() {
-            Ok(persisted) => {
-                for seq_no in persisted {
+        match self.translog.take_sync() {
+            Ok(taken) => Ok(PendingSync {
+                taken,
+                global_checkpoint,
+            }),
+            Err(e) => Err(self.fail(e.into())),
+        }
+    }
+
+    /// Records what a [`PendingSync`] made durable: the persisted checkpoint
+    /// moves over its operations, and its global checkpoint is persisted.
+    ///
+    /// # Errors
+    ///
+    /// The sync's failure, which fails the shard.
+    pub fn finish_sync(&mut self, ran: SyncOutcome) -> Result<(), EngineError> {
+        if ran.translog != self.translog.id() {
+            // Taken from a translog since closed (the copy reopened): this
+            // one read its state from disk and owes nothing to that sync,
+            // but what the sync failed to make durable is not acknowledged.
+            return ran.outcome.map(drop).map_err(EngineError::Translog);
+        }
+        match ran.outcome {
+            Ok((persisted, global_checkpoint)) => {
+                let earlier = self.translog.take_persisted();
+                for seq_no in earlier.into_iter().chain(persisted) {
                     self.tracker.mark_seq_no_as_persisted(seq_no);
                 }
                 self.synced_global_checkpoint
@@ -152,5 +191,41 @@ impl LocalShard<'_> {
             min_retained_seq_no: self.min_retained_seq_no,
             max_unsafe_auto_id_timestamp: self.max_unsafe_auto_id_timestamp,
         }
+    }
+}
+
+/// A translog sync taken holding the shard, to run without it.
+#[derive(Debug)]
+#[must_use = "a taken sync makes nothing durable until it runs"]
+pub struct PendingSync {
+    taken: TranslogSync,
+    global_checkpoint: i64,
+}
+
+impl PendingSync {
+    /// Fsyncs the translog, or waits for another sync's fsync that covers
+    /// this one; nothing else waits on it meanwhile.
+    pub fn run(self) -> SyncOutcome {
+        let global_checkpoint = self.global_checkpoint;
+        let translog = self.taken.translog();
+        SyncOutcome {
+            outcome: self.taken.run().map(|seq_nos| (seq_nos, global_checkpoint)),
+            translog,
+        }
+    }
+}
+
+/// What a [`PendingSync`] made durable, for [`LocalShard::finish_sync`].
+#[derive(Debug)]
+#[must_use = "the shard learns what is durable only from finish_sync"]
+pub struct SyncOutcome {
+    outcome: Result<(Vec<i64>, i64), TranslogError>,
+    translog: TranslogId,
+}
+
+impl SyncOutcome {
+    /// Whether the sync failed, which fails the shard once finished.
+    pub fn failed(&self) -> bool {
+        self.outcome.is_err()
     }
 }
