@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use oss_stock_cluster_state::{ClusterState, Set};
 use oss_stock_coordination::wire::{Join, JoinRequest, PublishResponse, PublishWithJoinResponse};
-use oss_stock_leader::{Leader, LeaderEffect, LeaderSettings, Limits, StateBudget, Unbounded};
+use oss_stock_leader::{
+    Allocator, Leader, LeaderEffect, LeaderSettings, Limits, StateBudget, TaskFailure, Unbounded,
+};
 use oss_stock_manager::caretaker::Handover;
 use oss_stock_manager::{
     CoordinationState, DefaultElectionStrategy, InMemoryPersistedState, PersistError,
@@ -111,6 +113,37 @@ pub(crate) fn join_request(source: &DiscoveryNode) -> JoinRequest {
     }
 }
 
+/// An allocator that changes nothing.
+pub(crate) struct NoAllocation;
+
+impl Allocator for NoAllocation {
+    fn adapt_auto_expand_replicas(
+        &mut self,
+        _state: &ClusterState,
+        _now_ms: u64,
+    ) -> Result<Option<ClusterState>, TaskFailure> {
+        Ok(None)
+    }
+
+    fn disassociate_dead_nodes(
+        &mut self,
+        _state: &ClusterState,
+        _reason: &str,
+        _now_ms: u64,
+    ) -> Result<Option<ClusterState>, TaskFailure> {
+        Ok(None)
+    }
+
+    fn reroute(
+        &mut self,
+        _state: &ClusterState,
+        _reason: &str,
+        _now_ms: u64,
+    ) -> Result<Option<ClusterState>, TaskFailure> {
+        Ok(None)
+    }
+}
+
 /// How a leader is made.
 pub(crate) struct Setup {
     pub(crate) nodes: Vec<DiscoveryNode>,
@@ -118,6 +151,7 @@ pub(crate) struct Setup {
     pub(crate) voters: Vec<DiscoveryNode>,
     pub(crate) limit: usize,
     pub(crate) budget: Box<dyn StateBudget + Send>,
+    pub(crate) allocator: Box<dyn Allocator + Send>,
     pub(crate) fail: Arc<AtomicBool>,
 }
 
@@ -129,6 +163,7 @@ impl Default for Setup {
             voters: Vec::new(),
             limit: 16,
             budget: Box::new(Unbounded),
+            allocator: Box::new(NoAllocation),
             fail: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -199,6 +234,7 @@ pub(crate) fn leader(setup: Setup) -> L {
         },
         LeaderSettings::default(),
         setup.budget,
+        setup.allocator,
         Box::new(move || format!("uuid-{}", next.fetch_add(1, Ordering::Relaxed))),
     ) else {
         panic!("an elected manager leads");

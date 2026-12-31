@@ -1,10 +1,11 @@
-//! The leader's task executors: joins (`JoinTaskExecutor`) and the
-//! reconfiguration task.
+//! The leader's task executors: joins (`JoinTaskExecutor`), the
+//! reconfiguration task, node removal and the batched reroute.
 
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_manager::{CoordinationState, ElectionStrategy, PersistedState};
 use oss_transport::node::DiscoveryNode;
 
+use super::routing::{self, Allocator, Reroutes};
 use super::{LeaderTask, TaskKey};
 use crate::joins::{JoinTask, execute_joins};
 use crate::reconfigure::improve_configuration;
@@ -16,6 +17,11 @@ pub(super) struct Executors<'a, P, S> {
     pub(super) local: &'a DiscoveryNode,
     pub(super) coordination: &'a CoordinationState<P, S>,
     pub(super) auto_shrink: bool,
+    pub(super) allocator: &'a mut dyn Allocator,
+    pub(super) reroutes: &'a mut Reroutes,
+    pub(super) now_ms: u64,
+    /// Set when a join batch added a node: a post-join reroute is due.
+    pub(super) post_join_reroute: bool,
 }
 
 impl<P: PersistedState, S: ElectionStrategy, C> TaskExecutors<TaskKey, LeaderTask<C>>
@@ -41,11 +47,11 @@ impl<P: PersistedState, S: ElectionStrategy, C> TaskExecutors<TaskKey, LeaderTas
                             timeout_ms: queued.timeout_ms,
                             task: JoinTask::clone(task),
                         }),
-                        LeaderTask::Reconfigure => None,
+                        _ => None,
                     })
                     .collect();
                 debug_assert_eq!(joins.len(), tasks.len(), "one key, one kind of task");
-                execute_joins(state, &self.local.id, &joins)
+                self.joins(state, &joins)
             }
             TaskKey::Reconfigure => {
                 let next = improve_configuration(
@@ -64,6 +70,65 @@ impl<P: PersistedState, S: ElectionStrategy, C> TaskExecutors<TaskKey, LeaderTas
                     outcomes: tasks.iter().map(|_| Ok(())).collect(),
                 }
             }
+            TaskKey::NodeLeft => routing::remove_nodes(
+                state,
+                tasks.iter().filter_map(|queued| match &queued.task {
+                    LeaderTask::NodeLeft { node, reason } => Some((&**node, reason.as_str())),
+                    _ => None,
+                }),
+                tasks.len(),
+                self.allocator,
+                self.now_ms,
+            ),
+            TaskKey::Reroute => {
+                // A promoted request's task does nothing; the pending one
+                // reroutes once for the batch.
+                let current = tasks.iter().find_map(|queued| match &queued.task {
+                    LeaderTask::Reroute { generation, reason }
+                        if self.reroutes.take(*generation) =>
+                    {
+                        Some(reason.as_str())
+                    }
+                    _ => None,
+                });
+                let Some(reason) = current else {
+                    return routing::succeeded(tasks.len(), state, None);
+                };
+                match self.allocator.reroute(state, reason, self.now_ms) {
+                    Ok(next) => routing::succeeded(tasks.len(), state, next),
+                    Err(failure) => routing::failed(tasks.len(), &failure),
+                }
+            }
+        }
+    }
+}
+
+impl<P, S> Executors<'_, P, S> {
+    /// `JoinTaskExecutor.execute`: a batch that added or replaced a node
+    /// (`nodesChanged`) asks for a post-join reroute, then adapts the
+    /// auto-expanded replica counts in its own state.
+    fn joins(&mut self, state: &ClusterState, joins: &[Queued<JoinTask>]) -> BatchResult {
+        let mut result = execute_joins(state, &self.local.id, joins);
+        let Some(next) = result
+            .state
+            .as_mut()
+            .filter(|next| next.state.nodes.nodes != state.nodes.nodes)
+        else {
+            return result;
+        };
+        self.post_join_reroute = true;
+        match self
+            .allocator
+            .adapt_auto_expand_replicas(&next.state, self.now_ms)
+        {
+            Ok(Some(adapted)) => {
+                next.routing_changed |= adapted.routing_table != next.state.routing_table;
+                next.metadata_changed |= adapted.metadata != next.state.metadata;
+                next.state = adapted;
+                result
+            }
+            Ok(None) => result,
+            Err(failure) => routing::failed(joins.len(), &failure),
         }
     }
 }

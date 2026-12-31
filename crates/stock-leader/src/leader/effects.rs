@@ -99,6 +99,14 @@ pub enum Effect<C> {
         /// Its term.
         term: i64,
     },
+    /// A node removal or reroute failed, for the host's log at error
+    /// level (`unexpected failure during [source]`).
+    TaskFailed {
+        /// The task's source.
+        source: String,
+        /// The failure.
+        failure: TaskFailure,
+    },
     /// This node no longer leads (`becomeCandidate`): the host takes the
     /// coordination state back ([`super::Leader::into_handback`]) and
     /// stands again or follows.
@@ -126,6 +134,21 @@ pub enum LeaderTask<C> {
     },
     /// Move the voting configuration (`reconfigure`).
     Reconfigure,
+    /// Remove a node that failed its checks or left
+    /// (`NodeRemovalClusterStateTaskExecutor.Task`).
+    NodeLeft {
+        /// The node.
+        node: Box<DiscoveryNode>,
+        /// Why.
+        reason: String,
+    },
+    /// A batched reroute; only the pending generation's task reroutes.
+    Reroute {
+        /// The request's generation.
+        generation: u64,
+        /// Why.
+        reason: String,
+    },
 }
 
 /// The batching key of a [`LeaderTask`], naming its executor.
@@ -135,6 +158,10 @@ pub enum TaskKey {
     Join,
     /// The reconfiguration task.
     Reconfigure,
+    /// `NodeRemovalClusterStateTaskExecutor`.
+    NodeLeft,
+    /// `BatchedRerouteService`'s task.
+    Reroute,
 }
 
 /// The leader's dynamic settings.
