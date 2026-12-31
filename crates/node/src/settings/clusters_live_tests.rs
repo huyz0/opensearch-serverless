@@ -122,3 +122,29 @@ fn the_catalog_check_asks_the_live_map() {
     assert_eq!(status(check.check("globex_x")), None);
     assert_eq!(status(check.check("tenant-42_x")), Some(400));
 }
+
+#[test]
+fn only_this_clusters_frozen_slots_are_frozen_here() {
+    let live = LiveClusters::default();
+    assert!(!live.frozen_here("acme_x"));
+    let frozen = "4;_;0-5000=a>b!;5001-8000=a>b;8001-12000=b>a!;12001-16383=c";
+    live.apply(&source(&[
+        (SLOTS_KEY, frozen),
+        (ORIGINS_KEY, ORIGINS),
+        (SELF_KEY, "a"),
+    ]));
+    assert!(live.frozen_here("tenant-42_x"));
+    // A data stream's backing index goes with its stream's slot.
+    assert!(live.frozen_here(".ds-tenant-42_logs-000001"));
+    // Moving, not frozen, takes writes.
+    assert!(!live.frozen_here("acme_x"));
+    // Another cluster's slot, frozen or not, takes none here.
+    assert!(live.frozen_here("initech_x"));
+    assert!(live.frozen_here("globex_x"));
+    live.apply(&source(&[(SLOTS_KEY, "5;_;0-16383=a"), (SELF_KEY, "a")]));
+    assert!(!live.frozen_here("tenant-42_x"));
+    // This cluster's own names are never frozen.
+    assert!(!live.frozen_here(".plugins-ml-config"));
+    live.apply(&source(&[(SLOTS_KEY, "garbage"), (SELF_KEY, "a")]));
+    assert!(!live.frozen_here("tenant-42_x"));
+}

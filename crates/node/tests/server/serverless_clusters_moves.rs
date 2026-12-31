@@ -92,3 +92,56 @@ fn a_source_lists_the_names_its_moving_slots_hold() {
         serde_json::json!(["tenant-42_y", "tenant-42_z"])
     );
 }
+
+// AC-27
+#[test]
+fn writes_into_a_frozen_slot_answer_503_until_it_thaws() {
+    let dir = TempDir::new("moves-frozen");
+    let a = boot(dir.path(), "na");
+    let origins = format!("a=http://{},b=http://127.0.0.1:1", a.addr());
+    map(&a, "a", &origins, "1;_;0-16383=a");
+    for name in ["tenant-42_x", "initech_x"] {
+        let (status, text) = send(&a, "PUT", &format!("/{name}"), Some("{}"));
+        assert_eq!(status, 200, "{text}");
+    }
+    let doc = Some(r#"{"n":1}"#);
+    let (status, text) = send(&a, "PUT", "/tenant-42_x/_doc/1?refresh=true", doc);
+    assert_eq!(status, 201, "{text}");
+    // Moving but not frozen: writes go on.
+    map(&a, "a", &origins, "2;_;0-5000=a>b;5001-16383=a");
+    let (status, text) = send(&a, "PUT", "/tenant-42_x/_doc/2", doc);
+    assert_eq!(status, 201, "{text}");
+    // Frozen: every write into the slot is refused 503, others go on.
+    map(&a, "a", &origins, "3;_;0-5000=a>b!;5001-16383=a");
+    let frozen = |method: &str, path: &str, body: Option<&str>| {
+        let (status, text) = send(&a, method, path, body);
+        assert_eq!(status, 503, "{method} {path}: {text}");
+        assert_eq!(
+            json(&text)["error"]["type"],
+            "serverless_slot_frozen",
+            "{text}"
+        );
+    };
+    frozen("PUT", "/tenant-42_x/_doc/3", doc);
+    frozen("PUT", "/tenant-42_x/_create/5", doc);
+    frozen("POST", "/tenant-42_x/_update/1", Some(r#"{"doc":{"n":2}}"#));
+    frozen("DELETE", "/tenant-42_x/_doc/1", None);
+    let bulk = "{\"index\":{\"_index\":\"tenant-42_x\",\"_id\":\"4\"}}\n{\"n\":4}\n\
+                {\"index\":{\"_index\":\"initech_x\",\"_id\":\"4\"}}\n{\"n\":4}\n";
+    let (status, text) = send(&a, "POST", "/_bulk", Some(bulk));
+    assert_eq!(status, 200, "{text}");
+    let items = json(&text)["items"].clone();
+    assert_eq!(items[0]["index"]["status"], 503, "{text}");
+    assert_eq!(
+        items[0]["index"]["error"]["type"], "serverless_slot_frozen",
+        "{text}"
+    );
+    assert_eq!(items[1]["index"]["status"], 201, "{text}");
+    // Reads go on while frozen.
+    let (status, text) = send(&a, "GET", "/tenant-42_x/_doc/1", None);
+    assert_eq!(status, 200, "{text}");
+    // Thawed, the slot takes writes again.
+    map(&a, "a", &origins, "4;_;0-5000=a>b;5001-16383=a");
+    let (status, text) = send(&a, "PUT", "/tenant-42_x/_doc/3", doc);
+    assert_eq!(status, 201, "{text}");
+}

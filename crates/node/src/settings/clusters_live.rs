@@ -202,6 +202,29 @@ impl LiveClusters {
         }
     }
 
+    /// Whether a writer here refuses writes into `name`, by the map as last
+    /// read: its slot is frozen moving away from this cluster, or another
+    /// cluster owns it (a move ended, and a sender's map is behind). `false`
+    /// without a map, and while the map does not read: writes go on until
+    /// the seal stops them, as on a node whose map lags.
+    pub(crate) fn frozen_here(&self, name: &str) -> bool {
+        if is_local(name) {
+            return false;
+        }
+        match &self
+            .seen
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .held
+        {
+            Held::Map(mapped) => {
+                let placed = mapped.map().place_name(name);
+                placed.frozen || placed.owner != mapped.this()
+            }
+            Held::None | Held::Unread(_) => false,
+        }
+    }
+
     /// The requests a node sends to other clusters at once.
     pub(crate) fn max_forwards(&self) -> usize {
         self.max_forwards.load(Ordering::Relaxed).max(1)

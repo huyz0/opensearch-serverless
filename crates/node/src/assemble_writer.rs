@@ -69,5 +69,7 @@ pub(crate) fn role(
     }
     // Every writer reads the seals of the migration targets it holds.
     role.set_migration_seals(Arc::clone(store), config.base.clone());
+    // Every writer refuses writes into slots its map freezes moving away.
+    role.set_slot_freezes(Arc::clone(&config.live.clusters));
     Arc::new(role)
 }
