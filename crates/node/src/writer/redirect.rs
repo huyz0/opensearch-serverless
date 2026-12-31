@@ -82,6 +82,13 @@ impl WriterRole {
         }
     }
 
+    /// Forgets the node remembered to hold `shard` of index `uuid`, after
+    /// a forward or a seal there failed.
+    pub(super) fn forget_holder(&self, uuid: &str, shard: u32) {
+        // ALLOC: one key a forgotten holder.
+        lock(&self.redirects).remove(&(uuid.to_owned(), shard));
+    }
+
     /// The live node known to hold a shard this node does not.
     pub(super) fn redirect(&self, uuid: &str, shard: u32) -> Option<String> {
         // ALLOC: one key a lookup.
@@ -215,8 +222,7 @@ impl WriterRole {
             .iter()
             .any(|r| matches!(r, ItemResult::Failed { status, .. } if *status >= 500))
         {
-            // ALLOC: one key a failed forward.
-            lock(&self.redirects).remove(&(index.uuid.clone(), shard));
+            self.forget_holder(&index.uuid, shard);
             self.unsteer(&index.uuid, shard);
         }
         if results.first().is_some_and(refused_as_not_owner) {

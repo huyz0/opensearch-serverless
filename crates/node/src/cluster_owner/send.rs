@@ -7,6 +7,7 @@ use oss_transport::actions::migrate::{
 use oss_transport::actions::placement::{
     HandedRequest, HandedResponse, PrepareRequest, PrepareResponse,
 };
+use oss_transport::actions::slot_seal::{SealRequest, SealResponse};
 use oss_transport::actions::write::{BulkRequest, BulkResponse};
 
 use crate::forward::{BulkForwarder, ForwardError};
@@ -107,6 +108,21 @@ pub trait BulkSend: Send + Sync {
     ) -> Result<LeaderPollResponse, ForwardError> {
         Err(ForwardError::NoPeer)
     }
+
+    /// Asks node `node_id` to seal a shard it holds, or lift its seal,
+    /// waiting at most `wait`. A sender with no transport asks no one.
+    ///
+    /// # Errors
+    ///
+    /// [`ForwardError`]: nothing sent, the node gone, or the call failed.
+    fn seal(
+        &self,
+        _node_id: &str,
+        _request: &SealRequest,
+        _wait: std::time::Duration,
+    ) -> Result<SealResponse, ForwardError> {
+        Err(ForwardError::NoPeer)
+    }
 }
 
 impl<L: Leases> BulkSend for BulkForwarder<L> {
@@ -163,5 +179,14 @@ impl<L: Leases> BulkSend for BulkForwarder<L> {
         request: &LeaderPollRequest,
     ) -> Result<LeaderPollResponse, ForwardError> {
         BulkForwarder::leader_poll(self, node_id, request)
+    }
+
+    fn seal(
+        &self,
+        node_id: &str,
+        request: &SealRequest,
+        wait: std::time::Duration,
+    ) -> Result<SealResponse, ForwardError> {
+        BulkForwarder::seal(self, node_id, request, wait)
     }
 }

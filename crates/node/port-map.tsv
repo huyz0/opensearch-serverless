@@ -1536,6 +1536,7 @@ src/state_role/settings/snapshots.rs	new		no Java counterpart (the Java shell ke
 src/state_role/settings/profile.rs	new		no Java counterpart: the ebs profile that defaults every register backend to the state group
 src/boot/config/local_copy/state_role/tests.rs	new		tests of the state role node configuration, its backends and the ebs profile
 src/cluster_owner/send.rs	new		the call a forward makes to a shard owner and the transport's, split from cluster_owner.rs
+src/cluster_owner/source.rs	new		which indexes exist, as the writer's cluster routes ask, split from cluster_owner.rs
 src/profile/mod.rs	new		the coordination seam: which coordination a node runs, chosen once at start (ADR 0218)
 src/profile/tests.rs	new		tests of the coordination seam
 src/stock/ebs_member_tests.rs	new		tests of a member serving ebs started whole: its quorum log replica answers signed writers on its transport and reopens after a stop
@@ -1721,6 +1722,8 @@ src/writer/opener/open_held.rs	new		opening a shard once its head is held: hand-
 src/writer/merging_tests.rs	new		tests of the node merge gate and merge settings
 src/writer/migrate/mod.rs	new		online index migration (ADR 0220), no Java counterpart: the Java shell has none and stock needs a plugin (AOSC)
 src/writer/migrate/moving.rs	new		the writer's refusal of writes into a slot frozen moving to another serverless cluster; no Java counterpart
+src/writer/migrate/moving_ask.rs	new		a slot move's seal of a shard on the node that holds it, asked over the transport; no Java counterpart
+src/writer/migrate/moving_ask_tests.rs	new		unit tests of the seal asked where a shard is held
 src/writer/migrate/nudge.rs	new		the in-memory seats through which another node tells a running migration its record changed (ADR 0220); no Java counterpart
 src/writer/migrate/bucket.rs	new		the registry of migration runs in fixed-count bucket registers (ADR 0220 item 13); no Java counterpart
 src/writer/migrate/bucket_read.rs	new		the migration registry's bucket count and the active runs of one bucket; no Java counterpart

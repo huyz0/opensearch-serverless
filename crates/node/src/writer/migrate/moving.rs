@@ -15,16 +15,16 @@ use std::sync::{Arc, OnceLock};
 use oss_writer::bulk::IndexInfo;
 
 use crate::settings::clusters_live::LiveClusters;
+use crate::writer::OpenRefused;
 
 /// The reason's prefix, which names the refusal's type in a bulk answer.
-pub(in crate::writer) const FROZEN: &str = "serverless_slot_frozen";
+pub(crate) const FROZEN: &str = "serverless_slot_frozen";
 
 /// The type a write into a sealed shard is refused with.
-pub(in crate::writer) const SEALED: &str = "serverless_slot_sealed";
+pub(crate) const SEALED: &str = "serverless_slot_sealed";
 
 /// How many times a seal publishes again when writes landed while it
 /// published.
-#[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 const SEAL_TRIES: u32 = 4;
 
 /// The map a writer reads frozen slots from, once set.
@@ -81,30 +81,37 @@ impl super::super::WriterRole {
     /// failing, the head no longer this process's, a bucket's member
     /// (sealed in its bucket's entry, not here), or writes landing through
     /// every try.
-    #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
     pub(crate) fn seal_for_move(
         &self,
         index: &IndexInfo,
         shard: u32,
         sealed: bool,
-    ) -> Result<(), String> {
-        let opener = self.opener.as_ref().ok_or("this node holds no shard")?;
+    ) -> Result<(), OpenRefused> {
+        let opener = self
+            .opener
+            .as_ref()
+            // ALLOC: error path; one message.
+            .ok_or_else(|| OpenRefused::from("this node holds no shard".to_owned()))?;
         let publishing = self
             .publishing
             .as_ref()
-            .ok_or("this node publishes nothing")?;
+            // ALLOC: error path; one message.
+            .ok_or_else(|| OpenRefused::from("this node publishes nothing".to_owned()))?;
         if self.splits.get(&index.uuid, shard).is_some()
             || self.splits.is_moving(&index.uuid, shard)
         {
-            return Err(format!("[{}][{shard}] is splitting", index.name));
+            // ALLOC: error path; one message.
+            return Err(format!("[{}][{shard}] is splitting", index.name).into());
         }
-        let slot = self.slot_or_open(index, shard).map_err(|e| e.reason)?;
+        // A refusal names the live holder, for the caller to ask it.
+        let slot = self.slot_or_open(index, shard)?;
         // ALLOC: one key a seal.
         let key = (index.uuid.clone(), shard);
         for _ in 0..SEAL_TRIES {
             let (mut held, quiet) = super::super::pipelined::quiet_slot(&slot);
             if held.released() || held.failed() {
-                return Err(format!("[{}][{shard}] was let go meanwhile", index.name));
+                // ALLOC: error path; one message.
+                return Err(format!("[{}][{shard}] was let go meanwhile", index.name).into());
             }
             if held.sealed() == sealed {
                 return Ok(());
@@ -112,7 +119,8 @@ impl super::super::WriterRole {
             // QUIESCED: `quiet_slot` above holds the shard's groups back.
             if sealed && publishing.unpublished(&key, held.max_seq_no()) {
                 drop((held, quiet));
-                self.publish_shard(publishing, &key, &index.name, &slot, false)?;
+                self.publish_shard(publishing, &key, &index.name, &slot, false)
+                    .map_err(OpenRefused::from)?;
                 continue;
             }
             let at = (index.name.as_str(), index.uuid.as_str(), shard);
@@ -124,13 +132,14 @@ impl super::super::WriterRole {
                 Ok(oss_cluster::heads::Sealing::Bucketed) => Err(format!(
                     "[{}][{shard}] is a bucket's member, whose seal is not built yet",
                     index.name
-                )),
+                )
+                .into()),
                 outcome => {
                     // The head may say sealed, or another process holds it:
                     // this slot takes nothing more on its own word.
                     held.release();
                     self.release(&index.uuid, shard, &slot);
-                    Err(match outcome {
+                    Err(OpenRefused::from(match outcome {
                         Err(e) => e,
                         // ALLOC: error path; one message.
                         Ok(_) => format!(
@@ -138,13 +147,15 @@ impl super::super::WriterRole {
                             index.name,
                             held.term()
                         ),
-                    })
+                    }))
                 }
             };
         }
+        // ALLOC: error path; one message.
         Err(format!(
             "[{}][{shard}] took writes through {SEAL_TRIES} publishes; freeze its slot first",
             index.name
-        ))
+        )
+        .into())
     }
 }

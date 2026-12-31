@@ -127,3 +127,103 @@ fn a_sealed_shard_takes_no_write_until_lifted_even_after_a_restart() {
     let (status, text) = send(&a, "PUT", "/tenant-42_x/_doc/102", Some("{}"));
     assert_eq!(status, 201, "{text}");
 }
+
+/// A node on `root` whose lease view refreshes fast, so two nodes see each
+/// other as writers within a second.
+fn boot_member(root: &std::path::Path, id: &str) -> oss_node::boot::Node {
+    let root = root.display().to_string();
+    let config = oss_node::boot::NodeConfig::from_lookup(|key| {
+        Some(
+            match key {
+                "OSS_NODE_ID" => id,
+                "OSS_STORE" => "fs",
+                "OSS_FS_ROOT" => root.as_str(),
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_LEASE_TTL_MS" => "3000",
+                "OSS_LEASE_REFRESH_MS" => "200",
+                "OSS_CLUSTER_SETTINGS_POLL_MS" => "50",
+                _ => return None,
+            }
+            .to_owned(),
+        )
+    })
+    .expect("valid");
+    oss_node::boot::start(&config).expect("starts")
+}
+
+fn nodes_seen(node: &oss_node::boot::Node) -> u64 {
+    let (status, text) = send(node, "GET", "/_cluster/health", None);
+    assert_eq!(status, 200, "{text}");
+    json(&text)["number_of_nodes"].as_u64().unwrap_or(0)
+}
+
+// AC-29
+#[test]
+fn a_seal_asked_of_one_node_seals_the_shards_another_node_holds() {
+    let dir = TempDir::new("moves-seal-remote");
+    let a = boot_member(dir.path(), "na");
+    let b = boot_member(dir.path(), "nb");
+    let started = std::time::Instant::now();
+    while nodes_seen(&a) < 2 || nodes_seen(&b) < 2 {
+        assert!(started.elapsed().as_secs() < 20, "the nodes never met");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    // Of four shards, rendezvous places some on each node.
+    let on_b = (0..4)
+        .filter(|&s| {
+            oss_cluster::placement::owner(
+                oss_cluster::placement::ShardKey::new("tenant-42_x", s),
+                ["na", "nb"],
+            ) == Some("nb")
+        })
+        .count();
+    assert!(on_b > 0 && on_b < 4, "{on_b} of 4 shards on nb");
+    // One root is one cluster: the map is written once, read by both.
+    let origins = format!("a=http://{},b=http://127.0.0.1:1", a.addr());
+    map(&a, "a", &origins, "1;_;0-16383=a");
+    let (status, text) = send(
+        &a,
+        "PUT",
+        "/tenant-42_x",
+        Some(r#"{"settings":{"number_of_shards":4}}"#),
+    );
+    assert_eq!(status, 200, "{text}");
+    for id in 0..40 {
+        let (status, text) = send(&a, "PUT", &format!("/tenant-42_x/_doc/{id}"), Some("{}"));
+        assert_eq!(status, 201, "{text}");
+    }
+    map(&a, "a", &origins, "2;_;0-5000=a>b;5001-16383=a");
+    map(&a, "a", &origins, "3;_;0-5000=a>b!;5001-16383=a");
+    let seal = "/_serverless/slot_moves/_seal?index=tenant-42_x";
+    let (status, text) = send(&a, "POST", seal, None);
+    assert_eq!(status, 200, "{text}");
+    let answer = json(&text);
+    assert_eq!(answer["shards"], 4, "{text}");
+    assert_eq!(answer["failed"], 0, "{text}");
+    // Thawed, written through b, every shard refuses: b's own and a's.
+    map(&a, "a", &origins, "4;_;0-5000=a>b;5001-16383=a");
+    let refused = (100..140)
+        .filter(|id| {
+            (0..100).any(|_| {
+                let (status, text) =
+                    send(&b, "PUT", &format!("/tenant-42_x/_doc/{id}"), Some("{}"));
+                assert_eq!(status, 503, "{text}");
+                let kind = json(&text)["error"]["type"].clone();
+                if kind == "serverless_slot_frozen" {
+                    // b has not read the thaw yet.
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    return false;
+                }
+                kind == "serverless_slot_sealed"
+            })
+        })
+        .count();
+    assert_eq!(refused, 40, "writes through b passed the seal");
+    // Lifted through a, b's shards take writes again.
+    let (status, text) = send(&a, "POST", &format!("{seal}&lift=true"), None);
+    assert_eq!(status, 200, "{text}");
+    for id in 100..140 {
+        let (status, text) = send(&b, "PUT", &format!("/tenant-42_x/_doc/{id}"), Some("{}"));
+        assert_eq!(status, 201, "{text}");
+    }
+}
