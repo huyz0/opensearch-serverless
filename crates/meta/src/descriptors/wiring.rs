@@ -139,6 +139,20 @@ impl DescriptorStore {
         }
     }
 
+    /// [`DescriptorStore::check_create`] for a copy arriving in a move: the
+    /// place check is asked [`CreateCheck::check_arriving`].
+    ///
+    /// # Errors
+    ///
+    /// The checks' refusal.
+    pub fn check_create_arriving(&self, name: &str) -> Result<(), crate::MetaError> {
+        self.check_place_arriving(name)?;
+        match &self.create_check {
+            Some(check) => check.check(name),
+            None => Ok(()),
+        }
+    }
+
     /// Records a create about to be applied, while create bumps are on. A
     /// failure refuses the create: a route node keeping the name absent
     /// would otherwise not see it. A name no stripe holds is not recorded.
@@ -169,7 +183,25 @@ impl DescriptorStore {
         now_millis: i64,
         buf: &mut [u8],
     ) -> Result<u64, MetaError> {
-        self.create_asking(record, Some(check), now_millis, buf)
+        self.create_asking(record, Some((check, false)), now_millis, buf)
+    }
+
+    /// [`DescriptorStore::create_checked`] for a copy arriving from another
+    /// cluster in a move: the place check is asked
+    /// [`CreateCheck::check_arriving`], which lets a name be created in a
+    /// slot that moves to this cluster.
+    ///
+    /// # Errors
+    ///
+    /// As [`DescriptorStore::create_checked`].
+    pub fn create_arriving(
+        &self,
+        record: &IndexRecord<'_>,
+        check: &dyn CreateCheck,
+        now_millis: i64,
+        buf: &mut [u8],
+    ) -> Result<u64, MetaError> {
+        self.create_asking(record, Some((check, true)), now_millis, buf)
     }
 
     /// Creates the index `record` names, asking `check`, or the store's own
@@ -177,15 +209,19 @@ impl DescriptorStore {
     pub(super) fn create_asking(
         &self,
         record: &IndexRecord<'_>,
-        check: Option<&dyn CreateCheck>,
+        check: Option<(&dyn CreateCheck, bool)>,
         now_millis: i64,
         buf: &mut [u8],
     ) -> Result<u64, MetaError> {
         let key = self.key(&record.name)?;
         let len = record.write(buf)?;
         match check {
-            Some(check) => {
-                self.placed(&record.name)?;
+            Some((check, arriving)) => {
+                if arriving {
+                    self.check_place_arriving(&record.name)?;
+                } else {
+                    self.placed(&record.name)?;
+                }
                 check.check(&record.name)?;
                 self.bump_create(&record.name)?;
             }
@@ -204,6 +240,19 @@ impl DescriptorStore {
     /// The place check's refusal.
     pub fn check_place(&self, name: &str) -> Result<(), crate::MetaError> {
         self.placed(name)
+    }
+
+    /// [`DescriptorStore::check_place`] for a copy arriving in a move
+    /// ([`DescriptorStore::create_arriving`]).
+    ///
+    /// # Errors
+    ///
+    /// The place check's refusal.
+    pub fn check_place_arriving(&self, name: &str) -> Result<(), crate::MetaError> {
+        match &self.place_check {
+            Some(check) => check.check_arriving(name),
+            None => Ok(()),
+        }
     }
 
     /// The place check's answer for `name`; none set lets it be created.
@@ -244,5 +293,15 @@ pub trait CreateCheck: Send + Sync {
     /// later, at one read each.
     fn moves(&self) -> bool {
         false
+    }
+
+    /// Whether `name` may be created here as a copy arriving from another
+    /// cluster in a move: by default as [`CreateCheck::check`] says.
+    ///
+    /// # Errors
+    ///
+    /// The refusal, as [`CreateCheck::check`]'s.
+    fn check_arriving(&self, name: &str) -> Result<(), crate::MetaError> {
+        self.check(name)
     }
 }

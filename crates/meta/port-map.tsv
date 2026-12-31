@@ -87,3 +87,4 @@ src/stock_records_tests.rs	new		tests of the records' key, read and parse
 src/follow_apply_seen_tests.rs	new		tests of a follow step that remembers what it read and may not create a follower
 src/follow_bucket.rs	new		one read of a leader bucket's manifest stepping the follows of its members; a step remembers a digest of the member's commit
 src/follow_bucket_tests.rs	new		tests of follow steps from one read of a leader bucket
+tests/it/follow_sealed.rs	new		a move's land reading whether a leader shard is sealed, from its head or its bucket member's entry

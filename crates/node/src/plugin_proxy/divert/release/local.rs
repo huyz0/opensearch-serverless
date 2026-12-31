@@ -93,6 +93,7 @@ impl Local for Here<'_> {
                     check,
                     dry,
                     following: None,
+                    arriving: false,
                 },
             )
             .map_err(|e| said(&e))

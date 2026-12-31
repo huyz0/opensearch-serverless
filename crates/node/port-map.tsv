@@ -1930,3 +1930,4 @@ src/route_util/served.rs	new		where a request whose body names several indices a
 src/stock/stock_shards/read_ahead.rs	new		reads a shard bulk's sources against the fast plan before the copy is locked, bounded by bytes; Java builds documents on each indexing thread
 src/stock/stock_shards/primary_bulk.rs	new		a stock primary bulk that builds the segment its writer is due to flush after letting the copy go; Java flushes a DWPT on the indexing thread with the others still adding
 src/stock/stock_shards/primary_bulk_tests.rs	new		tests of bulks building segments off the copy lock and of holders waiting for the build
+src/replication_route/moving.rs	new		the target's follow and land of an index whose slot moves to this serverless cluster; no Java counterpart

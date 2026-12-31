@@ -43,6 +43,9 @@ pub struct LeaderIndex {
     /// The shared bucket it is a member of: its commits are its entry in
     /// the bucket's manifest, not shard registers.
     pub bucket: Option<String>,
+    /// The index's settings as its record holds them, flat JSON; empty
+    /// when it holds none.
+    pub settings: Vec<u8>,
 }
 
 /// A leader's store, readable and nothing else.
@@ -152,6 +155,7 @@ impl RemoteStore {
                 number_of_shards: record.number_of_shards,
                 mapping: record.mapping.map(|m| m.to_string()), // ALLOC: one mapping a read.
                 bucket: record.bucket.map(|b| b.to_string()),   // ALLOC: one bucket id a read.
+                settings: record.settings.to_vec(), // ALLOC: one record's settings a read.
             }),
             _ => Err(RemoteError::Missing),
         }
