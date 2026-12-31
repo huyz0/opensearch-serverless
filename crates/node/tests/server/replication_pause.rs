@@ -13,6 +13,9 @@ use oss_blob::emulator::http::S3Server;
 use oss_blob::{Credentials, Emulator, S3Op};
 use oss_node::boot::Node;
 
+use oss_node::writer::migrate::bucket::{self, State as EntryState};
+use oss_node::writer::migrate::follow;
+
 use crate::replication_follow::{call, json, start_follow, status, wait_count, wait_status};
 use crate::replication_leader_bucket::{BUCKET, boot, index_docs, wait_count_within};
 
@@ -36,6 +39,32 @@ fn follow_requests(store: &Emulator) -> u64 {
     .into_iter()
     .map(|(op, prefix)| store.requests_under(op, prefix))
     .sum()
+}
+
+/// The state of the follow `copy`'s registry entry.
+fn entry(store: &Emulator) -> Option<EntryState> {
+    crate::replication_leader_bucket::paused_entry(store, "copy")
+}
+
+/// Marks the follow `copy`'s registry entry paused or active, as a mark
+/// that did or did not reach.
+fn set_entry(store: &Emulator, paused: bool) {
+    let root = bucket::replications("foll/");
+    let count = bucket::count(store, &root).expect("count");
+    let (record, _) = follow::read(store, "foll/", "copy")
+        .expect("reads")
+        .expect("a record");
+    bucket::mark_paused(store, &root, count, ("copy", record.started_millis), paused)
+        .expect("marks");
+}
+
+/// Waits until the follow `copy`'s registry entry is `want`.
+fn wait_entry(store: &Emulator, want: EntryState, within: Duration) {
+    let started = std::time::Instant::now();
+    while entry(store) != Some(want) {
+        assert!(started.elapsed() < within, "entry still {:?}", entry(store));
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 #[test]
@@ -135,6 +164,37 @@ fn a_paused_follow_costs_nothing_and_a_resume_takes_it_on() {
     let r = post(&node, "copy", "_resume", None);
     assert_eq!(r.status, 400, "{}", r.text());
     assert!(r.text().contains("already running"), "{}", r.text());
+
+    // A pause whose entry mark was lost: the server's backstop read finds
+    // the entry active over a paused record and marks it paused.
+    let r = post(&node, "copy", "_pause", None);
+    assert_eq!(r.status, 200, "{}", r.text());
+    set_entry(&store, false);
+    wait_entry(&store, EntryState::Paused, Duration::from_secs(30));
+    // Asked again, a pause marks the entry before it is refused.
+    set_entry(&store, false);
+    let r = post(&node, "copy", "_pause", None);
+    assert_eq!(r.status, 400, "{}", r.text());
+    assert_eq!(entry(&store), Some(EntryState::Paused));
+
+    // A resume whose last mark was lost (record syncing, entry paused):
+    // asked again, it marks the entry and nudges the server before it is
+    // refused, and the follow catches up.
+    let (record, at) = follow::read(&*store, "foll/", "copy")
+        .expect("reads")
+        .expect("a record");
+    let mut syncing = record.moved(follow::State::Syncing, None);
+    syncing.epoch = record.epoch + 1;
+    follow::swap(&*store, "foll/", at, &syncing)
+        .expect("swaps")
+        .expect("unmoved");
+    index_docs(&leader, "logs", 9, 11);
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(json(&call(&node, "GET", "/copy/_count", None))["count"], 9);
+    let r = post(&node, "copy", "_resume", None);
+    assert_eq!(r.status, 400, "{}", r.text());
+    assert_eq!(entry(&store), Some(EntryState::Active));
+    wait_count(&node, "copy", 11);
 
     // A paused follow stops.
     let r = post(&node, "copy", "_pause", None);

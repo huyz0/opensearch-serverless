@@ -60,15 +60,23 @@ fn asked_reason(body: &[u8]) -> Result<Option<String>, RestError> {
 /// A move refused: the record refused, when one was read, and why.
 type Refused = (Option<Box<Follow>>, RestError);
 
-/// Why a follow in `state` cannot be resumed, as the stock plugin says it:
-/// a follow not paused is "already running" whatever its state.
-fn not_resumable(index: &str, _state: State) -> RestError {
-    refuse(
-        400,
-        "resource_already_exists_exception",
-        // ALLOC: error path; one message.
-        format!("Replication on Index {index} is already running"),
-    )
+/// Why a follow in `state` cannot be resumed: one running is "already
+/// running", as the stock plugin says it; one stopped or failed names its
+/// state.
+fn not_resumable(index: &str, state: State) -> RestError {
+    if state.is_active() {
+        return refuse(
+            400,
+            "resource_already_exists_exception",
+            // ALLOC: error path; one message.
+            format!("Replication on Index {index} is already running"),
+        );
+    }
+    // ALLOC: error path; one message.
+    RestError::illegal_argument(format!(
+        "Cannot resume when in {} state",
+        state.name().to_ascii_uppercase()
+    ))
 }
 
 /// Why a follow in `state` cannot be paused, as the stock plugin says it.
@@ -151,6 +159,11 @@ impl ReplicationService {
         if matches!(record.state, State::Paused | State::Syncing) {
             self.mark_paused(&record, false).map_err(unavailable)?;
         }
+        if record.state == State::Syncing {
+            // A resume whose last mark or nudge did not reach: its server
+            // reads the record now, not at its backstop.
+            self.nudge_server(&index);
+        }
         let resumed = self
             .move_asked(&index, |record| match record.state {
                 State::Paused => Ok(record.moved(State::Syncing, None)),
@@ -199,7 +212,7 @@ impl ReplicationService {
 
 #[cfg(test)]
 mod tests {
-    use super::{asked_reason, not_pausable};
+    use super::{asked_reason, not_pausable, not_resumable};
     use crate::writer::migrate::follow::State;
 
     #[test]
@@ -227,5 +240,9 @@ mod tests {
         assert!(text.contains("resource_already_exists_exception"), "{text}");
         let text = format!("{:?}", not_pausable("f", State::Failed));
         assert!(text.contains("FAILED"), "{text}");
+        let text = format!("{:?}", not_resumable("f", State::Syncing));
+        assert!(text.contains("already running"), "{text}");
+        let text = format!("{:?}", not_resumable("f", State::Stopped));
+        assert!(text.contains("STOPPED"), "{text}");
     }
 }
