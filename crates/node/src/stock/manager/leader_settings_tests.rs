@@ -65,11 +65,7 @@ fn transient_over_persistent_over_the_node() {
         FOLLOWER_CHECK[1],
         "20s",
     );
-    set(
-        &mut state.metadata.transient_settings,
-        FOLLOWER_CHECK[2],
-        "5",
-    );
+    set(&mut state.metadata.transient_settings, FOLLOWER_RETRY, "5");
     let read = read(&node, &state, &LeaderSettings::default());
     assert_eq!(read.publish_timeout_ms, 4_000);
     assert_eq!(read.lag_timeout_ms, 2_000);
@@ -80,9 +76,13 @@ fn transient_over_persistent_over_the_node() {
         CheckSettings {
             interval: 500,
             timeout: 20_000,
-            retry_count: 5,
-        }
+            retry_count: 3,
+        },
+        "the retry count is the node's only"
     );
+    set(&mut node, FOLLOWER_RETRY, "5");
+    let read = super::read(&node, &state, &LeaderSettings::default());
+    assert_eq!(read.follower_check.retry_count, 5);
 }
 
 #[test]
@@ -106,8 +106,9 @@ fn a_value_java_refuses_keeps_the_last_good_one() {
     set(persistent, REROUTE_PRIORITY, "languid");
     set(persistent, FOLLOWER_CHECK[0], "1ms");
     set(persistent, FOLLOWER_CHECK[1], "151s");
-    set(persistent, FOLLOWER_CHECK[2], "0");
-    assert_eq!(read(&Settings::default(), &state, &last), last);
+    let mut node = Settings::default();
+    set(&mut node, FOLLOWER_RETRY, "0");
+    assert_eq!(read(&node, &state, &last), last);
 }
 
 #[test]
@@ -123,4 +124,6 @@ fn timeouts_have_no_maximum_and_priorities_ignore_case() {
     assert_eq!(read.shard_state_reroute_priority, Priority::Urgent);
     assert_eq!(super::priority("NORMAL"), Ok(Priority::Normal));
     assert_eq!(super::boolean("true"), Ok(true));
+    assert_eq!(super::time("1d"), Ok(86_400_000));
+    assert_eq!(super::time("0ms"), Err("below the setting's minimum"));
 }

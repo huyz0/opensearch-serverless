@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use oss_stock_allocation::{FetchAnswer, FetchKind, Lcg, SequenceIds};
+use oss_stock_allocation::{FetchAnswer, FetchKind, Lcg, SequenceIds, delayed_unassigned_count};
 use oss_stock_cluster_state::map::Set;
 use oss_stock_cluster_state::routing::recovery::RecoverySource;
 use oss_stock_cluster_state::routing::shard::state;
@@ -8,7 +8,7 @@ use oss_stock_cluster_state::wire::settings::SettingValue;
 use oss_stock_cluster_state::{ClusterState, Settings, WireCtx};
 use oss_stock_leader::{Allocator, FailedCopy, ShardCopy, TaskFailure};
 use oss_stock_wire::exception::WireException;
-use oss_stock_wire::gateway::NodeGatewayStartedShardsBatch;
+use oss_stock_wire::gateway::{NodeGatewayStartedShardsBatch, actions};
 use oss_transport::exception::RemoteException;
 use oss_transport::stream::Output;
 use oss_transport::version::WireVersion;
@@ -64,6 +64,11 @@ fn stored() -> ClusterState {
 }
 
 fn allocation(fetches: usize) -> (Shared, Arc<Mutex<Allocation>>) {
+    handed(fetches, &recorded("new_index_r0"), START_MS)
+}
+
+/// An allocation of a leadership handed `state` at `now_ms`.
+fn handed(fetches: usize, state: &ClusterState, now_ms: u64) -> (Shared, Arc<Mutex<Allocation>>) {
     let sources = Sources {
         ids: Box::new(SequenceIds::new("new-")),
         batch_ids: Box::new(SequenceIds::new("batch-")),
@@ -78,7 +83,8 @@ fn allocation(fetches: usize) -> (Shared, Arc<Mutex<Allocation>>) {
         Settings::default(),
         bounds,
         sources,
-        START_MS,
+        state,
+        now_ms,
     )));
     (Shared(Arc::clone(&shared)), shared)
 }
@@ -200,6 +206,20 @@ fn fetches_go_out_at_most_the_bound_at_once() {
     let again = this.sendable();
     assert_eq!(again.len(), 1);
     assert_eq!(again[0].node, first[0].node);
+    // A second answer, or one to a fetch never sent, frees nothing.
+    let answer = FetchAnswer::Failed { retryable: true };
+    assert!(!this.answered(&first[1], answer.clone()));
+    let mut stranger = again[0].clone();
+    stranger.round = stranger.round.wrapping_add(7);
+    assert!(!this.answered(&stranger, answer));
+    assert_eq!(this.gateway_load().0, 2);
+}
+
+#[test]
+fn a_bound_of_none_still_sends_one() {
+    let (mut leader, shared) = allocation(0);
+    leader.reroute(&stored(), "test", START_MS).unwrap();
+    assert_eq!(shared.lock().unwrap().sendable().len(), 1);
 }
 
 #[test]
@@ -229,10 +249,12 @@ fn a_dead_node_delays_its_replica_until_the_timeout_after_apply() {
         .unwrap()
         .expect("the dead node's copies moved");
     let mut this = shared.lock().unwrap();
-    assert!(this.staged.is_some() && this.delays.is_empty());
+    assert!(this.staged.is_some());
+    assert_eq!(this.next_delayed(&next, now), Some(now + 60_000));
     // A minute (`index.unassigned.node_left.delayed_timeout`) from the round.
     assert_eq!(this.applied(&next, now), Some(now + 60_000));
-    assert!(this.staged.is_none() && !this.delays.is_empty());
+    assert!(this.staged.is_none());
+    assert_eq!(delayed_unassigned_count(&next), 2);
     // Half a minute on, half a minute is left.
     assert_eq!(this.applied(&next, now + 30_000), Some(now + 60_000));
 }
@@ -240,12 +262,68 @@ fn a_dead_node_delays_its_replica_until_the_timeout_after_apply() {
 #[test]
 fn a_dead_node_round_with_nothing_to_move_makes_no_state() {
     let (mut leader, shared) = allocation(4);
+    leader
+        .reroute(&recorded("new_index_r0"), "test", START_MS)
+        .unwrap()
+        .expect("staged");
+    assert!(shared.lock().unwrap().staged.is_some());
     let state = recorded("dead_none");
     let next = leader
         .disassociate_dead_nodes(&state, "node-left", START_MS)
         .unwrap();
     assert!(next.is_none());
     assert!(shared.lock().unwrap().staged.is_none());
+}
+
+#[test]
+fn a_delay_inherited_at_hand_over_ends_a_timeout_after_it() {
+    let (mut leader, _) = allocation(4);
+    let delayed = leader
+        .disassociate_dead_nodes(&recorded("dead_node_promotes_and_delays"), "left", START_MS)
+        .unwrap()
+        .unwrap();
+    // A new leader takes the state over later: it counts from then.
+    let taken = START_MS + 500_000;
+    let (mut leader, shared) = handed(4, &delayed, taken);
+    assert_eq!(
+        shared
+            .lock()
+            .unwrap()
+            .next_delayed(&delayed, taken + 30_000),
+        Some(taken + 60_000)
+    );
+    let early = leader.reroute(&delayed, "test", taken + 30_000).unwrap();
+    assert!(early.is_none(), "still delayed half a minute on");
+    assert_eq!(
+        shared
+            .lock()
+            .unwrap()
+            .next_delayed(&delayed, taken + 30_000),
+        Some(taken + 60_000),
+        "asked again after a round that changed nothing"
+    );
+    let due = leader
+        .reroute(&delayed, "test", taken + 61_000)
+        .unwrap()
+        .expect("allocated once due");
+    assert_eq!(delayed_unassigned_count(&delayed), 2);
+    assert_eq!(delayed_unassigned_count(&due), 0, "no longer delayed");
+}
+
+#[test]
+fn delays_staged_for_a_state_never_applied_are_dropped() {
+    let (mut leader, shared) = allocation(4);
+    let state = recorded("dead_node_promotes_and_delays");
+    leader
+        .disassociate_dead_nodes(&state, "left", START_MS)
+        .unwrap()
+        .unwrap();
+    let mut this = shared.lock().unwrap();
+    let kept = this.delays.len();
+    // The leader applies another state: the staged delays are not taken.
+    assert_eq!(this.applied(&state, START_MS), None);
+    assert!(this.staged.is_none());
+    assert_eq!(this.delays.len(), kept);
 }
 
 #[test]
@@ -264,21 +342,6 @@ fn delayed_allocation_with_a_bad_timeout_is_not_timed() {
         );
     }
     assert_eq!(shared.lock().unwrap().applied(&next, START_MS), None);
-}
-
-#[test]
-fn transient_settings_win_over_persistent_over_the_node() {
-    let mut state = recorded("new_index_r0");
-    let set = |s: &mut Settings, v: &str| {
-        s.0.insert("k".into(), SettingValue::String(v.into()));
-    };
-    let mut node = Settings::default();
-    set(&mut node, "node");
-    assert_eq!(cluster_settings(&node, &state).get("k"), Some("node"));
-    set(&mut state.metadata.persistent_settings, "persistent");
-    assert_eq!(cluster_settings(&node, &state).get("k"), Some("persistent"));
-    set(&mut state.metadata.transient_settings, "transient");
-    assert_eq!(cluster_settings(&node, &state).get("k"), Some("transient"));
 }
 
 #[test]
@@ -312,21 +375,23 @@ fn refusals_carry_javas_exception_names() {
 #[test]
 fn a_failure_is_kept_as_the_bytes_it_came_in() {
     let exception = RemoteException::rejected("full");
-    let read = WireException {
-        exception: exception.clone(),
-        raw: vec![7, 8, 9],
-    };
-    let raw = raw_exception(&read).unwrap();
-    assert_eq!(raw.bytes, [1, 7, 8, 9]);
-    assert_eq!(raw.summary, exception);
-    // One built here is written after the flag.
-    let built = raw_exception(&WireException::new(exception.clone())).unwrap();
-    let mut written = Vec::new();
-    WireException::new(exception)
-        .write(&mut Output::new(&mut written, usize::MAX))
+    let mut wire = Vec::new();
+    exception
+        .write(&mut Output::new(&mut wire, usize::MAX))
         .unwrap();
-    assert_eq!(built.bytes[0], 1);
-    assert_eq!(built.bytes[1..], written[..]);
+    assert_eq!(wire[0], 1, "the presence flag");
+    let read = WireException::read(&mut oss_transport::stream::Input::new(&wire)).unwrap();
+    assert_eq!(read.raw, wire);
+    let raw = raw_exception(&read).unwrap();
+    assert_eq!(raw.bytes, wire, "the flag once, then the exception");
+    assert_eq!(raw.summary, read.exception);
+    // One built here is written the same way.
+    let built = raw_exception(&WireException::new(read.exception.clone())).unwrap();
+    assert_eq!(built.bytes, wire);
+    // One that cannot be written is left out.
+    let mut odd = read.exception.clone();
+    odd.kind = None;
+    assert!(raw_exception(&WireException::new(odd)).is_none());
 }
 
 #[test]
@@ -359,4 +424,21 @@ fn a_fetch_is_asked_by_its_kind_and_its_answer_read_back() {
     assert_eq!(fetch_request(&fetch).0, actions::SHARD_STORE_BATCH);
     let answer = answer_of(&fetch, Ok(&[0xff]));
     assert!(matches!(answer, FetchAnswer::Failed { retryable: false }));
+}
+
+#[test]
+fn a_hand_over_state_that_contradicts_itself_counts_from_the_first_round() {
+    let mut broken = recorded("dead_node_promotes_and_delays");
+    let table = broken.routing_table.indices.make_mut("j").unwrap();
+    let mut copies = table.shards.remove(&0).unwrap();
+    let assigned = copies
+        .shards
+        .iter()
+        .find(|c| c.current_node_id.is_some())
+        .unwrap()
+        .clone();
+    copies.shards.push(assigned);
+    table.shards.insert(0, copies);
+    let (_, shared) = handed(4, &broken, START_MS);
+    assert!(shared.lock().unwrap().delays.is_empty());
 }

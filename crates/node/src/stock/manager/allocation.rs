@@ -7,14 +7,28 @@
 //! leaving the manager does. It runs on the coordination thread; the leader
 //! holds it as a boxed [`Shared`] and `Stand` reaches the same value to send
 //! the gateway fetches the rounds ask for and to hand back their answers.
+//! The lock is never held across a call into the leader: the leader's
+//! rounds take it, and a second lock on one thread would never return. A
+//! round that panicked leaves the lock poisoned; the next call goes on with
+//! what it left, as the leader goes on after a failed batch.
+//!
+//! The host's order on applying a state: [`Allocation::applied`] first,
+//! then the leader's, since the leader's runs the next batch at once and
+//! that batch's round must count from the applied state's delays.
 //!
 //! What the rounds keep between them:
 //!
-//! - the unassigned copies' times ([`DelayClock`]), staged by each round
-//!   that made a state and kept once the leader applied a state;
+//! - the unassigned copies' times ([`DelayClock`]), read from the state
+//!   handed over (Java's manager counts a copy from when it read the
+//!   state), staged by each round that made a state and kept once the
+//!   leader applies that state;
 //! - the gateway's batches and answers ([`GatewayCache`]), bounded by a byte
 //!   budget;
-//! - the fetches to send, at most `cap` out at once, the rest waiting.
+//! - the fetches to send, at most a bound out at once, the rest waiting.
+//!   Java sends every fetch at once with no time-out; here a fetch must
+//!   come back, answered or failed, to free its slot, so the host gives
+//!   each one a deadline: nodes that never answer would otherwise hold
+//!   every slot.
 //!
 //! No disk usage or shard size is known ([`ClusterInfo::empty`]): the disk
 //! deciders allow everything, as Java's do with no cluster info.
@@ -26,19 +40,17 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use oss_stock_allocation::gateway::retryable;
 use oss_stock_allocation::{
     AllocationError, AllocationIds, AllocationService, Clock, ClusterInfo, CopyRef, DelayClock,
     FailedShard, Fetch, FetchAnswer, FetchKind, GatewayCache, Host, Outcome, Randomness, ShardId,
-    StaleShard, next_delayed_allocation,
+    StaleShard, cluster_settings, next_delayed_allocation,
 };
+use oss_stock_cluster_state::map::Map;
+use oss_stock_cluster_state::routing::IndexRoutingTable;
 use oss_stock_cluster_state::routing::shard::RawException;
 use oss_stock_cluster_state::{ClusterState, Settings};
 use oss_stock_leader::{Allocator, FailedCopy, ShardCopy, TaskFailure};
-use oss_stock_wire::gateway::{BatchRequest, actions};
-use oss_stock_wire::gateway::{NodeGatewayStartedShardsBatch, NodeStoreFilesMetadataBatch};
-use oss_transport::exception::RemoteException;
-use oss_transport::stream::{Input, Output, TaskId};
+use oss_transport::stream::Output;
 
 /// Where a leadership's allocation draws from.
 pub(crate) struct Sources {
@@ -67,31 +79,65 @@ pub(crate) struct Allocation {
     node_settings: Settings,
     gateway: GatewayCache,
     delays: DelayClock,
-    staged: Option<DelayClock>,
+    staged: Option<Staged>,
     ids: Box<dyn AllocationIds + Send>,
     random: Box<dyn Randomness + Send>,
     wall_ms: Box<dyn FnMut() -> i64 + Send>,
-    /// The host's time the leadership began: a copy whose time no round
-    /// saw counts as unassigned since then.
-    since_ms: u64,
     waiting: VecDeque<Fetch>,
-    out: usize,
+    /// The fetches out, at most `cap`.
+    out: Vec<FetchKey>,
     cap: usize,
     reroute: bool,
+}
+
+/// The delays of a round's state, until the leader applies that state.
+struct Staged {
+    /// The routing the round made: the delays are taken only with it.
+    routing: Map<String, Arc<IndexRoutingTable>>,
+    delays: DelayClock,
+}
+
+/// A fetch out, as its answer names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FetchKey {
+    node: String,
+    kind: FetchKind,
+    batch: String,
+    round: u64,
+}
+
+impl FetchKey {
+    fn of(fetch: &Fetch) -> Self {
+        Self {
+            node: fetch.node.clone(),
+            kind: fetch.kind,
+            batch: fetch.batch.clone(),
+            round: fetch.round,
+        }
+    }
 }
 
 /// The leader's handle on the leadership's [`Allocation`].
 pub(crate) struct Shared(pub(crate) Arc<Mutex<Allocation>>);
 
 impl Allocation {
-    /// The allocation of a leadership that began at `now_ms`, under the
-    /// node's settings.
+    /// The allocation of a leadership handed `state` at `now_ms`, under
+    /// the node's settings.
     pub(crate) fn new(
         node_settings: Settings,
         bounds: Bounds,
         sources: Sources,
+        state: &ClusterState,
         now_ms: u64,
     ) -> Self {
+        let delays = DelayClock::read(state, nanos(now_ms)).unwrap_or_else(|error| {
+            let error = error.to_string();
+            oss_obs::warn!(
+                "stock leader counts delays from its first round",
+                error = &error
+            );
+            DelayClock::new()
+        });
         let Sources {
             ids,
             batch_ids,
@@ -102,14 +148,13 @@ impl Allocation {
             service: AllocationService::new(node_settings.clone()),
             node_settings,
             gateway: GatewayCache::new(bounds.answer_bytes, batch_ids),
-            delays: DelayClock::new(),
+            delays,
             staged: None,
             ids,
             random,
             wall_ms,
-            since_ms: now_ms,
             waiting: VecDeque::new(),
-            out: 0,
+            out: Vec::new(),
             cap: bounds.fetches.max(1),
             reroute: false,
         }
@@ -119,46 +164,63 @@ impl Allocation {
     /// fetches out. Each one sent is answered once, with
     /// [`Allocation::answered`].
     pub(crate) fn sendable(&mut self) -> Vec<Fetch> {
-        let room = self.cap.saturating_sub(self.out).min(self.waiting.len());
-        self.out = self.out.saturating_add(room);
+        let room = self
+            .cap
+            .saturating_sub(self.out.len())
+            .min(self.waiting.len());
         // ALLOC: at most the bound of fetches out.
-        self.waiting.drain(..room).collect()
+        let sent: Vec<Fetch> = self.waiting.drain(..room).collect();
+        // ALLOC: at most the bound of fetches out, kept until answered.
+        self.out.extend(sent.iter().map(FetchKey::of));
+        sent
     }
 
     /// A sent fetch came back: whether to reroute
-    /// (`async_shard_batch_fetch`, `HIGH`), as Java's fetch listener does after each answer to a
-    /// batch it still has.
+    /// (`async_shard_batch_fetch`, `HIGH`), as Java's fetch listener does
+    /// after each answer to a batch it still has. An answer to a fetch not
+    /// out (a second answer, or one an earlier leadership sent) is dropped.
     pub(crate) fn answered(&mut self, fetch: &Fetch, answer: FetchAnswer) -> bool {
-        self.out = self.out.saturating_sub(1);
+        let key = FetchKey::of(fetch);
+        let Some(at) = self.out.iter().position(|k| *k == key) else {
+            return false;
+        };
+        self.out.swap_remove(at);
         self.gateway.answer(fetch, answer)
     }
 
     /// Whether a round since the last call asked for another reroute
-    /// (`async_shard_batch_fetch`, `HIGH`), as Java's gateway does once data came
-    /// back with failed or ignored nodes. The host asks at once: the
-    /// reroute task runs after the round in flight, as Java's batched
-    /// reroute service's does.
+    /// (`async_shard_batch_fetch`, `HIGH`), as Java's gateway does once
+    /// data came back with failed or ignored nodes. The host asks at once:
+    /// the reroute task runs after the round in flight and its publication,
+    /// as Java's batched reroute service's does.
     pub(crate) fn take_reroute(&mut self) -> bool {
         std::mem::take(&mut self.reroute)
     }
 
     /// The leader applied `state`, at `now_ms`: the delays of the round
-    /// that made it are kept. Returns when the next delayed copy may be
-    /// allocated, on the host's clock; then the host reroutes with
-    /// `assign delayed unassigned shards` at `NORMAL`.
+    /// that made it are kept. Delays staged for a state the leader never
+    /// applied (its publication refused for room, say) are dropped, and
+    /// the delays kept stay. Returns [`Allocation::next_delayed`].
     pub(crate) fn applied(&mut self, state: &ClusterState, now_ms: u64) -> Option<u64> {
-        if let Some(staged) = self.staged.take() {
-            self.delays = staged;
+        if let Some(staged) = self.staged.take()
+            && staged.routing == state.routing_table.indices
+        {
+            self.delays = staged.delays;
         }
-        let settings = cluster_settings(&self.node_settings, state);
-        let next = next_delayed_allocation(
-            state,
-            &settings,
-            &self.delays,
-            nanos(self.since_ms),
-            nanos(now_ms),
-        );
-        match next {
+        self.next_delayed(state, now_ms)
+    }
+
+    /// When the next delayed copy of `state` may be allocated, on the
+    /// host's clock; then the host reroutes, reason `assign delayed
+    /// unassigned shards`, at `NORMAL`. The host asks again after that
+    /// reroute when it made no state, as Java's `DelayedAllocationService`
+    /// schedules again after a round that changed nothing.
+    pub(crate) fn next_delayed(&self, state: &ClusterState, now_ms: u64) -> Option<u64> {
+        // ALLOC: the node's settings with the state's over them, once per
+        // applied state.
+        let settings = cluster_settings(&self.node_settings, &state.metadata);
+        let now = nanos(now_ms);
+        match next_delayed_allocation(state, &settings, &self.delays, now, now) {
             Ok(next) => next.map(|left| {
                 let left_ms = u64::try_from(left).unwrap_or_default().div_ceil(1_000_000);
                 now_ms.saturating_add(left_ms)
@@ -177,13 +239,17 @@ impl Allocation {
     /// The fetches out, the answer bytes kept and the nodes left out of a
     /// batch for the budget, for the host's log.
     pub(crate) fn gateway_load(&self) -> (usize, usize, usize) {
-        (self.out, self.gateway.bytes(), self.gateway.refused_nodes())
+        (
+            self.out.len(),
+            self.gateway.bytes(),
+            self.gateway.refused_nodes(),
+        )
     }
 
     /// Runs one round at `now_ms` over `delays`, or the delays kept.
     fn run(
         &mut self,
-        delays: Option<DelayClock>,
+        delays: Option<&DelayClock>,
         now_ms: u64,
         run: impl FnOnce(&AllocationService, &mut Host<'_>) -> Result<Outcome, AllocationError>,
     ) -> Result<Outcome, TaskFailure> {
@@ -192,7 +258,7 @@ impl Allocation {
             millis: (self.wall_ms)(),
         };
         let mut host = Host {
-            delays: delays.as_ref().unwrap_or(&self.delays),
+            delays: delays.unwrap_or(&self.delays),
             clock: &clock,
             ids: &mut *self.ids,
             random: &mut *self.random,
@@ -221,7 +287,11 @@ impl Allocation {
         self.waiting.extend(outcome.fetches);
         self.reroute |= outcome.reroute;
         let state = outcome.state.or(earlier);
-        self.staged = state.is_some().then_some(outcome.delays);
+        self.staged = state.as_ref().map(|state| Staged {
+            // ALLOC: one pointer per index of the state, until applied.
+            routing: state.routing_table.indices.clone(),
+            delays: outcome.delays,
+        });
         state
     }
 }
@@ -262,7 +332,10 @@ impl Allocator for Shared {
         this.waiting.extend(fetches);
         this.reroute |= reroute;
         let base = left.as_ref().unwrap_or(state);
-        let routed = this.run(Some(delays), now_ms, |service, host| {
+        // The reroute runs over the disassociation's delays: a reroute that
+        // changes nothing hands back the delays it was given, which must
+        // know the copies just disassociated.
+        let routed = this.run(Some(&delays), now_ms, |service, host| {
             service.reroute(base, host)
         })?;
         Ok(this.keep(routed, left))
@@ -316,21 +389,6 @@ impl Allocator for Shared {
     }
 }
 
-/// The node's settings, overridden by the persistent cluster settings,
-/// overridden by the transient ones (`RoutingAllocation.clusterSettings`).
-pub(crate) fn cluster_settings(node: &Settings, state: &ClusterState) -> Settings {
-    let mut merged = node.clone();
-    for layer in [
-        &state.metadata.persistent_settings,
-        &state.metadata.transient_settings,
-    ] {
-        for (key, value) in layer.0.iter() {
-            merged.0.insert(key.clone(), value.clone());
-        }
-    }
-    merged
-}
-
 /// The host's milliseconds as the nanos a round counts in.
 fn nanos(ms: u64) -> i64 {
     i64::try_from(ms.saturating_mul(1_000_000)).unwrap_or(i64::MAX)
@@ -353,15 +411,20 @@ fn failed_shard(failed: &FailedCopy) -> FailedShard {
     }
 }
 
-/// A request's failure as the routing table keeps it: the presence flag,
-/// then the exception's bytes as read (or written again when built here).
+/// A request's failure as the routing table keeps it: from the presence
+/// flag on, the bytes it was read from (or written again when built here).
+/// One that cannot be written is left out, and logged.
 fn raw_exception(failure: &oss_stock_wire::exception::WireException) -> Option<RawException> {
-    let mut bytes = vec![1u8];
-    if failure.raw.is_empty() {
-        let mut out = Output::new(&mut bytes, usize::MAX);
-        failure.write(&mut out).ok()?;
-    } else {
-        bytes.extend_from_slice(&failure.raw);
+    let mut bytes = Vec::new();
+    // ALLOC: one exception's bytes, already bounded by the request's.
+    let written = failure.write(&mut Output::new(&mut bytes, usize::MAX));
+    if let Err(error) = written {
+        let error = error.to_string();
+        oss_obs::warn!(
+            "stock leader keeps a shard failure without its exception",
+            error = &error
+        );
+        return None;
     }
     Some(RawException {
         bytes,
@@ -385,50 +448,11 @@ fn failure(error: AllocationError) -> TaskFailure {
     }
 }
 
-/// The action and request of a fetch, written for the transport.
-pub(crate) fn fetch_request(fetch: &Fetch) -> (&'static str, BatchRequest) {
-    let action = match fetch.kind {
-        FetchKind::Started => actions::STARTED_SHARDS_BATCH,
-        FetchKind::Store => actions::SHARD_STORE_BATCH,
-    };
-    let request = BatchRequest {
-        parent: TaskId::EMPTY,
-        // ALLOC: the batch's shards, once per request sent.
-        shards: fetch.shards.to_vec(),
-    };
-    (action, request)
-}
-
-/// What came back for `fetch`: its response bytes read as the fetch's
-/// kind of answer, or the node's failure. Bytes that do not read are a
-/// failure not asked again, as Java's handler failing to read a response
-/// fails the call.
-pub(crate) fn answer_of(fetch: &Fetch, response: Result<&[u8], &RemoteException>) -> FetchAnswer {
-    let body = match response {
-        Ok(body) => body,
-        Err(cause) => {
-            return FetchAnswer::Failed {
-                retryable: retryable(cause),
-            };
-        }
-    };
-    let mut input = Input::new(body);
-    let read = match fetch.kind {
-        FetchKind::Started => {
-            NodeGatewayStartedShardsBatch::read(&mut input).map(FetchAnswer::Started)
-        }
-        FetchKind::Store => NodeStoreFilesMetadataBatch::read(&mut input).map(FetchAnswer::Store),
-    };
-    read.unwrap_or_else(|error| {
-        let error = error.to_string();
-        oss_obs::warn!(
-            "stock leader cannot read a gateway answer",
-            node = fetch.node.as_str(),
-            error = &error
-        );
-        FetchAnswer::Failed { retryable: false }
-    })
-}
+#[path = "allocation_fetch.rs"]
+mod fetch;
+// Used by the hand-over in `Stand` once it lands, and the tests now.
+#[cfg_attr(not(test), allow(unused_imports))]
+pub(crate) use fetch::{answer_of, fetch_request};
 
 #[cfg(test)]
 #[path = "allocation_tests.rs"]
