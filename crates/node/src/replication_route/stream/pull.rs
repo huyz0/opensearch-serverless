@@ -196,7 +196,7 @@ impl ReplicationService {
         );
         let ask = ask((&job.follow.leader_alias, bucket), follows);
         let (answer, requests) = if poller == self.node {
-            let (answer, read) = self.poll_answer(&ask);
+            let (answer, read) = self.poll_answer(&ask, super::poller::Wait::ForRead);
             (answer, u64::from(read))
         } else {
             match self.role.leader_poll_remote(poller, &ask) {
