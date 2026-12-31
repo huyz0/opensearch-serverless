@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use lucene_search::Clause;
 use lucene_search::extended_query::{DocAndScoreQuery, ExtendedQuery};
-use lucene_search::knn_search::{knn_top_hits_nested, knn_top_hits_with};
+use lucene_search::knn_search::knn_top_hits_options;
 use lucene_search::multi_segment::OpenSegment;
 
 use crate::IndexInfo as _;
@@ -281,13 +281,13 @@ fn check(knn: &Knn, cx: &QueryContext<'_>, scope: Option<&str>) -> Result<KnnFie
     Ok(field)
 }
 
-/// `method_parameters` against a Lucene `hnsw` field: only `ef_search`, and
-/// only for a top-k search, is a parameter of that combination.
+/// `method_parameters` against an `hnsw` field: only `ef_search`, and on a
+/// Lucene field only for a top-k search (`LuceneHNSWSearchContext`).
 fn check_method(knn: &Knn, method: &MethodParameters, engine: Engine) -> Result<(), Failure> {
     let radial = !matches!(knn.mode, Mode::TopK(_));
     // ALLOC: error path; at most two names.
     let mut unknown = Vec::new();
-    if radial && method.ef_search.is_some() {
+    if radial && engine == Engine::Lucene && method.ef_search.is_some() {
         unknown.push("ef_search");
     }
     if method.nprobes.is_some() {
@@ -427,6 +427,7 @@ fn run_with_index_effort(
         let field = check(knn, cx, scope)?;
         let candidates =
             native_params::beam(knn, field, effort::candidates(knn, k, field, index_effort));
+        let options = native_params::options(knn, field);
         stats::record(knn.mode, knn.filter.is_some());
         let target = byte::target_of(knn, cx);
         // A nested field inside the `nested` query that parents it ranks the
@@ -439,15 +440,15 @@ fn run_with_index_effort(
                     Some(f) => Some(parents.children_of(build(f, cx)?)),
                     None => None,
                 };
-                knn_top_hits_nested(
+                knn_top_hits_options(
                     segments,
                     &knn.field,
                     &target,
                     k,
                     candidates,
                     filter.as_ref(),
-                    parents.producer(),
-                    knn.expand_nested_docs,
+                    Some((parents.producer(), knn.expand_nested_docs)),
+                    options,
                 )
             }
             None => {
@@ -458,14 +459,15 @@ fn run_with_index_effort(
                 // A model field's `nprobes`; 0 lets each segment probe what it calibrated.
                 let nprobes =
                     native_params::nprobes(knn, field, cx.mapping.model_of(&knn.field).is_some());
-                knn_top_hits_with(
+                knn_top_hits_options(
                     segments,
                     &knn.field,
                     &target,
                     k,
                     candidates,
                     filter.as_ref(),
-                    nprobes,
+                    None,
+                    options.with_ivf_nprobes(nprobes),
                 )
             }
         }

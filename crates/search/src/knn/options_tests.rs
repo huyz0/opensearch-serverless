@@ -255,3 +255,27 @@ fn a_space_is_read_from_the_method_or_the_field_and_defaults_to_l2() {
         ("L2", "COSINESIMIL", "INNER_PRODUCT")
     );
 }
+
+/// A `faiss` field takes `ef_search` on a radial search too, as the plugin's
+/// `DefaultHnswSearchContext` does; only the Lucene engine refuses it there.
+#[test]
+fn a_faiss_field_takes_ef_search_on_every_kind_of_search() {
+    let spec = oss_testkit::index::Spec::new("kn", 40)
+        .segments_of(15)
+        .with_vectors(lucene_codecs::field_infos::VectorSimilarityFunction::Euclidean);
+    let mapping =
+        oss_testkit::index::mapping(&spec).replace(r#""engine":"lucene""#, r#""engine":"faiss""#);
+    let shard = crate::test_shard::open_with(&spec, &mapping, &[]);
+    let run = |params: &str| {
+        let body =
+            format!(r#"{{"query":{{"knn":{{"v":{{"vector":[1,2,3],{params}}}}}}},"size":100}}"#);
+        let source = parse_chunks([body.as_bytes()]).expect("parses");
+        search(&shard, "kn", &source, &Analyzer::standard(None)).map(|h| ids(&h))
+    };
+    for plain in [r#""k":3"#, r#""max_distance":30"#, r#""min_score":0.01"#] {
+        let without = run(plain).expect("searches");
+        assert!(!without.is_empty(), "{plain}");
+        let with = run(&format!(r#"{plain},"method_parameters":{{"ef_search":7}}"#));
+        assert_eq!(with.expect("takes ef_search"), without, "{plain}");
+    }
+}
