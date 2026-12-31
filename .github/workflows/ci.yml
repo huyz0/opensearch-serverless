@@ -34,13 +34,19 @@ on:
   # the queued pull requests, checked on what they change together.
   merge_group:
   workflow_dispatch:
+  # Refreshes the build caches on `main` every two hours when it moved: a push
+  # the queue already checked no longer rebuilds them itself (docs/ci.md).
+  schedule:
+    - cron: "41 */2 * * *"
 
 # A newer push to the same PR replaces the run in flight, and a newer main
 # commit replaces the main run still waiting to start (it holds every earlier
 # commit) but never one that is running, so a burst of merges still ends in a
 # finished run. Label changes and description edits start no run.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # The scheduled refresh has a group of its own: waiting behind a main push,
+  # it would replace that push's pending run.
+  group: ci-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'schedule' && '-caches' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Annotations (ci-tested.py) are read without `checks: read` because the
@@ -147,6 +153,26 @@ jobs:
           elif [ "$EVENT" = "push" ] && [ "$GITHUB_REF" = refs/heads/main ]; then
             python3 scripts/ci-tested.py merged "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$(git rev-parse "$GITHUB_SHA^{tree}")" > "$RUNNER_TEMP/merged.txt"
             grep -q '^verified=true$' "$RUNNER_TEMP/merged.txt" && verified=true
+            # A commit the queue checked builds only to refresh the caches,
+            # and only when it changes what every build starts from (the
+            # lock file, toolchain, profiles, CI); otherwise the scheduled
+            # run refreshes them, once for every commit since.
+            if [ "$verified" = true ]; then
+              git diff --name-only --no-renames "$GITHUB_SHA^" "$GITHUB_SHA" > "$RUNNER_TEMP/landed.txt"
+              if ! python3 scripts/ci-changes.py "$RUNNER_TEMP/landed.txt" | grep -q '^full=true$'; then
+                echo "the queue checked this commit and it changes no shared build input: the scheduled run refreshes the caches"
+                : > "$RUNNER_TEMP/changed.txt"
+              fi
+            fi
+          elif [ "$EVENT" = "schedule" ]; then
+            # Every commit was checked by its own run: this one only builds,
+            # for the caches, and only if `main` moved since the last one.
+            verified=true
+            last=$(python3 scripts/ci-tested.py refreshed "$GITHUB_REPOSITORY" | sed -n 's/^refreshed=//p')
+            if [ "$last" = "$GITHUB_SHA" ]; then
+              echo "main is where the last refresh left it (${last:0:12}): nothing to build"
+              : > "$RUNNER_TEMP/changed.txt"
+            fi
           fi
           echo "verified=$verified" | tee -a "$GITHUB_OUTPUT"
           echo "trees=$trees" >> "$GITHUB_OUTPUT"
@@ -282,7 +308,7 @@ jobs:
       # The queue passed this very commit: build what the tests would, so main
       # still writes every library to the caches, and run no test.
       - name: build only, for the caches (the merge queue checked this commit)
-        if: steps.changes.outputs.verified == 'true'
+        if: steps.changes.outputs.verified == 'true' && steps.changes.outputs.rust == 'true'
         run: cargo test --locked --all-features --workspace --no-run
 
       - name: tests (affected crates)
