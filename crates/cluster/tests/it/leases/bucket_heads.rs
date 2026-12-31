@@ -387,3 +387,33 @@ fn an_unbucketed_shard_releases_as_before() {
         "an own head does not name the releaser"
     );
 }
+
+/// docs/specs/serverless-clusters AC-30: a member's seal is in its
+/// bucket's manifest; the head store names the bucket only to the process
+/// whose bucket head it is, and `holds` reads the bucket's head.
+#[test]
+fn a_members_seal_names_its_bucket_to_the_bucket_heads_owner_only() {
+    use oss_cluster::heads::Sealing;
+    let fleet = Fleet::new();
+    fleet.node().renew(&lease("n1")).unwrap();
+    let heads = bucketed(&fleet, &[("a", "b1"), ("b", "b1")]);
+    heads.acquire("a", 0, "n1", "en1", Some("a-uuid")).unwrap();
+    let puts = fleet.count(S3Op::Put);
+    assert_eq!(
+        heads
+            .seal(("a", 0), ("n1", "en1"), 1, "a-uuid", true)
+            .unwrap(),
+        Sealing::Bucketed {
+            bucket: "b1".to_owned()
+        }
+    );
+    assert_eq!(
+        heads
+            .seal(("a", 0), ("n2", "en2"), 1, "a-uuid", true)
+            .unwrap(),
+        Sealing::NotOwned
+    );
+    assert_eq!(fleet.count(S3Op::Put), puts, "no head is written");
+    assert!(heads.holds(("a", 0), ("n1", "en1"), 1, "a-uuid").unwrap());
+    assert!(!heads.holds(("a", 0), ("n1", "en1"), 2, "a-uuid").unwrap());
+}

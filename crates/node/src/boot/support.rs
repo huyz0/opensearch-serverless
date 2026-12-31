@@ -388,12 +388,7 @@ pub(super) fn with_member_commits(
     buckets: Option<&Arc<crate::writer::BucketWiring>>,
 ) -> crate::writer::HeadOpener {
     match buckets {
-        Some(buckets) => {
-            let reader = Arc::clone(buckets);
-            opener.with_member_commits(Arc::new(move |bucket, uuid| {
-                reader.member_commit(bucket, uuid)
-            }))
-        }
+        Some(buckets) => opener.with_member_commits(Arc::clone(buckets) as _),
         None => opener,
     }
 }

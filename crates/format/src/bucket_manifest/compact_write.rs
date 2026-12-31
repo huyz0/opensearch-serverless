@@ -32,6 +32,12 @@ pub(super) fn encode(
     codec: ManifestCodec,
     only_if_it_pays: bool,
 ) -> Result<Vec<u8>, FormatError> {
+    if manifest.any_sealed() {
+        return Err(corrupt(
+            "compact bucket manifest",
+            "a sealed member is written only as JSON",
+        ));
+    }
     let raw = body(manifest)?;
     codec::check_body_length(raw.len())?;
     let (codec, packed) =

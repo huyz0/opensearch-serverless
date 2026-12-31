@@ -233,6 +233,7 @@ fn read_member(entry: &[u8], strings: &Strings<'_>) -> Result<BucketMember, Form
         index_name,
         version,
         commit,
+        sealed: false,
     })
 }
 

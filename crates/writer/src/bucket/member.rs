@@ -60,6 +60,13 @@ impl CommitRegister for MemberRegister {
         Ok(match outcomes.get(&self.index_uuid) {
             Some(MemberOutcome::Applied(version)) => SwapOutcome::Applied(*version),
             Some(MemberOutcome::Conflict(seen)) => SwapOutcome::Conflict(*seen),
+            Some(MemberOutcome::Sealed) => {
+                return Err(PublishError::Bucket(super::BucketError::Sealed {
+                    // ALLOC: two ids in an error.
+                    bucket: self.bucket.clone(),
+                    uuid: self.index_uuid.clone(),
+                }));
+            }
             None => SwapOutcome::Conflict(None),
         })
     }

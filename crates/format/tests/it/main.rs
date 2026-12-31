@@ -10,6 +10,7 @@ mod bucket_manifest_compact_writer;
 mod bucket_manifest_writer;
 mod bucket_manifests;
 mod bucket_manifests_corrupt;
+mod bucket_member_seal;
 mod bucket_open;
 #[path = "../bucket_support/mod.rs"]
 mod bucket_support;

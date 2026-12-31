@@ -159,6 +159,7 @@ fn a_bucket_members_commit_is_judged_from_its_bucket_entry() {
                 index_name: "logs".into(),
                 version: 1,
                 commit: Some(value),
+                sealed: false,
             },
         )
         .expect("member")
@@ -168,6 +169,7 @@ fn a_bucket_members_commit_is_judged_from_its_bucket_entry() {
                 index_name: "fresh".into(),
                 version: 0,
                 commit: None,
+                sealed: false,
             },
         )
         .expect("member");

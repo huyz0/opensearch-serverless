@@ -46,10 +46,31 @@ pub enum HandOver {
     Cannot,
 }
 
-/// Reads a bucket member's latest commit and its version: the bucket and the
-/// index uuid in, `None` before the member's first commit.
-pub type MemberCommitRead =
-    Arc<dyn Fn(&str, &str) -> Result<Option<(Vec<u8>, u64)>, String> + Send + Sync>;
+/// A bucket member's entry in its bucket's manifest, by bucket and index
+/// uuid.
+pub trait MemberEntries: Send + Sync {
+    /// The member's latest commit and its version (`None` before its
+    /// first), and whether it is sealed for a move.
+    ///
+    /// # Errors
+    ///
+    /// The bucket manifest could not be read, as text.
+    fn read(&self, bucket: &str, uuid: &str) -> Result<MemberRead, String>;
+
+    /// Seals the member for a move, or lifts its seal: one manifest swap
+    /// unless it says so already.
+    ///
+    /// # Errors
+    ///
+    /// The bucket manifest could not be read or swapped, as text.
+    fn seal(&self, bucket: &str, uuid: &str, sealed: bool) -> Result<(), String>;
+}
+
+/// A bucket member's latest commit and version, and its seal.
+pub type MemberRead = (Option<(Vec<u8>, u64)>, bool);
+
+/// Where an opener reads and seals bucket members' entries.
+pub type MemberCommitRead = Arc<dyn MemberEntries>;
 
 /// What a role asks when a write names a shard it does not hold.
 pub trait ShardOpener: Send + Sync {
@@ -70,6 +91,19 @@ pub trait ShardOpener: Send + Sync {
     /// The head store failing.
     fn seal(&self, _at: (&str, &str, u32), _term: i64, _sealed: bool) -> Result<Sealing, String> {
         Err("this node's opener keeps no shard heads".to_owned())
+    }
+
+    /// Clears the seal of shard `at` (index, uuid, shard) when it is a
+    /// bucket's member sealed in its entry, with no head held: a lift for a
+    /// member no process can open, because its log holds writes the seal
+    /// keeps out. Whether the entry was sealed; an opener with no buckets
+    /// answers false.
+    ///
+    /// # Errors
+    ///
+    /// The head store or the bucket manifest failing.
+    fn lift_entry(&self, _at: (&str, &str, u32)) -> Result<bool, String> {
+        Ok(false)
     }
 
     /// Gives back the head of a shard this node closed at `term`, when it
