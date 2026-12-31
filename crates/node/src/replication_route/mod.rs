@@ -223,7 +223,11 @@ pub(crate) fn mount(
 
 fn routes(router: Router, service: Arc<ReplicationService>) -> Result<Router, RouteError> {
     let (start, status) = (Arc::clone(&service), Arc::clone(&service));
-    let (pause, resume, stop) = (Arc::clone(&service), Arc::clone(&service), Arc::clone(&service));
+    let (pause, resume, stop) = (
+        Arc::clone(&service),
+        Arc::clone(&service),
+        Arc::clone(&service),
+    );
     let (follow_move, land) = (Arc::clone(&service), service);
     router
         .route(
