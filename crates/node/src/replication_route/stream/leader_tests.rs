@@ -33,6 +33,7 @@ fn leader(uuid: &str, shards: u32, bucket: Option<&str>) -> Result<LeaderIndex, 
         number_of_shards: shards,
         mapping: None,
         bucket: bucket.map(str::to_owned),
+        settings: Vec::new(),
     })
 }
 
