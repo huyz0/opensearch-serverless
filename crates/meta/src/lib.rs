@@ -107,8 +107,8 @@ pub use cluster_config::{ClusterConfig, ConfigValue};
 pub use commit_bytes::CommitCounts;
 pub use commit_segments::{CommitSegments, SegmentSummary};
 pub use descriptors::{
-    BUCKET_MILLIS, CreateCheck, DEFAULT_QUARANTINE_MILLIS, DeleteMode, DescriptorStore, Listener,
-    REAP_DEADLINE_MILLIS, REAP_HANDOFF_MILLIS, Resolution, Target,
+    BUCKET_MILLIS, CreateCheck, DEFAULT_QUARANTINE_MILLIS, DeleteMode, DescriptorStore, HeldAt,
+    Listener, REAP_DEADLINE_MILLIS, REAP_HANDOFF_MILLIS, Resolution, SLOT_SEALED, Target,
 };
 pub use directory::{DEFAULT_MAX_AGE_MILLIS, Directory, Page};
 pub use doc_cache::{DEFAULT_DOC_CACHE_BYTES, DocSetCache, DocSnapshot};

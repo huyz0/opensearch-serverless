@@ -80,13 +80,21 @@ fn update_applies_only_from_the_current_generation() {
             mapping_version: 2,
             ..record("logs", "u1")
         };
-        let g2 = d.update(&moved, g, &mut buf).unwrap();
+        let g2 = d
+            .update(oss_meta::HeldAt::unsealed(g), &moved, &mut buf)
+            .unwrap();
         assert_eq!(g2, Some(g + 1), "{:?}", b.kind);
         let stale = IndexRecord {
             mapping_version: 9,
             ..record("logs", "u1")
         };
-        assert_eq!(d.update(&stale, g, &mut buf).unwrap(), None, "{:?}", b.kind);
+        assert_eq!(
+            d.update(oss_meta::HeldAt::unsealed(g), &stale, &mut buf)
+                .unwrap(),
+            None,
+            "{:?}",
+            b.kind
+        );
         assert_eq!(
             d.get("logs", &mut buf).unwrap(),
             Some(moved),
@@ -95,7 +103,12 @@ fn update_applies_only_from_the_current_generation() {
         );
         // No register to update.
         assert_eq!(
-            d.update(&record("none", "u"), g, &mut buf).unwrap(),
+            d.update(
+                oss_meta::HeldAt::unsealed(g),
+                &record("none", "u"),
+                &mut buf
+            )
+            .unwrap(),
             None,
             "{:?}",
             b.kind
@@ -158,7 +171,15 @@ fn a_deleted_name_is_absent_and_can_be_created_again() {
                 b.kind
             );
             // A swap from before the delete cannot land on the new index.
-            assert_eq!(d.update(&record("logs", "u1"), g, &mut buf).unwrap(), None);
+            assert_eq!(
+                d.update(
+                    oss_meta::HeldAt::unsealed(g),
+                    &record("logs", "u1"),
+                    &mut buf
+                )
+                .unwrap(),
+                None
+            );
         }
     }
 }
@@ -316,7 +337,9 @@ fn a_short_buffer_is_refused_with_the_length_needed_and_sends_nothing() {
             Err(MetaError::Format(FormatError::TooLarge { actual, .. })) if actual == needed as u64
         ));
         let g = d.create(&r, NOW, &mut full).unwrap();
-        let (out, n) = counted(b.meter(), || d.update(&r, g, &mut short));
+        let (out, n) = counted(b.meter(), || {
+            d.update(oss_meta::HeldAt::unsealed(g), &r, &mut short)
+        });
         assert_eq!(n, [], "{:?}", b.kind);
         assert!(matches!(
             out,
@@ -368,7 +391,11 @@ fn a_name_a_later_rule_refuses_can_still_be_updated_and_deleted() {
             other => panic!("{other:?}"),
         };
         let g = d
-            .update(&IndexRecord::new("a#b", "u", 2), g, &mut buf)
+            .update(
+                oss_meta::HeldAt::unsealed(g),
+                &IndexRecord::new("a#b", "u", 2),
+                &mut buf,
+            )
             .unwrap()
             .unwrap();
         assert!(

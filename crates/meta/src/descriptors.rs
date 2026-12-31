@@ -16,7 +16,9 @@
 //! writes; nothing here allocates on the request path.
 
 mod admission;
+mod changes;
 mod wiring;
+pub use changes::{HeldAt, SLOT_SEALED};
 use std::sync::Arc;
 pub use wiring::CreateCheck;
 
@@ -107,6 +109,8 @@ pub struct DescriptorStore {
     create_check: Option<Arc<dyn CreateCheck>>,
     /// Asked before every create, whichever check the create asks.
     place_check: Option<Arc<dyn CreateCheck>>,
+    /// Asked before every update and delete of a name.
+    change_check: Option<Arc<dyn CreateCheck>>,
     on_changed: Option<Listener>,
 }
 
@@ -142,6 +146,7 @@ impl DescriptorStore {
             create_bumps: None,
             create_check: None,
             place_check: None,
+            change_check: None,
             on_changed: None,
         })
     }
@@ -249,6 +254,7 @@ impl DescriptorStore {
         expected: u64,
         buf: &mut [u8],
     ) -> Result<Option<u64>, MetaError> {
+        self.check_change(&record.name)?;
         let key = self.existing_key(&record.name)?;
         let len = record.write(buf)?;
         Ok(match self.state.swap(&key, expected, prefix(buf, len))? {
@@ -371,30 +377,6 @@ impl DescriptorStore {
             .map_or(oss_blob::register::ABSENT_GENERATION, |r| r.generation))
     }
 
-    /// Replaces the descriptor of `record`'s name if its register still
-    /// holds `expected`; the new generation, or `None` when it moved.
-    ///
-    /// # Errors
-    ///
-    /// [`MetaError::Format`] when the record does not fit `buf`.
-    pub fn update(
-        &self,
-        record: &IndexRecord<'_>,
-        expected: u64,
-        buf: &mut [u8],
-    ) -> Result<Option<u64>, MetaError> {
-        let key = self.existing_key(&record.name)?;
-        let len = record.write(buf)?;
-        Ok(match self.state.swap(&key, expected, prefix(buf, len))? {
-            SwapOutcome::Applied(generation) => {
-                self.applied(&record.name);
-                self.changed(&record.name, ChangeKind::Changed);
-                Some(generation)
-            }
-            SwapOutcome::Conflict(_) => None,
-        })
-    }
-
     /// Removes `name`'s register whatever it holds; removing none succeeds.
     ///
     /// # Errors
@@ -426,6 +408,7 @@ impl DescriptorStore {
         expected: u64,
         now_millis: i64,
     ) -> Result<bool, MetaError> {
+        self.check_change(name)?;
         let key = self.existing_key(name)?;
         self.about_to_delete(name)?;
         let deleted = self.delete_recorded(&key, name, expected, now_millis);

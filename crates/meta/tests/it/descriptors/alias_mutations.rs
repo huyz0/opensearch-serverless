@@ -110,9 +110,13 @@ pub(crate) fn crashed(
             panic!("{added} is not an index");
         };
         record.aliased_by.push(Cow::Borrowed(&alias.name));
-        d.update(&record, current.generation, &mut buf)
-            .unwrap()
-            .unwrap();
+        d.update(
+            oss_meta::HeldAt::unsealed(current.generation),
+            &record,
+            &mut buf,
+        )
+        .unwrap()
+        .unwrap();
     }
     reserved
 }

@@ -124,6 +124,19 @@ const FIELDS: [&str; 13] = [
 ];
 
 impl<'a> IndexRecord<'a> {
+    /// Whether the settings hold [`crate::SLOT_SEALED_KEY`] set true, flat
+    /// or nested. A byte scan first, so a record without it is not parsed.
+    #[must_use]
+    pub fn slot_sealed(&self) -> bool {
+        contains(self.settings, b"slot_sealed")
+            && crate::ClusterSettings::parse(self.settings).is_ok_and(|settings| {
+                matches!(
+                    settings.get(crate::SLOT_SEALED_KEY),
+                    Some(crate::Setting::Value(v)) if v.trim() == "true"
+                )
+            })
+    }
+
     /// A record with the given identity and every other field at its
     /// default: no mapping, versions 1, nothing recorded, empty settings.
     pub fn new(name: &'a str, uuid: &'a str, number_of_shards: u32) -> Self {
@@ -345,4 +358,9 @@ fn strings<'a>(json: &mut Reader<'a>) -> Result<Vec<Cow<'a, str>>, FormatError> 
             _ => return Err(json.error("aliased_by holds strings")),
         }
     }
+}
+
+/// Whether `needle` occurs in `haystack`.
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|w| w == needle)
 }

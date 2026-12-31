@@ -40,6 +40,7 @@ mod registry_revs;
 mod repositories;
 mod restore_mark;
 mod routing;
+mod slot_seal;
 mod snapshot_capture;
 mod snapshot_capture_aliases;
 mod snapshot_on_disks;

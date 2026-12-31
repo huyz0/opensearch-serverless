@@ -8,6 +8,10 @@
 //! A shard placed on another live node is sealed there, asked over the
 //! transport; the answer is 503 while any shard failed. Asking again once
 //! sealed writes nothing.
+//!
+//! The index's own record is sealed before its shards and unsealed after
+//! them (`index.serverless.slot_sealed`), so a node whose map is behind is
+//! refused every catalog change of it: one GET and one swap each way.
 
 use std::io::Write as _;
 use std::sync::Arc;
@@ -15,6 +19,8 @@ use std::sync::Arc;
 use oss_rest::{
     Exception, JSON, Method, Request, Response, RestError, RouteError, Router, write_json_str,
 };
+
+use oss_meta::{DescriptorStore, Target};
 
 use crate::settings::clusters_live::{LiveClusters, is_local};
 use crate::writer::WriterRole;
@@ -36,6 +42,9 @@ const MAX_REASON_BYTES: usize = 512;
 struct Seal {
     role: Arc<WriterRole>,
     live: Arc<LiveClusters>,
+    descriptors: DescriptorStore,
+    /// The bytes a descriptor is read and written in.
+    buffer_bytes: usize,
 }
 
 impl Seal {
@@ -104,6 +113,9 @@ impl Seal {
                 info.name
             )));
         }
+        if !lift {
+            self.mark(req, &info.name, &info.uuid, true)?;
+        }
         // ALLOC: one entry a shard that failed, at most the index's shards.
         let mut failed: Vec<(u32, String)> = Vec::new();
         let deadline = std::time::Instant::now()
@@ -135,9 +147,76 @@ impl Seal {
             out.push(b'}');
         }
         out.extend_from_slice(b"]}");
+        // Unsealed only once every shard is: a shard still sealed keeps
+        // the record sealed, for the caller to ask again.
+        if lift && failed.is_empty() {
+            self.mark(req, &info.name, &info.uuid, false)?;
+        }
         let status = if failed.is_empty() { 200 } else { 503 };
         resp.send(status, JSON, &out)
     }
+}
+
+impl Seal {
+    /// Sets (`sealed`) or clears the slot seal in `name`'s record while it
+    /// is the incarnation `uuid`; a record already so writes nothing.
+    fn mark(
+        &self,
+        req: &mut Request<'_>,
+        name: &str,
+        uuid: &str,
+        sealed: bool,
+    ) -> Result<(), RestError> {
+        req.body().reserve(self.buffer_bytes.saturating_mul(2))?;
+        // ALLOC: two descriptor buffers, reserved above.
+        let mut read = vec![0u8; self.buffer_bytes];
+        let mut write = vec![0u8; self.buffer_bytes];
+        let value = sealed.then(|| "true".to_owned());
+        let requested = [(oss_format::SLOT_SEALED_KEY.to_owned(), value)];
+        for _ in 0..MARK_ATTEMPTS {
+            let held = self
+                .descriptors
+                .resolve(name, &mut read)
+                .map_err(|e| unavailable(&e))?;
+            let Target::Index(record) = held.target else {
+                return Err(refuse(format!("[{name}] was deleted while it was sealed")));
+            };
+            if record.uuid != uuid {
+                return Err(refuse(format!("[{name}] was replaced while it was sealed")));
+            }
+            if record.slot_sealed() == sealed {
+                return Ok(());
+            }
+            let text = crate::settings_route::block::merged(record.settings, &requested)
+                .map_err(refuse)?
+                .unwrap_or_default();
+            let mut next = record.clone();
+            next.settings = text.as_bytes();
+            next.settings_version = next.settings_version.saturating_add(1);
+            if self
+                .descriptors
+                .update_slot_seal(&next, held.generation, &mut write)
+                .map_err(|e| unavailable(&e))?
+                .is_some()
+            {
+                return Ok(());
+            }
+        }
+        Err(refuse(format!(
+            "the record of [{name}] kept changing while it was sealed; retry"
+        )))
+    }
+}
+
+/// The tries a seal makes at its record while other changes land first.
+const MARK_ATTEMPTS: usize = 4;
+
+fn unavailable(e: &oss_meta::MetaError) -> RestError {
+    RestError::exception(
+        503,
+        // ALLOC: error path; one message.
+        Exception::new("serverless_slot_unavailable_exception", e.to_string()),
+    )
 }
 
 fn refuse(reason: String) -> RestError {
@@ -147,7 +226,8 @@ fn refuse(reason: String) -> RestError {
     )
 }
 
-/// `router` with the seal route over `role` and the map `live` follows.
+/// `router` with the seal route over `role`, the map `live` follows and
+/// the catalog `descriptors`, read in buffers of `buffer_bytes`.
 ///
 /// # Errors
 ///
@@ -156,11 +236,14 @@ pub(crate) fn mount(
     router: Router,
     role: &Arc<WriterRole>,
     live: &Arc<LiveClusters>,
+    (descriptors, buffer_bytes): (DescriptorStore, usize),
 ) -> Result<Router, RouteError> {
     // ALLOC: once a node.
     let seal = Arc::new(Seal {
         role: Arc::clone(role),
         live: Arc::clone(live),
+        descriptors,
+        buffer_bytes,
     });
     router.route(
         Method::Post,

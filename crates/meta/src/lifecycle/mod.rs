@@ -331,6 +331,9 @@ impl<'a> IndexLifecycle<'a> {
             let Target::Index(index) = resolved.target else {
                 return Ok(None);
             };
+            // Before the heads are read and the intent filed: a sealed or
+            // frozen index costs a refused delete nothing.
+            descriptors.check_record_change(&index)?;
             Ok(Some(Read {
                 generation: resolved.generation,
                 uuid: index.uuid.into_owned(),

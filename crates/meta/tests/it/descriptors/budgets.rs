@@ -57,7 +57,9 @@ fn descriptor_operations_cost_what_the_table_says() {
         drop(d.get("logs", &mut buf).unwrap())
     });
     let g = gate(&rounds, "descriptor.update.requests", None, || {
-        d.update(&r, g, &mut buf).unwrap().unwrap()
+        d.update(oss_meta::HeldAt::unsealed(g), &r, &mut buf)
+            .unwrap()
+            .unwrap()
     });
     let deleted = gate(&rounds, "descriptor.delete.requests", None, || {
         d.delete_if_unchanged("logs", g, NOW).unwrap()

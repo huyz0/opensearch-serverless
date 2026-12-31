@@ -232,7 +232,10 @@ fn an_applied_update_is_recorded_and_a_refused_one_is_not() {
         let record = IndexRecord::new("alpha", "u", 1);
         let g = d.create(&record, NOW, &mut buf).unwrap();
         assert_eq!(read(&s, "alpha").generation, 0, "a create is not recorded");
-        let (moved, sent) = counted(b.meter(), || d.update(&record, g, &mut buf).unwrap());
+        let (moved, sent) = counted(b.meter(), || {
+            d.update(oss_meta::HeldAt::unsealed(g), &record, &mut buf)
+                .unwrap()
+        });
         assert!(moved.is_some());
         assert_eq!(
             sent,
@@ -242,7 +245,11 @@ fn an_applied_update_is_recorded_and_a_refused_one_is_not() {
         );
         let r = read(&s, "alpha");
         assert_eq!((r.generation, r.changed["alpha"]), (1, 1));
-        assert_eq!(d.update(&record, g, &mut buf).unwrap(), None);
+        assert_eq!(
+            d.update(oss_meta::HeldAt::unsealed(g), &record, &mut buf)
+                .unwrap(),
+            None
+        );
         assert_eq!(read(&s, "alpha").generation, 1, "{:?}", b.kind);
     }
 }
@@ -364,7 +371,11 @@ fn a_delete_whose_finished_entry_fails_still_answers() {
     let mut buf = vec![0u8; 4096];
     let record = IndexRecord::new("alpha", "u", 1);
     let g = d.create(&record, NOW, &mut buf).unwrap();
-    assert!(d.update(&record, g, &mut buf).unwrap().is_some());
+    assert!(
+        d.update(oss_meta::HeldAt::unsealed(g), &record, &mut buf)
+            .unwrap()
+            .is_some()
+    );
     // The unconditional delete as well: the create, the pending bump's
     // read and create, the delete, then the finished bump's read.
     let (d, _) = recording_quirky(Quirk::FailRequest(5));

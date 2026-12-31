@@ -196,6 +196,11 @@ impl<'a> AliasMutations<'a> {
             self.recover(&alias.name)?;
             return Ok(None);
         }
+        for index in &before.indices {
+            if !alias.indices.contains(index) {
+                self.check_removal(index)?;
+            }
+        }
         let alias = alias.clone().into_owned();
         let additions = alias
             .indices
@@ -235,6 +240,9 @@ impl<'a> AliasMutations<'a> {
         if alias.mutation_pending() {
             self.recover(&alias.name)?;
             return Ok(false);
+        }
+        for index in &alias.indices {
+            self.check_removal(index)?;
         }
         let deleted = self
             .descriptors
@@ -398,6 +406,7 @@ impl<'a> AliasMutations<'a> {
                 // ALLOC: the missing member's name, once, for the error.
                 return Err(MetaError::MissingMember(index.to_owned()));
             };
+            let at = crate::HeldAt::of(&record, current.generation);
             if oss_format::is_restoring(record.settings) {
                 return Err(MetaError::InvalidArgument(oss_format::RESTORING_WHY));
             }
@@ -415,13 +424,30 @@ impl<'a> AliasMutations<'a> {
             }
             if self
                 .descriptors
-                .update(&record, current.generation, self.write_buf.bytes())?
+                .update(at, &record, self.write_buf.bytes())?
                 .is_some()
             {
                 return Ok(());
             }
         }
         Err(MetaError::Contended)
+    }
+
+    /// Refuses, before the alias changes, the removal of `index` that its
+    /// hint's swap would refuse after: a member sealed or frozen for a
+    /// slot move keeps every alias naming it. One read a removed member,
+    /// only while slots can move.
+    fn check_removal(&mut self, index: &str) -> Result<(), MetaError> {
+        if !self.descriptors.moves() {
+            return Ok(());
+        }
+        let current = self
+            .descriptors
+            .resolve_raw(index, self.index_buf.bytes())?;
+        match current.target {
+            Target::Index(record) => self.descriptors.check_record_change(&record),
+            _ => Ok(()),
+        }
     }
 
     /// Removes `alias` from `index`'s hint unless the alias, read after the
@@ -437,6 +463,7 @@ impl<'a> AliasMutations<'a> {
             let Target::Index(mut record) = current.target else {
                 return Ok(());
             };
+            let at = crate::HeldAt::of(&record, current.generation);
             let truth = self
                 .descriptors
                 .resolve_raw(alias, self.alias_buf.bytes())?;
@@ -450,7 +477,7 @@ impl<'a> AliasMutations<'a> {
             }
             if self
                 .descriptors
-                .update(&record, current.generation, self.write_buf.bytes())?
+                .update(at, &record, self.write_buf.bytes())?
                 .is_some()
             {
                 return Ok(());

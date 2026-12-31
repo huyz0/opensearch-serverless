@@ -250,6 +250,7 @@ impl IndexService {
             }
             let models = parsed.model_ids();
             self.name_models(index, &models)?;
+            let at = oss_meta::HeldAt::of(&record, generation);
             let mut updated = record.clone();
             let slack = 8 << 10;
             updated.mapping = Some(Cow::Owned(merged));
@@ -265,8 +266,8 @@ impl IndexService {
             let mut out = vec![0u8; size];
             let swapped = self
                 .descriptors
-                .update(&updated, generation, &mut out)
-                .map_err(|e| refuse(500, "index_update_failure", e.to_string()))?;
+                .update(at, &updated, &mut out)
+                .map_err(|e| crate::route_util::meta_failed(&e, 500, "index_update_failure"))?;
             if swapped.is_some() {
                 return Ok(());
             }

@@ -29,6 +29,20 @@ pub(crate) fn refuse(status: u16, kind: &'static str, reason: impl Into<String>)
     RestError::exception(status, Exception::new(kind, reason))
 }
 
+/// A catalog change's failure: a refusal the catalog asked for (a slot
+/// frozen or sealed for a move) answers as it is, anything else as
+/// `status` and `kind`.
+pub(crate) fn meta_failed(e: &oss_meta::MetaError, status: u16, kind: &'static str) -> RestError {
+    match e {
+        oss_meta::MetaError::Refused {
+            status,
+            kind,
+            reason,
+        } => refuse(*status, kind, reason.as_str()),
+        other => refuse(status, kind, other.to_string()),
+    }
+}
+
 /// A boolean parameter as `Booleans.parseBoolean` reads it: absent is
 /// `default`, and anything but `false`, `0`, `off` and `no` is true, so a
 /// bare `?v` is true.

@@ -38,7 +38,11 @@ fn each_operation_sends_what_the_spec_budgets() {
                 assert_eq!(n, [(Get, 1)], "{:?} {what}", b.kind);
             }
             // The generation was just read: remembered by the object stores.
-            let (g, n) = counted(m, || d.update(&r, g, &mut buf).unwrap().unwrap());
+            let (g, n) = counted(m, || {
+                d.update(oss_meta::HeldAt::unsealed(g), &r, &mut buf)
+                    .unwrap()
+                    .unwrap()
+            });
             assert_eq!(
                 n,
                 b.budget(&[(Put, 1)], &[(GetRange, 1), (Put, 1)]),

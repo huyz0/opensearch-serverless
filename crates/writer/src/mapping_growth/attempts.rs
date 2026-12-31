@@ -68,11 +68,12 @@ pub fn grow_by(
         // ALLOC: the written record, the mapping's text and its other fields, a swap.
         let mut out = vec![0u8; text.len().saturating_mul(2).saturating_add(RECORD_SLACK)];
         // ALLOC: one copy of the record to change its mapping, a swap.
+        let at = oss_meta::HeldAt::of(&record, found.generation);
         let mut updated = record.clone();
         updated.mapping = Some(Cow::Owned(text));
         updated.mapping_version = updated.mapping_version.saturating_add(1);
         let swapped = descriptors
-            .update(&updated, found.generation, &mut out)
+            .update(at, &updated, &mut out)
             // ALLOC: error path; one message.
             .map_err(|e| GrowthError::Store(e.to_string()))?;
         if swapped.is_some() {

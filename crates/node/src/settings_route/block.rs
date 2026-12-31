@@ -112,12 +112,13 @@ impl SettingsService {
             let Some(text) = super::apply(record.settings, &requested, false)? else {
                 return Ok(true);
             };
+            let at = oss_meta::HeldAt::of(&record, held.generation);
             let mut next = record.clone();
             next.settings = text.as_bytes();
             next.settings_version = next.settings_version.saturating_add(1);
             if self
                 .descriptors
-                .update(&next, held.generation, &mut write)
+                .update(at, &next, &mut write)
                 .map_err(|e| e.to_string())?
                 .is_some()
             {
@@ -171,6 +172,19 @@ pub(crate) fn drop_follower_mark(settings: Option<Vec<u8>>) -> Option<Vec<u8>> {
         Ok(Some(text)) => Some(text.into_bytes()),
         Ok(None) | Err(_) => Some(bytes),
     }
+}
+
+/// `settings`, stored settings text, after `requested`, as a settings
+/// update merges them; `None` when nothing changes.
+///
+/// # Errors
+///
+/// Stored settings that do not parse.
+pub(crate) fn merged(
+    settings: &[u8],
+    requested: &[super::Setting],
+) -> Result<Option<String>, String> {
+    super::apply(settings, requested, false)
 }
 
 #[cfg(test)]

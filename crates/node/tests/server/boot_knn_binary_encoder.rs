@@ -224,7 +224,11 @@ pub(super) fn seed_historical(root: &std::path::Path, binary: bool) -> Value {
     record.mapping = Some(Cow::Owned(mapping.to_string()));
     assert!(
         descriptors
-            .update(&record, held.generation, &mut vec![0u8; 1 << 16])
+            .update(
+                oss_meta::HeldAt::unsealed(held.generation),
+                &record,
+                &mut vec![0u8; 1 << 16]
+            )
             .expect("historical descriptor")
             .is_some()
     );
