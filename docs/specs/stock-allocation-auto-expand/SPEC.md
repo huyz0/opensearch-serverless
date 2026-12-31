@@ -1,6 +1,6 @@
 # Stock shard allocation: auto-expanded replicas
 
-Stock OpenSearch 3.10.0's `AllocationService.adaptAutoExpandReplicas` in `oss-stock-allocation`. Before each reroute, an index with `index.auto_expand_replicas` gets the replica count its range and the data nodes it may expand to call for, so a Rust cluster manager keeps a `0-all` index (the security index, the hybrid indices of stock mode) on every node as nodes join and leave. Until now such a reroute was refused. Java's join task also adapts counts in the join's own publication, without a reroute: `AllocationService::adapt_auto_expand_replicas` offers that step alone. The Rust join paths do not call it yet, so until they do the change lands with the next reroute, one publication later.
+Stock OpenSearch 3.10.0's `AllocationService.adaptAutoExpandReplicas` in `oss-stock-allocation`. Before each reroute, an index with `index.auto_expand_replicas` gets the replica count its range and the data nodes it may expand to call for, so a Rust cluster manager keeps a `0-all` index (the security index, the hybrid indices of stock mode) on every node as nodes join and leave. Until now such a reroute was refused. Java's join task also adapts counts in the join's own publication, without a reroute: `AllocationService::adapt_auto_expand_replicas` offers that step alone. The Rust leader's join task calls it through its host's allocator (`oss-stock-leader`, AC-22 of its spec); until the node wires that allocator, the change lands with the next reroute, one publication later.
 
 ## Scope
 

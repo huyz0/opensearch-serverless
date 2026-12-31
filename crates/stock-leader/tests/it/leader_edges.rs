@@ -224,6 +224,7 @@ fn a_hand_over_not_won_naming_another_manager_or_past_its_term_is_refused() {
             Limits { queued_tasks: 4 },
             LeaderSettings::default(),
             Box::new(Unbounded),
+            Box::new(crate::leader_sim::NoAllocation),
             Box::new(String::new),
         )
         .is_err()
@@ -248,6 +249,7 @@ fn a_hand_over_not_won_naming_another_manager_or_past_its_term_is_refused() {
             Limits { queued_tasks: 4 },
             LeaderSettings::default(),
             Box::new(Unbounded),
+            Box::new(crate::leader_sim::NoAllocation),
             Box::new(String::new),
         )
         .is_err(),
@@ -349,6 +351,7 @@ fn the_hand_over_peers_stay_known() {
         Limits { queued_tasks: 4 },
         LeaderSettings::default(),
         Box::new(Unbounded),
+        Box::new(crate::leader_sim::NoAllocation),
         Box::new(String::new),
     ) else {
         panic!("leads");

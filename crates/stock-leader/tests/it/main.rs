@@ -17,6 +17,10 @@ mod lag;
 mod leader;
 /// The leader's edges: room, failed writes, later terms, checks.
 mod leader_edges;
+/// The leader's batched reroutes and what a full queue holds.
+mod leader_reroutes;
+/// The leader's allocation rounds: joins, removals, reroutes.
+mod leader_routing;
 /// A leader over a failing store, answered as Java nodes would.
 mod leader_sim;
 /// The leader and terms: missing votes, late answers, pre-votes, later joins.

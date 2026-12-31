@@ -216,7 +216,7 @@ fn a_publication_past_its_timeout_after_the_commit_is_applied() {
 #[test]
 fn a_full_queue_refuses_a_join_naming_the_bound() {
     let mut l = leader(Setup {
-        limit: 1,
+        limit: 2,
         ..Setup::default()
     });
     let validate = |l: &mut crate::leader_sim::L, id: &str, call: u32| {
@@ -230,7 +230,8 @@ fn a_full_queue_refuses_a_join_naming_the_bound() {
         assert!(l.join_validated(request, call, Ok(()), 0).is_ok());
     };
     validate(&mut l, "d1", 1);
-    // Its publication goes out and waits for d1's answer.
+    // Its publication goes out and waits for d1's answer; its post-join
+    // reroute holds one place.
     while l.poll().is_some() {}
     validate(&mut l, "d2", 2);
     validate(&mut l, "d3", 3);
@@ -239,7 +240,7 @@ fn a_full_queue_refuses_a_join_naming_the_bound() {
     let [(3, Err(failure))] = refused.as_slice() else {
         panic!("{refused:?}");
     };
-    assert!(failure.contains("holds at most [1] tasks"), "{failure}");
+    assert!(failure.contains("holds at most [2] tasks"), "{failure}");
     assert!(failure.contains("{d3}"), "{failure}");
 }
 
