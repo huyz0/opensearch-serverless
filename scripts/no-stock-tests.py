@@ -43,6 +43,11 @@ OFF = {"default", "stock"}
 WHOLE = ["virtual_idle", "bucket_cost", "bucket_takeover_cost", "commit_cost"]
 # The gates one test process runs at once.
 THREADS = 2
+# Gates that each start a whole replication fleet: they run one at a time in
+# their own process, since two of them beside each other spent the 3 GiB
+# memory cap ("memory allocation of 25165824 bytes failed").
+SOLO = ["followers_of_one_leader_bucket_share_a_read_a_round",
+        "follower_nodes_of_one_leader_bucket_pull_it_from_its_poller"]
 RUNNING = re.compile(r"^\s*Running (?:unittests )?(\S+)")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 RESULT = re.compile(r"^test (\S+) \.\.\. (ok|FAILED|ignored)")
@@ -155,10 +160,30 @@ def self_test():
     ]:
         if not unrun(planted, wanted, ["virtual_idle"]):
             bad.append(f"{why} was accepted")
+    if solo_problems(wanted, ["an_idle_hour"]) or not solo_problems(wanted, ["gone"]):
+        bad.append("a solo gate that is no gate was not told from one that is")
     if not stock_reached({"stock": [], "a": ["b"], "b": ["stock"]}, ["a"]) or stock_reached({"stock": [], "a": []}, ["a"]):
         bad.append("a feature turning `stock` on was not told from one that does not")
-    print("\n".join(bad) if bad else "no-stock-tests: self-test ok (12 cases)")
+    print("\n".join(bad) if bad else "no-stock-tests: self-test ok (13 cases)")
     return 1 if bad else 0
+
+
+def solo_problems(wanted, solo):
+    """A problem for each solo name that names no gate, so a rename is caught."""
+    names = {f for _, _, f in wanted}
+    return [f"solo gate {f} is no enforced gate" for f in solo if f not in names]
+
+
+def commands(base, wanted):
+    """The test commands: the shared gates two at a time, then the solo gates one at a time."""
+    shared = sorted({f for _, _, f in wanted} - set(SOLO))
+    named = sorted({t for t, _, f in wanted if f not in SOLO})
+    solo_targets = sorted({t for t, _, f in wanted if f in SOLO})
+    skips = [a for f in SOLO for a in ("--skip", f)]
+    cmds = [base + [a for t in named for a in ("--test", t)] + ["--", f"--test-threads={THREADS}"] + skips + shared]
+    if solo_targets:
+        cmds.append(base + [a for t in solo_targets for a in ("--test", t)] + ["--", "--test-threads=1"] + SOLO)
+    return cmds + [base + [a for t in WHOLE for a in ("--test", t)]]
 
 
 def metadata():
@@ -210,6 +235,7 @@ def main():
     refused, features, targets = metadata()
     wanted, problems = gates((ROOT / "docs/request-budgets.md").read_text(encoding="utf-8"), targets)
     problems += refused + [f"{t} is no {PACKAGE} test target" for t in WHOLE if t not in targets]
+    problems += solo_problems(wanted, SOLO)
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 1
@@ -217,12 +243,8 @@ def main():
     named = sorted({t for t, _, _ in wanted})
     # One process runs every gate of a target, under the runner's memory cap
     # (scripts/memcap-runner.sh); several gates start whole clusters, so two
-    # at a time: four at once spent the 3 GiB cap on thread stacks and
-    # buffers (two replication gates, five nodes between them, beside two
-    # other clusters).
-    cmds = [base + [a for t in named for a in ("--test", t)] + ["--", f"--test-threads={THREADS}"]
-            + sorted({f for _, _, f in wanted}),
-            base + [a for t in WHOLE for a in ("--test", t)]]
+    # at a time, and the SOLO gates alone.
+    cmds = commands(base, wanted)
     if "--plan" in sys.argv:
         for cmd in cmds:
             print(" ".join(cmd))
