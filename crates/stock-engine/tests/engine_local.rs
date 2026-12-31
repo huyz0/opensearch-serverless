@@ -434,6 +434,7 @@ fn a_translog_failure_after_lucene_took_the_write_fails_the_shard() {
     s.index("a", br#"{"n":1}"#, None, false, &Expect::default())
         .expect("a");
     s.sync().expect("syncs");
+    assert!(s.fast_plan().is_some(), "the control: an open shard's plan");
     disk.writes_left.store(0, Ordering::SeqCst);
     // The write fills the translog's buffer only; the sync fails.
     s.index("b", br#"{"n":2}"#, None, false, &Expect::default())
@@ -447,4 +448,8 @@ fn a_translog_failure_after_lucene_took_the_write_fails_the_shard() {
     ));
     assert!(matches!(s.refresh(), Err(EngineError::Failed(_))));
     assert!(matches!(s.get("a", true), Err(EngineError::Failed(_))));
+    assert!(
+        s.fast_plan().is_none(),
+        "a failed shard reads nothing ahead"
+    );
 }

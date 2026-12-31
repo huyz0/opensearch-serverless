@@ -175,7 +175,7 @@ impl StockShards {
                 copy.job.as_ref().map(|j| &j.outcome),
                 Some(Recovered::Done | Recovered::Failed(_) | Recovered::Dropped)
             );
-            if !ended {
+            if !ended || copy.building.is_busy() {
                 continue;
             }
             let name = state

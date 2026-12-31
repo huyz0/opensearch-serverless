@@ -24,3 +24,5 @@ src/ids.rs	port	libs/common/src/main/java/org/opensearch/common/UUIDs.java@429b4
 tests/it/segment_merge.rs	new		tests of a shard merging small segments under a gate
 src/live_ids.rs	new		a page of a shard's live root documents in _id order (id, routing, version) for a resumed migration's sweep (ADR 0220); no Java equivalent
 src/shard/sequenced.rs	port	server/src/main/java/org/opensearch/index/engine/InternalEngine.java@429b4cbc	innerNoOp, the commit user data commitIndexWriter writes when a stock engine gives it, and the primary term a promotion sets
+src/shard/read_ahead.rs	new		reading a source against the fast plan before the shard is held, so a node reads a bulk outside its copy lock; Java builds documents per indexing thread
+src/shard/taken.rs	new		flushes the writer defers, taken holding the shard and built without it; Java DocumentsWriterFlushControl stall at twice the buffer
