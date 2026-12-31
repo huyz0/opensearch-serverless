@@ -1,11 +1,13 @@
 //! The leader's task executors: joins (`JoinTaskExecutor`), the
-//! reconfiguration task, node removal and the batched reroute.
+//! reconfiguration task, node removal, the batched reroute and the
+//! shard-started and shard-failed tasks.
 
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_manager::{CoordinationState, ElectionStrategy, PersistedState};
 use oss_transport::node::DiscoveryNode;
 
 use super::routing::{self, Allocator, Reroutes};
+use super::shards;
 use super::{LeaderTask, TaskKey};
 use crate::joins::{JoinTask, execute_joins};
 use crate::reconfigure::improve_configuration;
@@ -99,6 +101,26 @@ impl<P: PersistedState, S: ElectionStrategy, C> TaskExecutors<TaskKey, LeaderTas
                     Err(failure) => routing::failed(tasks.len(), &failure),
                 }
             }
+            TaskKey::ShardStarted => shards::start_shards(
+                state,
+                tasks.iter().filter_map(|queued| match &queued.task {
+                    LeaderTask::ShardStarted { entry } => Some(&**entry),
+                    _ => None,
+                }),
+                tasks.len(),
+                self.allocator,
+                self.now_ms,
+            ),
+            TaskKey::ShardFailed => shards::fail_shards(
+                state,
+                tasks.iter().filter_map(|queued| match &queued.task {
+                    LeaderTask::ShardFailed { entry, .. } => Some(&**entry),
+                    _ => None,
+                }),
+                tasks.len(),
+                self.allocator,
+                self.now_ms,
+            ),
         }
     }
 }

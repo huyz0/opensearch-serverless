@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use oss_stock_cluster_state::{ClusterState, Set};
 use oss_stock_coordination::wire::{Join, JoinRequest, PublishResponse, PublishWithJoinResponse};
 use oss_stock_leader::{
-    Allocator, Leader, LeaderEffect, LeaderSettings, Limits, StateBudget, TaskFailure, Unbounded,
+    Allocator, FailedCopy, Leader, LeaderEffect, LeaderSettings, Limits, ShardCopy, StateBudget,
+    TaskFailure, Unbounded,
 };
 use oss_stock_manager::caretaker::Handover;
 use oss_stock_manager::{
@@ -142,6 +143,25 @@ impl Allocator for NoAllocation {
     ) -> Result<Option<ClusterState>, TaskFailure> {
         Ok(None)
     }
+
+    fn apply_started_shards(
+        &mut self,
+        _state: &ClusterState,
+        _started: &[ShardCopy],
+        _now_ms: u64,
+    ) -> Result<Option<ClusterState>, TaskFailure> {
+        Ok(None)
+    }
+
+    fn apply_failed_shards(
+        &mut self,
+        _state: &ClusterState,
+        _failed: &[FailedCopy],
+        _stale: &[ShardCopy],
+        _now_ms: u64,
+    ) -> Result<Option<ClusterState>, TaskFailure> {
+        Ok(None)
+    }
 }
 
 /// How a leader is made.
@@ -153,6 +173,8 @@ pub(crate) struct Setup {
     pub(crate) budget: Box<dyn StateBudget + Send>,
     pub(crate) allocator: Box<dyn Allocator + Send>,
     pub(crate) fail: Arc<AtomicBool>,
+    /// A change to the handed-over state, after its nodes are in.
+    pub(crate) edit: fn(&mut ClusterState),
 }
 
 impl Default for Setup {
@@ -165,6 +187,7 @@ impl Default for Setup {
             budget: Box::new(Unbounded),
             allocator: Box::new(NoAllocation),
             fail: Arc::new(AtomicBool::new(false)),
+            edit: |_| {},
         }
     }
 }
@@ -184,6 +207,7 @@ pub(crate) fn handover(setup: &Setup) -> Handover<Store, DefaultElectionStrategy
         s.nodes.nodes.insert(n.id.clone(), n.clone());
     }
     s.nodes.cluster_manager = Some(local.id.clone());
+    (setup.edit)(&mut s);
     let store = Store {
         inner: InMemoryPersistedState::new(1, s),
         fail: Arc::clone(&setup.fail),

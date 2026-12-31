@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_coordination::wire::node_text;
-use oss_stock_leader::{Allocator, LeaderEffect, Priority, TaskFailure};
+use oss_stock_leader::{Allocator, FailedCopy, LeaderEffect, Priority, ShardCopy, TaskFailure};
 
 use crate::leader_sim::{L, Setup, join, join_request, leader, peer, settle};
 
@@ -10,7 +10,8 @@ use crate::leader_sim::{L, Setup, join, join_request, leader, peer, settle};
 pub(crate) type Calls = Arc<Mutex<Vec<String>>>;
 
 /// An allocator that marks each state it makes in
-/// `minimum_cluster_manager_nodes` (adapt 7, disassociate 8, reroute 9)
+/// `minimum_cluster_manager_nodes` (adapt 7, disassociate 8, reroute 9,
+/// started 10, failed 11)
 /// and fails the calls named in `fail`. Adapting also sets the routing
 /// and metadata versions to 999, which publishing patches when it sees
 /// them changed.
@@ -91,6 +92,42 @@ impl Allocator for Marking {
     ) -> Result<Option<ClusterState>, TaskFailure> {
         self.round("reroute", format!("{reason} at {now_ms}"), state, 9)
     }
+
+    fn apply_started_shards(
+        &mut self,
+        state: &ClusterState,
+        started: &[ShardCopy],
+        _now_ms: u64,
+    ) -> Result<Option<ClusterState>, TaskFailure> {
+        let copies: Vec<String> = started.iter().map(copy_text).collect();
+        self.round("started", copies.join(","), state, 10)
+    }
+
+    fn apply_failed_shards(
+        &mut self,
+        state: &ClusterState,
+        failed: &[FailedCopy],
+        stale: &[ShardCopy],
+        _now_ms: u64,
+    ) -> Result<Option<ClusterState>, TaskFailure> {
+        let mut copies: Vec<String> = failed
+            .iter()
+            .map(|f| {
+                let stale = if f.mark_as_stale { "!" } else { "" };
+                format!("{}@{}{stale} {}", copy_text(&f.copy), f.node, f.message)
+            })
+            .collect();
+        copies.extend(stale.iter().map(|c| format!("stale {}", copy_text(c))));
+        self.round("failed", copies.join(","), state, 11)
+    }
+}
+
+/// `index/uuid/shard/allocation id`.
+fn copy_text(copy: &ShardCopy) -> String {
+    format!(
+        "{}/{}/{}/{}",
+        copy.index.name, copy.index.uuid, copy.shard, copy.allocation_id
+    )
 }
 
 pub(crate) fn routed(setup: Setup, fail: &'static [&'static str]) -> (L, Calls) {
