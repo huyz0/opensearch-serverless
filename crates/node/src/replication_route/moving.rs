@@ -103,6 +103,17 @@ impl ReplicationService {
                     format!("the first copy into [{index}] still runs; land once its follow syncs"),
                 ));
             }
+            State::Paused => {
+                return Err(refuse(
+                    409,
+                    "illegal_state_exception",
+                    // ALLOC: error path; one message.
+                    format!(
+                        "the follow into [{index}] is paused ({}); resume it, and land once it syncs",
+                        record.reason.as_deref().unwrap_or("no reason")
+                    ),
+                ));
+            }
             State::Failed => {
                 return Err(refuse(
                     409,
