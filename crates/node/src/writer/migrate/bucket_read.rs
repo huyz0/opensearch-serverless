@@ -1,5 +1,6 @@
 //! Reading the migration registry as a whole: the cluster's bucket count,
-//! and the active runs of one bucket, for the node that owns it.
+//! and the active runs of one bucket, for the node that owns it; and
+//! marking a follow's entry paused.
 
 use oss_blob::BlobStore;
 use oss_blob::register::SwapOutcome;
@@ -73,20 +74,59 @@ pub fn count_if_set(store: &dyn BlobStore, base: &str) -> Result<Option<u32>, St
 ///
 /// The store failing, or a page that is not one.
 pub fn scan(store: &dyn BlobStore, base: &str, bucket: u32) -> Result<Vec<Entry>, String> {
+    let mut active = scan_unended(store, base, bucket)?;
+    active.retain(|e| e.state == State::Active);
+    Ok(active)
+}
+
+/// The runs of bucket `bucket` not final, active and paused: one GET a
+/// page of its chain, and nothing written.
+///
+/// # Errors
+///
+/// The store failing, or a page that is not one.
+pub fn scan_unended(store: &dyn BlobStore, base: &str, bucket: u32) -> Result<Vec<Entry>, String> {
     let mut active = Vec::new();
     for page in 0..MAX_PAGES {
         let Some((read, _)) = read_page(store, base, bucket, page)? else {
             break;
         };
-        // ALLOC: the active entries of one bucket, bounded by its pages.
-        active.extend(
-            read.entries
-                .into_iter()
-                .filter(|e| e.state == State::Active),
-        );
+        // ALLOC: the entries of one bucket, bounded by its pages.
+        active.extend(read.entries.into_iter().filter(|e| e.state != State::Final));
         if !read.more {
             break;
         }
     }
     Ok(active)
+}
+
+/// Marks follow `id`'s entry paused, or active again, if it is still the
+/// follow started at `started_millis` and not final: one GET a page walked
+/// to it, and one conditional write when the mark changes.
+///
+/// # Errors
+///
+/// The store failing, or pages that kept changing.
+pub fn mark_paused(
+    store: &dyn BlobStore,
+    base: &str,
+    count: u32,
+    (id, started_millis): (&str, u64),
+    paused: bool,
+) -> Result<(), String> {
+    let (from, to) = if paused {
+        (State::Active, State::Paused)
+    } else {
+        (State::Paused, State::Active)
+    };
+    super::bucket::change(store, base, count, id, |entries, at| {
+        let Some(entry) = entries.get_mut(at) else {
+            return false;
+        };
+        if entry.started_millis != started_millis || entry.state != from {
+            return false;
+        }
+        entry.state = to;
+        true
+    })
 }

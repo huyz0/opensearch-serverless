@@ -146,17 +146,38 @@ fn follower_nodes_of_one_leader_bucket_pull_it_from_its_poller() {
     assert_eq!(servers.len(), 2, "both nodes serve follows: {servers:?}");
 
     // Quiet: the poller reads the bucket once a one-second round for both
-    // nodes, where each node reading for itself would be two a round.
+    // nodes, where each node reading for itself would be two a round. A
+    // pull that comes while the poller's own read runs is told to read for
+    // itself, as designed (a loaded machine makes that likelier): such
+    // reads are counted apart and taken off; a node reading for any other
+    // reason is a failure.
     std::thread::sleep(Duration::from_secs(3));
-    let (before, at) = (bucket_reads(&store), Instant::now());
+    let fallbacks = |nodes: &[Node; 2]| {
+        nodes.iter().fold((0, 0), |(busy, other), node| {
+            let (b, o) = node.leader_poll_fallbacks();
+            (busy + b, other + o)
+        })
+    };
+    let (before, at, (busy_before, other_before)) =
+        (bucket_reads(&store), Instant::now(), fallbacks(&nodes));
     std::thread::sleep(Duration::from_secs(10));
-    let reads = bucket_reads(&store) - before;
+    let (busy_after, other_after) = fallbacks(&nodes);
+    let busy = busy_after.saturating_sub(busy_before);
+    let other = other_after.saturating_sub(other_before);
+    let reads = bucket_reads(&store)
+        .saturating_sub(before)
+        .saturating_sub(busy);
     let rounds = at.elapsed().as_millis().div_ceil(1000) as u64;
-    oss_testkit::budget::check(
-        "replication.poll.leader_poller.gets",
-        reads,
-        &format!("six follows of one leader bucket on two nodes over {rounds} one-second rounds"),
+    let window =
+        format!("six follows of one leader bucket on two nodes over {rounds} one-second rounds");
+    assert_eq!(
+        other, 0,
+        "a node read the bucket itself while its poller was up"
     );
+    // The poller's own reads, and apart the reads it sent back while busy:
+    // each row is a ceiling, so together they still cap the bucket's GETs.
+    oss_testkit::budget::check("replication.poll.leader_poller.gets", reads, &window);
+    oss_testkit::budget::check("replication.poll.leader_poller.busy.gets", busy, &window);
     assert!(reads >= 5, "the poller still reads: {reads} reads");
 
     // The poller goes: the other node reads for itself, then polls, and

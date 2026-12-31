@@ -13,7 +13,7 @@ use super::held::{Came, Table};
 use super::step::{Job, Outcome, kind};
 use super::{Inner, Tuning};
 use crate::writer::migrate::bucket;
-use crate::writer::migrate::follow::{Follow, State};
+use crate::writer::migrate::follow::{Follow, Reason, State, Why};
 
 /// The reason a held follow's record is taken to hold after a write of it
 /// failed: no reason is this, so the next settle writes again.
@@ -28,12 +28,12 @@ pub(super) enum Then {
     /// told the janitor of a shard it no longer serves.
     NotHeld,
     /// Write the record, from this generation, with this reason.
-    Reason(u64, Option<String>),
+    Reason(u64, Reason),
     /// The follow was dropped: tell its janitor.
     Ended,
-    /// The follow was dropped: write it failed with why, from this
-    /// generation, and tell its janitor.
-    Failed(u64, String),
+    /// The follow was dropped: write it paused (failed, for a follower
+    /// that is gone) with why, from this generation, and tell its janitor.
+    Failed(u64, Why, String),
 }
 
 impl ReplicationService {
@@ -65,8 +65,9 @@ impl ReplicationService {
                 self.write_follow(follow, generation, State::Syncing, reason);
             }
             Then::Ended => self.role.follow_ended(&follow.follower_uuid),
-            Then::Failed(generation, why) => {
-                self.write_follow(follow, generation, State::Failed, Some(why));
+            Then::Failed(generation, why, text) => {
+                let (state, text) = super::super::mark::ends_as(why, text);
+                self.write_follow(follow, generation, state, Some((why, text)));
                 self.role.follow_ended(&follow.follower_uuid);
             }
         }
@@ -77,14 +78,9 @@ impl ReplicationService {
     /// Writes `follow`'s record as `state` with `reason`, from
     /// `generation`, and keeps the generation written; a follow the write
     /// finds no longer this one is dropped and its janitor told. A failed
-    /// follow's registry entry is marked final, so no read serves it again.
-    fn write_follow(
-        &self,
-        follow: &Arc<Follow>,
-        generation: u64,
-        state: State,
-        reason: Option<String>,
-    ) {
+    /// follow's registry entry is marked final, and a paused one's paused,
+    /// so no read serves it again.
+    fn write_follow(&self, follow: &Arc<Follow>, generation: u64, state: State, reason: Reason) {
         let written = self.rewrite(follow, generation, state, reason);
         match written {
             Ok(Some(at)) => {
@@ -95,8 +91,10 @@ impl ReplicationService {
                     held.generation = at;
                 }
                 drop(inner);
-                if state == State::Failed {
-                    self.mark_final(follow);
+                match state {
+                    State::Failed => self.mark_final(follow),
+                    State::Paused => self.mark_paused_or_warn(follow, true),
+                    _ => {}
                 }
             }
             Ok(None) => {
@@ -272,18 +270,18 @@ pub(super) fn settle_held(
             drop_same(inner, follow);
             return Then::Ended;
         }
-        Outcome::Failed(why) => {
+        Outcome::Failed(why, text) => {
             drop_same(inner, follow);
-            return Then::Failed(generation, why);
+            return Then::Failed(generation, why, text);
         }
     };
     let reason = held.reason();
-    let then = if reason == held.written.as_deref() {
+    let then = if reason.map(|(_, text)| text) == held.written.as_deref() {
         Then::Nothing
     } else {
         // ALLOC: one reason a change of the reason's kind.
-        held.written = reason.map(str::to_owned);
-        Then::Reason(generation, held.written.clone())
+        held.written = reason.map(|(_, text)| text.to_owned());
+        Then::Reason(generation, reason.map(|(why, text)| (why, text.to_owned())))
     };
     let waits = (tuning.poll, tuning.idle_max);
     inner
@@ -292,11 +290,13 @@ pub(super) fn settle_held(
     then
 }
 
-/// Whether `a` and `b` are the same follow: one start into one follower.
-pub(super) fn same_follow(a: &Follow, b: &Follow) -> bool {
+/// Whether `a` and `b` are the same follow: one start into one follower,
+/// at one epoch (a resumed follow is held afresh).
+pub(in super::super) fn same_follow(a: &Follow, b: &Follow) -> bool {
     a.follower == b.follower
         && a.follower_uuid == b.follower_uuid
         && a.started_millis == b.started_millis
+        && a.epoch == b.epoch
 }
 
 /// Drops the follow held for `follow`'s follower when it is that follow,

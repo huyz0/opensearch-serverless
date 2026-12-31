@@ -125,6 +125,8 @@ mod tests {
             shards: 1,
             state: State::Bootstrapping,
             reason: None,
+            reason_kind: None,
+            epoch: 0,
             started_millis: 1,
             node: None,
             ephemeral: None,
@@ -134,6 +136,7 @@ mod tests {
             (State::Bootstrapping, true),
             (State::Syncing, true),
             (State::Failed, true),
+            (State::Paused, true),
             (State::Stopped, false),
         ] {
             record.state = state;

@@ -100,7 +100,7 @@ const WRITES: &[&str] = &["put", "copy"];
 const LISTS: &[&str] = &["list"];
 
 #[test]
-fn start_status_and_stop_cost_their_rows_and_list_nothing() {
+fn start_status_pause_resume_and_stop_cost_their_rows_and_list_nothing() {
     let leader_root = TempDir::new("repl-cost-leader");
     leader(leader_root.path());
     let (_server, node) = follower_on_s3(leader_root.path());
@@ -119,6 +119,18 @@ fn start_status_and_stop_cost_their_rows_and_list_nothing() {
     check("replication.status.gets", of(&read, READS), detail);
     check("replication.status.puts", of(&read, WRITES), detail);
     check("replication.status.lists", of(&read, LISTS), detail);
+    let (status, pause) = cost(&node, "POST", "/_plugins/_replication/copy/_pause", "");
+    assert_eq!(status, 200, "{pause:?}");
+    let detail = "a pause of a syncing follow";
+    check("replication.pause.gets", of(&pause, READS), detail);
+    check("replication.pause.puts", of(&pause, WRITES), detail);
+    check("replication.pause.lists", of(&pause, LISTS), detail);
+    let (status, resume) = cost(&node, "POST", "/_plugins/_replication/copy/_resume", "");
+    assert_eq!(status, 200, "{resume:?}");
+    let detail = "a resume of a paused follow";
+    check("replication.resume.gets", of(&resume, READS), detail);
+    check("replication.resume.puts", of(&resume, WRITES), detail);
+    check("replication.resume.lists", of(&resume, LISTS), detail);
     let (status, stop) = cost(&node, "POST", "/_plugins/_replication/copy/_stop", "");
     assert_eq!(status, 200, "{stop:?}");
     let detail = "a stop of a two-shard follow";

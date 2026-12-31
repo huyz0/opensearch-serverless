@@ -14,6 +14,7 @@ mod poller;
 mod pull;
 mod registry;
 mod settle;
+pub(super) use settle::same_follow;
 mod step;
 mod step_bucket;
 mod takeover;

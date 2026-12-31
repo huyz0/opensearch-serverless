@@ -94,6 +94,15 @@ impl Node {
             .map_or(0, |r| r.role.followed_shards().len())
     }
 
+    /// The reads of a leader bucket this node's follows made themselves
+    /// after asking its poller: while it was reading the bucket, and for
+    /// any other reason; none on a node not running.
+    pub fn leader_poll_fallbacks(&self) -> (u64, u64) {
+        self.running
+            .as_ref()
+            .map_or((0, 0), |r| r.role.migration_nudges().leader_fallbacks())
+    }
+
     /// The window a write forwarded to a gone owner waits for the next one,
     /// which follows the cluster register; `None` on a node not running.
     pub fn write_hold(&self) -> Option<std::time::Duration> {
