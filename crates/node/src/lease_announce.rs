@@ -423,13 +423,14 @@ mod tests {
     #[test]
     fn announces_inside_the_gap_cost_one_read_now_and_one_when_it_ends() {
         let fleet = fake(&[], true);
-        let handler = AnnounceHandler::new(fleet.clone(), Duration::from_millis(150));
+        // A gap far longer than the 20 asks take on a loaded runner.
+        let handler = AnnounceHandler::new(fleet.clone(), Duration::from_secs(2));
         assert!(ask(&handler, "b", "e"));
         for i in 0..20 {
             assert!(!ask(&handler, &format!("c{i}"), "e"));
         }
         assert_eq!(fleet.reads.load(Ordering::SeqCst), 1);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(10);
         while fleet.reads.load(Ordering::SeqCst) < 2 && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
