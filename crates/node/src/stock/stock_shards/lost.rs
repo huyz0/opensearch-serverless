@@ -19,12 +19,20 @@ impl StockShards {
     /// Lets go of `held`, the copy of `shard` in `slot` that failed for
     /// `reason`, and records it lost. Only that slot is forgotten: a copy
     /// opened since under the shard stays.
-    pub(super) fn lose(
+    pub(super) fn lose<'s>(
         &self,
-        (shard, slot): (&ShardId, &Arc<Mutex<Slot>>),
-        mut held: MutexGuard<'_, Slot>,
+        (shard, slot): (&ShardId, &'s Arc<Mutex<Slot>>),
+        mut held: MutexGuard<'s, Slot>,
         reason: &str,
     ) {
+        // A segment a bulk builds writes into the copy's directory: the
+        // copy is shut, and may be opened again, only once it is done.
+        if held.building.is_busy() {
+            let building = Arc::clone(&held.building);
+            drop(held);
+            building.wait(false);
+            held = super::shards::lock_now(slot);
+        }
         // ALLOC: the copy's id and why, once a copy lost.
         let lost = Lost {
             shard: shard.clone(),

@@ -10,7 +10,7 @@ use lucene_search::directory_reader::DirectoryReader;
 use lucene_store::Directory;
 
 use oss_doc::document;
-use oss_doc::fast::FastIngest;
+use oss_doc::fast::{Fast, FastIngest};
 use oss_doc::lucene::{Indexer, Meta, uid};
 use oss_doc::mapping::{Mapping, MappingError};
 
@@ -24,10 +24,12 @@ mod knn_mode;
 mod merge;
 mod partition;
 mod percolate;
+mod read_ahead;
 mod replay;
 mod retention;
 mod sequenced;
 mod soft;
+pub mod taken;
 
 pub use commit::{
     HISTORY_UUID_KEY, LOCAL_CHECKPOINT_KEY, MAX_SEQ_NO_KEY, MAX_UNSAFE_AUTO_ID_TIMESTAMP_KEY,
@@ -111,6 +113,8 @@ pub struct Shard<'d> {
     reader: Option<DirectoryReader>,
     merging: Option<merge::Merging>,
     native_flush: Option<flush::NativeFlush>,
+    /// The writer defers its automatic flush for the caller to take.
+    deferring: bool,
     merge_failures: u64,
     context_aware: bool,
     grouping: Option<String>,
@@ -166,6 +170,7 @@ impl<'d> Shard<'d> {
             reader: None,
             merging: None,
             native_flush: None,
+            deferring: false,
             merge_failures: 0,
             context_aware: false,
             max_partitions: usize::MAX,
@@ -227,15 +232,6 @@ impl<'d> Shard<'d> {
     /// shard when the buffer fills).
     pub fn version_map_bytes(&self) -> usize {
         self.versions.ram_bytes()
-    }
-
-    /// The heap the shard's indexing buffer holds: the writer's buffered
-    /// documents and the version map. A caller refreshes the shard when it
-    /// passes the node's indexing buffer.
-    pub fn indexing_buffer_bytes(&self) -> usize {
-        self.writer
-            .ram_bytes_used()
-            .saturating_add(self.versions.ram_bytes())
     }
 
     fn next_seq_no(&mut self) -> i64 {
@@ -300,19 +296,21 @@ impl<'d> Shard<'d> {
         .map_err(|e| Self::engine(&e))
     }
 
-    /// As [`Shard::index`], keeping the custom `routing` value so a get
-    /// returns it. A routed document takes the complete path.
+    /// As [`Shard::index_routed`], with `ahead` the source already read by
+    /// [`Shard::read_ahead`]: used when the plan it was read against is
+    /// still current, else the source is read again here.
     ///
     /// # Errors
     ///
     /// As [`Shard::index`].
-    pub fn index_routed(
+    pub fn index_read(
         &mut self,
         id: &str,
         source: &[u8],
         routing: Option<&str>,
         create: bool,
         expect: &Expect,
+        ahead: Option<Fast>,
     ) -> Result<Written, Refused> {
         let expect = if create {
             Expect {
@@ -331,7 +329,10 @@ impl<'d> Shard<'d> {
             .as_ref()
             .ok()
             .filter(|_| routing.is_none())
-            .and_then(|k| self.fast.prepare(&self.indexer, &self.mapping, source, k));
+            .and_then(|k| match ahead {
+                Some(read) if self.fast.admits(&read, &self.indexer) => Some(read),
+                _ => self.fast.prepare(&self.indexer, &self.mapping, source, k),
+            });
         let parsed = match fast {
             Some(_) => None,
             None => Some(self.parse_new(id, routing, source)?),
