@@ -24,6 +24,7 @@ pub(crate) fn of(settings: &[u8]) -> WriterFormat {
     WriterFormat {
         stored_fields,
         index_knn,
+        ..WriterFormat::default()
     }
 }
 

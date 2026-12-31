@@ -163,6 +163,16 @@ impl<'d> LocalShard<'d> {
         self.shard.begin_group();
     }
 
+    /// Follows a change of `index.knn.advanced.approximate_threshold`: the
+    /// writer's next flushes and merges, and a reopen of this copy, use
+    /// `threshold`. Nothing changes when it is the one in use.
+    pub fn set_stock_faiss_build_threshold(&mut self, threshold: i32) {
+        if self.schema.format.stock_faiss_build_threshold != threshold {
+            self.schema.format.stock_faiss_build_threshold = threshold;
+            self.shard.set_stock_faiss_build_threshold(threshold);
+        }
+    }
+
     fn ensure_open(&self) -> Result<(), EngineError> {
         match &self.failed {
             // ALLOC: error path; the reason, once a refused call.

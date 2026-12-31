@@ -40,6 +40,8 @@ pub(super) fn schema_of(index: &IndexMetadata) -> Result<Schema, String> {
     let json = settings_json(index)?;
     let mut format = crate::writer::stored_codec::of(&json);
     format.index_knn = index_knn(index);
+    format.stock_faiss_build_threshold =
+        faiss_build_threshold(index.settings.get(APPROXIMATE_THRESHOLD));
     Ok(Schema {
         // ALLOC: one mapping a copy opened or recovered.
         mapping: Arc::new(stock_mapping(index)?),
@@ -48,6 +50,22 @@ pub(super) fn schema_of(index: &IndexMetadata) -> Result<Schema, String> {
         // copies of one settings version share them.
         analysis: Defined::of(Some(&json)).map_err(|e| e.0)?.0,
     })
+}
+
+/// The k-NN plugin's dynamic index setting naming the fewest vectors a
+/// segment's faiss field needs for a native index.
+pub(super) const APPROXIMATE_THRESHOLD: &str = "index.knn.advanced.approximate_threshold";
+
+/// The plugin's bounds on [`APPROXIMATE_THRESHOLD`]
+/// (`INDEX_KNN_BUILD_VECTOR_DATA_STRUCTURE_THRESHOLD_MIN`/`_MAX`).
+const THRESHOLD_BOUNDS: std::ops::RangeInclusive<i32> = -1..=i32::MAX - 2;
+
+/// [`APPROXIMATE_THRESHOLD`] as set, or the plugin's default 0 when unset
+/// or out of its bounds (Java refuses such a value when it is set).
+pub(super) fn faiss_build_threshold(set: Option<&str>) -> i32 {
+    set.and_then(|text| text.trim().parse().ok())
+        .filter(|n| THRESHOLD_BOUNDS.contains(n))
+        .unwrap_or(0)
 }
 
 /// The index's settings as a JSON object, lists as arrays.

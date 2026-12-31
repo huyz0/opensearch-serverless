@@ -139,3 +139,23 @@ fn an_index_s_ngram_diff_widens_the_grams_its_analyzers_build() {
         .analyze("abcd");
     assert_eq!(terms.len(), 3 + 2 + 1);
 }
+
+#[test]
+fn the_build_threshold_reads_as_the_k_nn_plugin_bounds_it() {
+    use super::faiss_build_threshold as read;
+    const VECTORS: &str = r#"{"_doc":{"properties":{"v":{"type":"knn_vector","dimension":2}}}}"#;
+    let threshold = |settings: &[(&str, &str)]| {
+        let state = state(VECTORS, settings);
+        let index = state.metadata.indices.get(INDEX).unwrap();
+        schema_of(index).unwrap().format.stock_faiss_build_threshold
+    };
+    assert_eq!(threshold(&[]), 0);
+    assert_eq!(threshold(&[(super::APPROXIMATE_THRESHOLD, "-1")]), -1);
+    assert_eq!(read(None), 0);
+    assert_eq!(read(Some(" 500 ")), 500);
+    assert_eq!(read(Some("-1")), -1);
+    assert_eq!(read(Some(&(i32::MAX - 2).to_string())), i32::MAX - 2);
+    for refused in ["-2", "2147483646", "lots", ""] {
+        assert_eq!(read(Some(refused)), 0, "{refused}");
+    }
+}
