@@ -49,10 +49,16 @@ fn parse_number(kind: Kind, n: &Json) -> Result<String> {
     if let Some((min, max, what)) = kind.bounds() {
         let d = to_double(n)?;
         if d < min || d > max {
-            return Err(Failure::illegal(format!("Value [{}] is out of range for {what}", shown(n))));
+            return Err(Failure::illegal(format!(
+                "Value [{}] is out of range for {what}",
+                shown(n)
+            )));
         }
         if d % 1.0 != 0.0 {
-            return Err(Failure::illegal(format!("Value [{}] has a decimal part", shown(n))));
+            return Err(Failure::illegal(format!(
+                "Value [{}] has a decimal part",
+                shown(n)
+            )));
         }
         #[allow(clippy::cast_possible_truncation)]
         let v = d as i64;
@@ -63,17 +69,27 @@ fn parse_number(kind: Kind, n: &Json) -> Result<String> {
         Kind::Double => {
             let d = to_double(n)?;
             if !d.is_finite() {
-                return Err(Failure::illegal(format!("[double] supports only finite values, but got [{}]", java_double(d))));
+                return Err(Failure::illegal(format!(
+                    "[double] supports only finite values, but got [{}]",
+                    java_double(d)
+                )));
             }
             Ok(java_double(d))
         }
         _ => {
             #[allow(clippy::cast_possible_truncation)]
             let f = crate::node::float(n)?;
-            let name = if kind == Kind::HalfFloat { "half_float" } else { "float" };
+            let name = if kind == Kind::HalfFloat {
+                "half_float"
+            } else {
+                "float"
+            };
             let finite = f.is_finite() && (kind != Kind::HalfFloat || f.abs() < 65520.0);
             if !finite {
-                return Err(Failure::illegal(format!("[{name}] supports only finite values, but got [{}]", java_float(f))));
+                return Err(Failure::illegal(format!(
+                    "[{name}] supports only finite values, but got [{}]",
+                    java_float(f)
+                )));
             }
             Ok(java_float(f))
         }
@@ -85,15 +101,30 @@ fn parse_number(kind: Kind, n: &Json) -> Result<String> {
 fn parse_long(kind: Kind, n: &Json) -> Result<String> {
     let text = match n {
         Json::Num(t) if is_integral(t) => t.trim_start_matches('+').to_owned(),
-        Json::Str(s) if !s.is_empty() && s.trim_start_matches('-').bytes().all(|b| b.is_ascii_digit()) => s.clone(),
-        _ => return Err(Failure::unsupported(format_args!("the null_value [{}]", shown(n)))),
+        Json::Str(s)
+            if !s.is_empty()
+                && s.trim_start_matches('-')
+                    .bytes()
+                    .all(|b| b.is_ascii_digit()) =>
+        {
+            s.clone()
+        }
+        _ => {
+            return Err(Failure::unsupported(format_args!(
+                "the null_value [{}]",
+                shown(n)
+            )));
+        }
     };
     let ok = match kind {
         Kind::Long => text.parse::<i64>().is_ok(),
         _ => text.parse::<u64>().is_ok(),
     };
     if !ok {
-        return Err(Failure::unsupported(format_args!("the null_value [{}]", shown(n))));
+        return Err(Failure::unsupported(format_args!(
+            "the null_value [{}]",
+            shown(n)
+        )));
     }
     Ok(text)
 }
@@ -131,12 +162,36 @@ macro_rules! number_type {
 
 number_type!(BYTE, BYTE_PARAMS, "byte", Kind::Byte, parse_byte);
 number_type!(SHORT, SHORT_PARAMS, "short", Kind::Short, parse_short);
-number_type!(INTEGER, INTEGER_PARAMS, "integer", Kind::Integer, parse_integer);
+number_type!(
+    INTEGER,
+    INTEGER_PARAMS,
+    "integer",
+    Kind::Integer,
+    parse_integer
+);
 number_type!(LONG, LONG_PARAMS, "long", Kind::Long, parse_long_null);
-number_type!(UNSIGNED_LONG, UNSIGNED_LONG_PARAMS, "unsigned_long", Kind::UnsignedLong, parse_unsigned_long);
-number_type!(HALF_FLOAT, HALF_FLOAT_PARAMS, "half_float", Kind::HalfFloat, parse_half_float);
+number_type!(
+    UNSIGNED_LONG,
+    UNSIGNED_LONG_PARAMS,
+    "unsigned_long",
+    Kind::UnsignedLong,
+    parse_unsigned_long
+);
+number_type!(
+    HALF_FLOAT,
+    HALF_FLOAT_PARAMS,
+    "half_float",
+    Kind::HalfFloat,
+    parse_half_float
+);
 number_type!(FLOAT, FLOAT_PARAMS, "float", Kind::Float, parse_float_null);
-number_type!(DOUBLE, DOUBLE_PARAMS, "double", Kind::Double, parse_double_null);
+number_type!(
+    DOUBLE,
+    DOUBLE_PARAMS,
+    "double",
+    Kind::Double,
+    parse_double_null
+);
 
 #[cfg(test)]
 mod tests {
@@ -152,14 +207,35 @@ mod tests {
         assert_eq!(p(Kind::Byte, "5").unwrap(), "5");
         assert_eq!(p(Kind::Short, "\"7\"").unwrap(), "7");
         assert_eq!(p(Kind::Integer, "2.0").unwrap(), "2");
-        assert_eq!(p(Kind::Byte, "300").unwrap_err().message, "Value [300] is out of range for a byte");
-        assert_eq!(p(Kind::Short, "-40000").unwrap_err().message, "Value [-40000] is out of range for a short");
-        assert_eq!(p(Kind::Integer, "1.5").unwrap_err().message, "Value [1.5] has a decimal part");
-        assert_eq!(p(Kind::Long, "9007199254740993").unwrap(), "9007199254740993");
+        assert_eq!(
+            p(Kind::Byte, "300").unwrap_err().message,
+            "Value [300] is out of range for a byte"
+        );
+        assert_eq!(
+            p(Kind::Short, "-40000").unwrap_err().message,
+            "Value [-40000] is out of range for a short"
+        );
+        assert_eq!(
+            p(Kind::Integer, "1.5").unwrap_err().message,
+            "Value [1.5] has a decimal part"
+        );
+        assert_eq!(
+            p(Kind::Long, "9007199254740993").unwrap(),
+            "9007199254740993"
+        );
         assert_eq!(p(Kind::Long, "\"-12\"").unwrap(), "-12");
-        assert_eq!(p(Kind::Long, "1.5").unwrap_err().kind, crate::error::Kind::Unsupported);
-        assert_eq!(p(Kind::Long, "99999999999999999999").unwrap_err().kind, crate::error::Kind::Unsupported);
-        assert_eq!(p(Kind::UnsignedLong, "18446744073709551615").unwrap(), "18446744073709551615");
+        assert_eq!(
+            p(Kind::Long, "1.5").unwrap_err().kind,
+            crate::error::Kind::Unsupported
+        );
+        assert_eq!(
+            p(Kind::Long, "99999999999999999999").unwrap_err().kind,
+            crate::error::Kind::Unsupported
+        );
+        assert_eq!(
+            p(Kind::UnsignedLong, "18446744073709551615").unwrap(),
+            "18446744073709551615"
+        );
         assert!(p(Kind::UnsignedLong, "-1").is_err());
     }
 

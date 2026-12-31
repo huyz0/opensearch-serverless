@@ -246,3 +246,37 @@ update! {"_doc":{"dynamic_properties":{"x*":{"type":"keyword"}}}}
 update! {"_doc":{"properties":{"t":{"type":"text","index_prefixes":{}}}}}
 update! {"_doc":{"properties":{"g":{"type":"text","fielddata_frequency_filter":{"min":1}}}}}
 end
+
+case redundant_includes_written_before_fix
+existing {"_doc":{"properties":{"n":{"type":"nested","include_in_parent":true,"include_in_root":true,"properties":{"x":{"type":"long"}}}}}}
+update {"_doc":{"properties":{"y":{"type":"long"}}}}
+update {"_doc":{"properties":{"n":{"type":"nested","include_in_parent":true,"include_in_root":true}}}}
+update {"_doc":{"properties":{"n":{"type":"nested","include_in_parent":true},"m":{"type":"nested","include_in_parent":true,"include_in_root":true}}}}
+update {"_doc":{"properties":{"z":{"type":"long"}}}}
+end
+
+case auto_put_shapes
+existing {"_doc":{"dynamic":"true","_meta":{"owner":"team","v":3},"_source":{"excludes":["secret"]},"_routing":{"required":true},"dynamic_templates":[{"s":{"match_mapping_type":"string","mapping":{"type":"keyword"}}}],"date_detection":false,"properties":{"o":{"dynamic":"strict","properties":{"a":{"type":"keyword"}}},"n":{"type":"nested","properties":{"k":{"type":"keyword"}}}}}}
+update {"_doc":{"dynamic":"true","_meta":{"owner":"team","v":3},"_routing":{"required":true},"_source":{"excludes":["secret"]},"properties":{"msg":{"type":"keyword"},"count":{"type":"long"},"ratio":{"type":"float"},"when":{"type":"date"},"flag":{"type":"boolean"}}}}
+update {"_doc":{"dynamic":"true","_meta":{"owner":"team","v":3},"_routing":{"required":true},"_source":{"excludes":["secret"]},"properties":{"n":{"type":"nested","properties":{"j":{"type":"keyword"}}},"o":{"dynamic":"strict","properties":{"a":{"type":"keyword"}}}}}}
+update {"_doc":{"properties":{"deep":{"properties":{"er":{"properties":{"leaf":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}}}}}}}}}
+end
+
+case null_value_checks
+update {"_doc":{"properties":{"ip":{"type":"ip","null_value":"not-an-ip"}}}}
+update {"_doc":{"properties":{"b":{"type":"boolean","null_value":"yes"}}}}
+update {"_doc":{"properties":{"d":{"type":"date","null_value":"not a date"}}}}
+update {"_doc":{"properties":{"d2":{"type":"date","null_value":1234}}}}
+update {"_doc":{"properties":{"k":{"type":"keyword","null_value":5}}}}
+update {"_doc":{"properties":{"mv":{"type":"keyword","multi_value":true}}}}
+update {"_doc":{"properties":{"ip2":{"type":"ip","null_value":"::1"}}}}
+end
+
+case object_options
+update {"_doc":{"enabled":false}}
+update {"_doc":{"enabled":true}}
+update {"_doc":{"properties":{"o":{"type":"object","enabled":"no"}}}}
+update {"_doc":{"properties":{"o":{"type":"object","include_in_all":true,"derived":[]}}}}
+update {"_doc":{"properties":{"o":{"type":"object","derived":"x"}}}}
+update! {"_doc":{"properties":{"o":{"type":"weird_object_type","properties":{}}}}}
+end

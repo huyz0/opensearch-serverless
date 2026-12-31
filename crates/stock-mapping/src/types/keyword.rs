@@ -6,12 +6,17 @@ use crate::ctx::IndexContext;
 use crate::error::{Failure, Result};
 use crate::field::TypeDef;
 use crate::param::{
-    BOOST, Check, DOC_VALUES, INDEX, META, Param, STORE, Val, parse_bool, parse_int, parse_str, restricted,
+    BOOST, Check, DOC_VALUES, INDEX, META, Param, STORE, Val, parse_bool, parse_int, parse_str,
+    restricted,
 };
 
 /// `TextParams.norms(default)`: updateable from true to false only.
 pub(crate) const fn norms(default: bool) -> Param {
-    let d: fn(&IndexContext, &[Val]) -> Val = if default { |_, _| Val::Bool(true) } else { |_, _| Val::Bool(false) };
+    let d: fn(&IndexContext, &[Val]) -> Val = if default {
+        |_, _| Val::Bool(true)
+    } else {
+        |_, _| Val::Bool(false)
+    };
     Param::new("norms", d, parse_bool)
         .updateable()
         .merging(|old, new| old == new || (old.flag() && !new.flag()))
@@ -26,14 +31,17 @@ fn parse_similarity(ctx: &IndexContext, name: &str, n: &Json) -> Result<Val> {
             if ctx.has_similarity(&s) {
                 Ok(Val::Str(Some(s)))
             } else {
-                Err(Failure::parsing(format!("Unknown Similarity type [{s}] for field [{name}]")))
+                Err(Failure::parsing(format!(
+                    "Unknown Similarity type [{s}] for field [{name}]"
+                )))
             }
         }
     }
 }
 
 /// `TextParams.similarity`: not updateable, `null` by default.
-pub(crate) const SIMILARITY: Param = Param::new("similarity", |_, _| Val::Str(None), parse_similarity).nullable();
+pub(crate) const SIMILARITY: Param =
+    Param::new("similarity", |_, _| Val::Str(None), parse_similarity).nullable();
 
 /// `multi_value`: `auto` (absent), `true` (a list) or `false` (a scalar).
 fn parse_multi_value(_: &IndexContext, _: &str, n: &Json) -> Result<Val> {
@@ -65,13 +73,26 @@ const PARAMS: &[Param] = &[
     Param::new("null_value", |_, _| Val::Str(None), parse_str).nullable(),
     Param::new("eager_global_ordinals", |_, _| Val::Bool(false), parse_bool).updateable(),
     Param::new("ignore_above", |_, _| Val::Int(i32::MAX), parse_int).updateable(),
-    Param::new("index_options", |_, _| Val::Str(Some("docs".into())), parse_str)
-        .validated(|_, v| restricted(v, "index_options", &["docs", "freqs"])),
+    Param::new(
+        "index_options",
+        |_, _| Val::Str(Some("docs".into())),
+        parse_str,
+    )
+    .validated(|_, v| restricted(v, "index_options", &["docs", "freqs"])),
     norms(false),
     SIMILARITY,
     Param::new("use_similarity", |_, _| Val::Bool(false), parse_bool).updateable(),
-    Param::new("normalizer", |_, _| Val::Str(Some("default".into())), parse_str),
-    Param::new("split_queries_on_whitespace", |_, _| Val::Bool(false), parse_bool).updateable(),
+    Param::new(
+        "normalizer",
+        |_, _| Val::Str(Some("default".into())),
+        parse_str,
+    ),
+    Param::new(
+        "split_queries_on_whitespace",
+        |_, _| Val::Bool(false),
+        parse_bool,
+    )
+    .updateable(),
     BOOST,
     META,
     MULTI_VALUE,
@@ -88,7 +109,9 @@ fn build(ctx: &IndexContext, name: &str, values: &[Val]) -> Result<()> {
     if normalizer == "default" || ctx.has_normalizer(normalizer) {
         return Ok(());
     }
-    Err(Failure::parsing(format!("normalizer [{normalizer}] not found for field [{name}]")))
+    Err(Failure::parsing(format!(
+        "normalizer [{normalizer}] not found for field [{name}]"
+    )))
 }
 
 /// `keyword`.

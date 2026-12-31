@@ -33,24 +33,31 @@ pub(crate) fn type_name(name: &str) -> Result<()> {
         ));
     }
     if name.contains('#') {
-        return invalid(format!("mapping type name [{name}] should not include '#' in it"));
+        return invalid(format!(
+            "mapping type name [{name}] should not include '#' in it"
+        ));
     }
     if name.contains(',') {
-        return invalid(format!("mapping type name [{name}] should not include ',' in it"));
+        return invalid(format!(
+            "mapping type name [{name}] should not include ',' in it"
+        ));
     }
     if name.starts_with('.') {
-        return Err(Failure::illegal(format!("mapping type name [{name}] must not start with a '.'")));
+        return Err(Failure::illegal(format!(
+            "mapping type name [{name}] must not start with a '.'"
+        )));
     }
     Ok(())
 }
 
 /// `MappingLookup`'s constructor: a root child named as a metadata field.
 pub(crate) fn lookup(mapping: &Mapping) -> Result<()> {
-    let clash = |want_object: bool| {
-        mapping.root.mappers().iter().find(|m| {
-            NAMES.contains(&m.simple()) && matches!(m, Mapper::Object(_)) == want_object
-        })
-    };
+    let clash =
+        |want_object: bool| {
+            mapping.root.mappers().iter().find(|m| {
+                NAMES.contains(&m.simple()) && matches!(m, Mapper::Object(_)) == want_object
+            })
+        };
     if let Some(m) = clash(true) {
         return Err(Failure::parsing(format!(
             "Field [{}] is defined both as an object and a field",
@@ -58,7 +65,10 @@ pub(crate) fn lookup(mapping: &Mapping) -> Result<()> {
         )));
     }
     if let Some(m) = clash(false) {
-        return Err(Failure::parsing(format!("Field [{}] is defined more than once", m.full())));
+        return Err(Failure::parsing(format!(
+            "Field [{}] is defined more than once",
+            m.full()
+        )));
     }
     Ok(())
 }
@@ -143,10 +153,16 @@ pub(crate) fn document(ctx: &IndexContext, mapping: &Mapping, check_limits: bool
     let has_nested = lookup.objects.iter().any(|o| o.nested.is_some());
     if !ctx.sort_fields.is_empty() && has_nested {
         if ctx.created_before_3_2 {
-            return Err(Failure::illegal("cannot have nested fields when index sort is activated"));
+            return Err(Failure::illegal(
+                "cannot have nested fields when index sort is activated",
+            ));
         }
         for sort in &ctx.sort_fields {
-            if lookup.is_field(sort) && lookup.nested_scope(sort).is_some_and(|s| Some(s) == parent(sort)) {
+            if lookup.is_field(sort)
+                && lookup
+                    .nested_scope(sort)
+                    .is_some_and(|s| Some(s) == parent(sort))
+            {
                 return Err(Failure::illegal(format!(
                     "index sorting on nested fields is not supported: found nested sort field [{sort}] in [{}]",
                     ctx.index
@@ -218,18 +234,28 @@ fn field_copy_to(lookup: &Lookup<'_>, field: &Field) -> Result<()> {
 /// `MappingLookup.checkLimits`: total fields, depth, name length, nested.
 fn limits(ctx: &IndexContext, lookup: &Lookup<'_>) -> Result<()> {
     let limits = &ctx.limits;
-    let field_count: usize = lookup.fields.iter().map(|f| 1 + (f.ty.extra_fields)(&f.values)).sum();
-    let total = i64::try_from(field_count + lookup.objects.len()).unwrap_or(i64::MAX);
+    let field_count: usize = lookup
+        .fields
+        .iter()
+        .map(|f| (f.ty.extra_fields)(&f.values).saturating_add(1))
+        .sum();
+    let total = i64::try_from(field_count.saturating_add(lookup.objects.len())).unwrap_or(i64::MAX);
     if total > limits.total_fields {
         return Err(Failure::illegal(format!(
             "Limit of total fields [{}] has been exceeded",
             limits.total_fields
         )));
     }
-    let mut objects: Vec<(String, &Object)> = lookup.objects.iter().map(|o| (o.full.clone(), *o)).collect();
+    let mut objects: Vec<(String, &Object)> = lookup
+        .objects
+        .iter()
+        .map(|o| (o.full.clone(), *o))
+        .collect();
     java_hash::order(&mut objects, java_hash::Built::Puts);
     for (path, _) in &objects {
-        let depth = i64::try_from(path.matches('.').count()).unwrap_or(i64::MAX) + 2;
+        let depth = i64::try_from(path.matches('.').count())
+            .unwrap_or(i64::MAX)
+            .saturating_add(2);
         if depth > limits.depth {
             return Err(Failure::illegal(format!(
                 "Limit of mapping depth [{}] has been exceeded due to object field [{path}]",
@@ -238,7 +264,8 @@ fn limits(ctx: &IndexContext, lookup: &Lookup<'_>) -> Result<()> {
         }
     }
     name_lengths(ctx, lookup, &objects)?;
-    let nested = i64::try_from(lookup.objects.iter().filter(|o| o.nested.is_some()).count()).unwrap_or(i64::MAX);
+    let nested = i64::try_from(lookup.objects.iter().filter(|o| o.nested.is_some()).count())
+        .unwrap_or(i64::MAX);
     if nested > limits.nested_fields {
         return Err(Failure::illegal(format!(
             "Limit of nested fields [{}] has been exceeded",
@@ -250,9 +277,14 @@ fn limits(ctx: &IndexContext, lookup: &Lookup<'_>) -> Result<()> {
 
 /// `checkFieldNameLengthLimit`: objects, then fields (metadata fields
 /// among them), each in `HashMap` order.
-fn name_lengths(ctx: &IndexContext, lookup: &Lookup<'_>, objects: &[(String, &Object)]) -> Result<()> {
+fn name_lengths(
+    ctx: &IndexContext,
+    lookup: &Lookup<'_>,
+    objects: &[(String, &Object)],
+) -> Result<()> {
     let limit = ctx.limits.field_name_length;
-    let too_long = |name: &str| i64::try_from(name.encode_utf16().count()).unwrap_or(i64::MAX) > limit;
+    let too_long =
+        |name: &str| i64::try_from(name.encode_utf16().count()).unwrap_or(i64::MAX) > limit;
     let refuse = |name: &str| {
         Err(Failure::illegal(format!(
             "Field name [{name}] is longer than the limit of [{limit}] characters"
@@ -264,7 +296,12 @@ fn name_lengths(ctx: &IndexContext, lookup: &Lookup<'_>, objects: &[(String, &Ob
         }
     }
     let mut fields: Vec<(String, &str)> = NAMES.iter().map(|n| ((*n).to_owned(), *n)).collect();
-    fields.extend(lookup.fields.iter().map(|f| (f.full.clone(), f.simple.as_str())));
+    fields.extend(
+        lookup
+            .fields
+            .iter()
+            .map(|f| (f.full.clone(), f.simple.as_str())),
+    );
     java_hash::order(&mut fields, java_hash::Built::Puts);
     for (_, simple) in fields {
         if too_long(simple) {

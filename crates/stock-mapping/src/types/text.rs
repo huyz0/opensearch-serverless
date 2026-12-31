@@ -5,7 +5,9 @@ use oss_doc::mapping::json::Json;
 use crate::ctx::IndexContext;
 use crate::error::{Failure, Result};
 use crate::field::{Slot, TypeDef};
-use crate::param::{BOOST, Check, INDEX, META, Param, STORE, Val, parse_bool, parse_int, parse_str, restricted};
+use crate::param::{
+    BOOST, Check, INDEX, META, Param, STORE, Val, parse_bool, parse_int, parse_str, restricted,
+};
 use crate::types::keyword::{SIMILARITY, norms};
 
 /// `analyzerParam`'s read: an analyzer of the index. A name this port does
@@ -24,9 +26,9 @@ fn parse_analyzer(ctx: &IndexContext, _: &str, n: &Json) -> Result<Val> {
 /// does not resolve).
 fn index_time(ctx: &IndexContext, v: &Val) -> Result<()> {
     match v.str() {
-        Some(name) if ctx.search_only(name) => {
-            Err(Failure::unsupported(format_args!("the search-time analyzer [{name}] as an index analyzer")))
-        }
+        Some(name) if ctx.search_only(name) => Err(Failure::unsupported(format_args!(
+            "the search-time analyzer [{name}] as an index analyzer"
+        ))),
         _ => Ok(()),
     }
 }
@@ -35,7 +37,9 @@ fn index_time(ctx: &IndexContext, v: &Val) -> Result<()> {
 fn parse_refused(_: &IndexContext, _: &str, n: &Json) -> Result<Val> {
     match n {
         Json::Null => Ok(Val::Str(None)),
-        _ => Err(Failure::unsupported("[index_prefixes] or [fielddata_frequency_filter]")),
+        _ => Err(Failure::unsupported(
+            "[index_prefixes] or [fielddata_frequency_filter]",
+        )),
     }
 }
 
@@ -49,8 +53,18 @@ const INDEX_PHRASES: usize = 13;
 const PARAMS: &[Param] = &[
     INDEX,
     STORE,
-    Param::new("index_options", |_, _| Val::Str(Some("positions".into())), parse_str)
-        .validated(|_, v| restricted(v, "index_options", &["positions", "docs", "freqs", "offsets"])),
+    Param::new(
+        "index_options",
+        |_, _| Val::Str(Some("positions".into())),
+        parse_str,
+    )
+    .validated(|_, v| {
+        restricted(
+            v,
+            "index_options",
+            &["positions", "docs", "freqs", "offsets"],
+        )
+    }),
     norms(true),
     Param::new("term_vector", |_, _| Val::Str(Some("no".into())), parse_str).validated(|_, v| {
         restricted(
@@ -67,11 +81,15 @@ const PARAMS: &[Param] = &[
             ],
         )
     }),
-    Param::new("analyzer", |_, _| Val::Str(Some("default".into())), parse_analyzer)
-        .checked(Check::Custom(|configured, v, all| {
-            configured || *v != all[SEARCH_ANALYZER] || *v != all[SEARCH_QUOTE_ANALYZER]
-        }))
-        .validated(index_time),
+    Param::new(
+        "analyzer",
+        |_, _| Val::Str(Some("default".into())),
+        parse_analyzer,
+    )
+    .checked(Check::Custom(|configured, v, all| {
+        configured || *v != all[SEARCH_ANALYZER] || *v != all[SEARCH_QUOTE_ANALYZER]
+    }))
+    .validated(index_time),
     Param::new(
         "search_analyzer",
         |c, before| match c.default_search() {
@@ -81,7 +99,9 @@ const PARAMS: &[Param] = &[
         parse_analyzer,
     )
     .updateable()
-    .checked(Check::Custom(|configured, v, all| configured || *v != all[SEARCH_QUOTE_ANALYZER])),
+    .checked(Check::Custom(|configured, v, all| {
+        configured || *v != all[SEARCH_QUOTE_ANALYZER]
+    })),
     Param::new(
         "search_quote_analyzer",
         |c, before| match c.default_search_quoted() {
@@ -94,7 +114,12 @@ const PARAMS: &[Param] = &[
     SIMILARITY,
     Param::new("position_increment_gap", |_, _| Val::Int(-1), parse_int),
     Param::new("fielddata", |_, _| Val::Bool(false), parse_bool).updateable(),
-    Param::new("fielddata_frequency_filter", |_, _| Val::Str(None), parse_refused).updateable(),
+    Param::new(
+        "fielddata_frequency_filter",
+        |_, _| Val::Str(None),
+        parse_refused,
+    )
+    .updateable(),
     Param::new("eager_global_ordinals", |_, _| Val::Bool(false), parse_bool).updateable(),
     Param::new("index_phrases", |_, _| Val::Bool(false), parse_bool),
     Param::new("index_prefixes", |_, _| Val::Str(None), parse_refused).nullable(),
@@ -140,7 +165,9 @@ fn build(_: &IndexContext, name: &str, values: &[Val]) -> Result<()> {
     }
     if values[INDEX_PHRASES].flag() {
         if !values[0].flag() {
-            return Err(Failure::illegal(format!("Cannot set index_phrases on unindexed field [{name}]")));
+            return Err(Failure::illegal(format!(
+                "Cannot set index_phrases on unindexed field [{name}]"
+            )));
         }
         if !has_positions(values) {
             return Err(Failure::illegal(format!(

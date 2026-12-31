@@ -25,7 +25,10 @@ struct Case {
 fn cases() -> Vec<Case> {
     let mut out = Vec::new();
     let mut case = Case::default();
-    for line in CASES.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+    for line in CASES
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
         let (key, rest) = line.split_once(' ').unwrap_or((line, ""));
         match key {
             "case" => {
@@ -65,7 +68,11 @@ fn flat(prefix: &str, v: &Json, out: &mut Vec<(String, String)>) {
     match v {
         Json::Obj(members) => {
             for (k, child) in members {
-                let key = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
+                let key = if prefix.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{prefix}.{k}")
+                };
                 flat(&key, child, out);
             }
         }
@@ -86,7 +93,11 @@ fn context(settings: &str) -> IndexContext {
 
 /// `describe(e)` in the recorder: the class and the escaped message.
 fn describe(f: &Failure) -> String {
-    let message = f.message.replace('\\', "\\\\").replace('\n', "\\n").replace('\t', "\\t");
+    let message = f
+        .message
+        .replace('\\', "\\\\")
+        .replace('\n', "\\n")
+        .replace('\t', "\\t");
     format!("{} {message}", f.kind.java_name())
 }
 
@@ -95,9 +106,19 @@ fn source(text: &str) -> Json {
 }
 
 /// One update over `existing`, as the put mapping task runs it.
-fn apply(ctx: &IndexContext, existing: Option<&Mapping>, update: &str) -> Result<(Mapping, bool), Failure> {
+fn apply(
+    ctx: &IndexContext,
+    existing: Option<&Mapping>,
+    update: &str,
+) -> Result<(Mapping, bool), Failure> {
     let existing_type = existing.map(|m| m.type_name().to_owned());
-    let parsed = Mapping::parse(ctx, SINGLE_MAPPING_NAME, existing_type.as_deref(), &source(update), Source::Update)?;
+    let parsed = Mapping::parse(
+        ctx,
+        SINGLE_MAPPING_NAME,
+        existing_type.as_deref(),
+        &source(update),
+        Source::Update,
+    )?;
     match existing {
         Some(e) => {
             e.merge(ctx, &parsed)?;
@@ -113,7 +134,11 @@ fn apply(ctx: &IndexContext, existing: Option<&Mapping>, update: &str) -> Result
 fn every_recorded_case_merges_as_java_did() {
     let recorded = recorded();
     let cases = cases();
-    assert_eq!(cases.len(), recorded.len(), "re-run the recorder after editing cases.txt");
+    assert_eq!(
+        cases.len(),
+        recorded.len(),
+        "re-run the recorder after editing cases.txt"
+    );
     let mut checked = 0;
     for (case, (name, lines)) in cases.iter().zip(&recorded) {
         assert_eq!(&case.name, name);
@@ -122,21 +147,37 @@ fn every_recorded_case_merges_as_java_did() {
         let mut current = None;
         if let Some(existing) = &case.existing {
             let line = lines.next().unwrap();
-            let recovered = Mapping::parse(&ctx, SINGLE_MAPPING_NAME, None, &source(existing), Source::Existing)
-                .and_then(|m| m.settle(&ctx, Source::Existing));
+            let recovered = Mapping::parse(
+                &ctx,
+                SINGLE_MAPPING_NAME,
+                None,
+                &source(existing),
+                Source::Existing,
+            )
+            .and_then(|m| m.settle(&ctx, Source::Existing));
             match recovered {
                 Ok(m) => {
-                    assert_eq!(line, &format!("existing_out {}", m.source(&ctx)), "case {name}");
+                    assert_eq!(
+                        line,
+                        &format!("existing_out {}", m.source(&ctx)),
+                        "case {name}"
+                    );
                     current = Some(m);
                 }
-                Err(e) => assert_eq!(line, &format!("existing_error {}", describe(&e)), "case {name}"),
+                Err(e) => assert_eq!(
+                    line,
+                    &format!("existing_error {}", describe(&e)),
+                    "case {name}"
+                ),
             }
         }
         for (update, refused) in &case.updates {
             let line = lines.next().unwrap();
             let result = apply(&ctx, current.as_ref(), update);
             if *refused {
-                let err = result.err().unwrap_or_else(|| panic!("case {name}: {update} should be refused"));
+                let err = result
+                    .err()
+                    .unwrap_or_else(|| panic!("case {name}: {update} should be refused"));
                 assert_eq!(err.kind, Kind::Unsupported, "case {name}: {update}: {err}");
                 continue;
             }
@@ -146,7 +187,11 @@ fn every_recorded_case_merges_as_java_did() {
                     assert_eq!(line, &got, "case {name}: {update}");
                     current = Some(merged);
                 }
-                Err(e) => assert_eq!(line, &format!("error {}", describe(&e)), "case {name}: {update}"),
+                Err(e) => assert_eq!(
+                    line,
+                    &format!("error {}", describe(&e)),
+                    "case {name}: {update}"
+                ),
             }
             checked += 1;
         }

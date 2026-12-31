@@ -8,7 +8,9 @@ use crate::field::TypeDef;
 use crate::param::{BOOST, DOC_VALUES, INDEX, META, Param, STORE, Val, explicit, parse_str};
 
 /// `ignore_malformed`, defaulting to `index.mapping.ignore_malformed`.
-pub(crate) const IGNORE_MALFORMED: Param = explicit("ignore_malformed", |c, _| Val::Explicit(c.ignore_malformed, false));
+pub(crate) const IGNORE_MALFORMED: Param = explicit("ignore_malformed", |c, _| {
+    Val::Explicit(c.ignore_malformed, false)
+});
 
 /// A `null_value` read as `nodeBooleanValue`, `null` as `null`.
 fn parse_bool_or_null(_: &IndexContext, _: &str, n: &Json) -> Result<Val> {
@@ -19,7 +21,8 @@ fn parse_bool_or_null(_: &IndexContext, _: &str, n: &Json) -> Result<Val> {
 }
 
 /// A `null_value` string, `null` by default.
-pub(crate) const NULL_STRING: Param = Param::new("null_value", |_, _| Val::Str(None), parse_str).nullable();
+pub(crate) const NULL_STRING: Param =
+    Param::new("null_value", |_, _| Val::Str(None), parse_str).nullable();
 
 const BOOLEAN_PARAMS: &[Param] = &[
     META,
@@ -42,7 +45,11 @@ pub(crate) static BOOLEAN: TypeDef = TypeDef {
 const BINARY_PARAMS: &[Param] = &[
     META,
     STORE,
-    Param::new("doc_values", |_, _| Val::Bool(false), crate::param::parse_bool),
+    Param::new(
+        "doc_values",
+        |_, _| Val::Bool(false),
+        crate::param::parse_bool,
+    ),
 ];
 
 /// `binary`.
@@ -54,7 +61,14 @@ pub(crate) static BINARY: TypeDef = TypeDef {
     extra_fields: super::none,
 };
 
-const IP_PARAMS: &[Param] = &[INDEX, DOC_VALUES, STORE, IGNORE_MALFORMED, NULL_STRING, META];
+const IP_PARAMS: &[Param] = &[
+    INDEX,
+    DOC_VALUES,
+    STORE,
+    IGNORE_MALFORMED,
+    NULL_STRING,
+    META,
+];
 
 /// `ip`.
 pub(crate) static IP: TypeDef = TypeDef {

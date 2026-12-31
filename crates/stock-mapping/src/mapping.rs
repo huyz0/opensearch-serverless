@@ -49,7 +49,9 @@ impl Mapping {
         kind: Source,
     ) -> Result<Self> {
         let Json::Obj(root) = source else {
-            return Err(Failure::unsupported("a mapping source that is not an object"));
+            return Err(Failure::unsupported(
+                "a mapping source that is not an object",
+            ));
         };
         let (type_name, mut members) = extract(type_name, existing_type, root)?;
         let root = Root::parse(ctx, &type_name, &mut members, kind == Source::Existing)?;
@@ -62,7 +64,10 @@ impl Mapping {
             }
             Some(_) => return Err(Failure::unsupported("a [_meta] that is not an object")),
         };
-        node::check_no_remaining(&members, "Root mapping definition has unsupported parameters: ")?;
+        node::check_no_remaining(
+            &members,
+            "Root mapping definition has unsupported parameters: ",
+        )?;
         let mapping = Self {
             root,
             metadata,
@@ -78,7 +83,7 @@ impl Mapping {
     /// finishes what `MapperService.internalMerge` does.
     pub(crate) fn merge(&self, ctx: &IndexContext, incoming: &Mapping) -> Result<Mapping> {
         validate::type_name(&incoming.root.object.simple)?;
-        let mut merged = Mapping {
+        let merged = Mapping {
             root: self.root.merge(ctx, &incoming.root)?,
             metadata: self.metadata.merge(ctx, &incoming.metadata)?,
             meta: incoming.meta.clone().or_else(|| self.meta.clone()),
@@ -131,7 +136,11 @@ impl Mapping {
 }
 
 /// `extractMapping`: the type and the members under it.
-fn extract(type_name: &str, existing_type: Option<&str>, root: &Members) -> Result<(String, Members)> {
+fn extract(
+    type_name: &str,
+    existing_type: Option<&str>,
+    root: &Members,
+) -> Result<(String, Members)> {
     let Some((first, value)) = root.first() else {
         return Ok((type_name.to_owned(), Vec::new()));
     };
@@ -145,7 +154,9 @@ fn extract(type_name: &str, existing_type: Option<&str>, root: &Members) -> Resu
     match value {
         Json::Obj(members) => Ok((first.clone(), members.clone())),
         Json::Null => Ok((first.clone(), Vec::new())),
-        _ => Err(Failure::unsupported(format_args!("a mapping [{first}] that is not an object"))),
+        _ => Err(Failure::unsupported(format_args!(
+            "a mapping [{first}] that is not an object"
+        ))),
     }
 }
 

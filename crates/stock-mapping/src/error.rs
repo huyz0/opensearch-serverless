@@ -98,7 +98,7 @@ impl Failure {
     }
 
     /// `MapperService.internalMerge`'s wrap of a parse failure: a
-    /// `MapperParsingException` "Failed to parse mapping [type]: message".
+    /// `MapperParsingException` "Failed to parse mapping \[type\]: message".
     /// A refusal stays as it is.
     pub fn failed_to_parse(self, type_name: &str) -> Self {
         if self.kind == Kind::Unsupported {
@@ -127,11 +127,17 @@ mod tests {
         let wrapped = Failure::illegal("bad").failed_to_parse("_doc");
         assert_eq!(wrapped.kind, Kind::MapperParsing);
         assert_eq!(wrapped.message, "Failed to parse mapping [_doc]: bad");
-        assert_eq!(wrapped.cause.as_deref().map(|c| c.kind), Some(Kind::IllegalArgument));
+        assert_eq!(
+            wrapped.cause.as_deref().map(|c| c.kind),
+            Some(Kind::IllegalArgument)
+        );
         let refused = Failure::unsupported("type [geo_point]").failed_to_parse("_doc");
         assert_eq!(refused.kind, Kind::Unsupported);
         assert!(refused.cause.is_none());
-        assert_eq!(refused.to_string(), "OpenSearchException: the Rust cluster manager does not merge mappings with type [geo_point] yet");
+        assert_eq!(
+            refused.to_string(),
+            "OpenSearchException: the Rust cluster manager does not merge mappings with type [geo_point] yet"
+        );
     }
 
     #[test]

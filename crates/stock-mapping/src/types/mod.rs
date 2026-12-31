@@ -33,7 +33,11 @@ pub(crate) fn leaf(name: &str) -> Result<&'static TypeDef> {
         "float" => &number::FLOAT,
         "half_float" => &number::HALF_FLOAT,
         "unsigned_long" => &number::UNSIGNED_LONG,
-        _ => return Err(Failure::unsupported(format_args!("a field of type [{name}]"))),
+        _ => {
+            return Err(Failure::unsupported(format_args!(
+                "a field of type [{name}]"
+            )));
+        }
     })
 }
 

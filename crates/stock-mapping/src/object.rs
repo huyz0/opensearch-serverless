@@ -111,7 +111,12 @@ impl Object {
     /// `ObjectMapper.TypeParser.parse` then `build`: the object `simple`
     /// under `path`, from its members (with `type`). What it does not take
     /// is left in `members`.
-    pub(crate) fn parse(ctx: &IndexContext, simple: &str, path: &str, members: &mut Members) -> Result<Self> {
+    pub(crate) fn parse(
+        ctx: &IndexContext,
+        simple: &str,
+        path: &str,
+        members: &mut Members,
+    ) -> Result<Self> {
         let mut object = Self::plain(simple, join(path, simple));
         object.parse_nested(members)?;
         if node::take(members, "disable_objects").is_some() {
@@ -120,15 +125,7 @@ impl Object {
         if node::get(members, "composite").is_some() {
             return Err(Failure::unsupported("[composite]"));
         }
-        let mut i = 0;
-        while i < members.len() {
-            let (key, value) = &members[i];
-            if object.parse_option(ctx, key, value)? {
-                members.remove(i);
-            } else {
-                i += 1;
-            }
-        }
+        node::take_each(members, |key, value| object.parse_option(ctx, key, value))?;
         Ok(object)
     }
 
@@ -145,9 +142,15 @@ impl Object {
             }
         };
         let mut includes = [(false, false); 2];
-        for (slot, key) in includes.iter_mut().zip(["include_in_parent", "include_in_root"]) {
+        for (slot, key) in includes
+            .iter_mut()
+            .zip(["include_in_parent", "include_in_root"])
+        {
             if let Some(v) = node::take(members, key) {
-                *slot = (node::boolean_named(&v, &format!("{}.{key}", self.simple))?, true);
+                *slot = (
+                    node::boolean_named(&v, &format!("{}.{key}", self.simple))?,
+                    true,
+                );
             }
         }
         if nested {
@@ -160,7 +163,12 @@ impl Object {
     }
 
     /// `parseObjectOrDocumentTypeProperties`: whether `key` was taken.
-    pub(crate) fn parse_option(&mut self, ctx: &IndexContext, key: &str, value: &Json) -> Result<bool> {
+    pub(crate) fn parse_option(
+        &mut self,
+        ctx: &IndexContext,
+        key: &str,
+        value: &Json,
+    ) -> Result<bool> {
         match key {
             "dynamic" => {
                 let text = node::text(value);
@@ -176,12 +184,22 @@ impl Object {
             "derived" => match value {
                 Json::Arr(items) if items.is_empty() => {}
                 Json::Obj(_) => return Err(Failure::unsupported("[derived] fields")),
-                _ => return Err(Failure::new(Kind::OpenSearchParse, "derived must be a map type")),
+                _ => {
+                    return Err(Failure::new(
+                        Kind::OpenSearchParse,
+                        "derived must be a map type",
+                    ));
+                }
             },
             "properties" => match value {
                 Json::Arr(items) if items.is_empty() => {}
                 Json::Obj(props) => self.parse_properties(ctx, props)?,
-                _ => return Err(Failure::new(Kind::OpenSearchParse, "properties must be a map type")),
+                _ => {
+                    return Err(Failure::new(
+                        Kind::OpenSearchParse,
+                        "properties must be a map type",
+                    ));
+                }
             },
             "include_in_all" => {}
             _ => return Ok(false),
@@ -225,7 +243,11 @@ impl Object {
     /// `doMerge` of one incoming child: added, or merged into this
     /// object's child of its name.
     pub(crate) fn merge_child(&mut self, ctx: &IndexContext, child: &Mapper) -> Result<()> {
-        match self.mappers.iter().position(|m| m.simple() == child.simple()) {
+        match self
+            .mappers
+            .iter()
+            .position(|m| m.simple() == child.simple())
+        {
             None => self.mappers.push(child.clone()),
             Some(at) => {
                 let next = self.mappers[at].merge(ctx, child)?;
@@ -237,14 +259,26 @@ impl Object {
 
     /// `name()`: the full path, or the mapping type for the root.
     fn name(&self) -> &str {
-        if self.full.is_empty() { &self.simple } else { &self.full }
+        if self.full.is_empty() {
+            &self.simple
+        } else {
+            &self.full
+        }
     }
 
     /// `doMerge`'s checks of the object's own options.
     pub(crate) fn merge_options(&mut self, other: &Object) -> Result<()> {
         match (&self.nested, &other.nested) {
-            (Some(_), None) => return Err(Failure::illegal("cannot change object mapping from nested to non-nested")),
-            (None, Some(_)) => return Err(Failure::illegal("cannot change object mapping from non-nested to nested")),
+            (Some(_), None) => {
+                return Err(Failure::illegal(
+                    "cannot change object mapping from nested to non-nested",
+                ));
+            }
+            (None, Some(_)) => {
+                return Err(Failure::illegal(
+                    "cannot change object mapping from non-nested to nested",
+                ));
+            }
             (Some(mine), Some(theirs)) => {
                 if mine.include_in_parent.0 != theirs.include_in_parent.0 {
                     return Err(Failure::mapper(
@@ -278,7 +312,13 @@ impl Object {
 
     /// As [`Object::write`]; `root` says a custom part is present, so an
     /// empty object does not write its type.
-    pub(crate) fn write_with(&self, ctx: &IndexContext, out: &mut Out, root: bool, custom: impl FnOnce(&mut Out)) {
+    pub(crate) fn write_with(
+        &self,
+        ctx: &IndexContext,
+        out: &mut Out,
+        root: bool,
+        custom: impl FnOnce(&mut Out),
+    ) {
         out.key(&self.simple);
         out.begin_object();
         if let Some(nested) = &self.nested {
@@ -345,7 +385,11 @@ fn parse_property(ctx: &IndexContext, name: &str, path: &str, mut prop: Members)
         Some(t) => node::text(t),
         None if node::get(&prop, "properties").is_some_and(|p| *p != Json::Null) => "object".into(),
         None if prop.len() == 1 && node::get(&prop, "enabled").is_some() => "object".into(),
-        None => return Err(Failure::parsing(format!("No type specified for field [{name}]"))),
+        None => {
+            return Err(Failure::parsing(format!(
+                "No type specified for field [{name}]"
+            )));
+        }
     };
     // `String.split("\\.")`: trailing empty parts dropped.
     let mut parts: Vec<&str> = name.split('.').collect();
@@ -370,7 +414,9 @@ fn parse_property(ctx: &IndexContext, name: &str, path: &str, mut prop: Members)
         Mapper::Field(Field::parse(ctx, ty, &type_name, leaf, &leaf_path, prop)?)
     };
     for (depth, p) in parents.iter().enumerate().rev() {
-        let parent_path = parents[..depth].iter().fold(path.to_owned(), |acc, q| join(&acc, q));
+        let parent_path = parents[..depth]
+            .iter()
+            .fold(path.to_owned(), |acc, q| join(&acc, q));
         let mut intermediate = Object::plain(p, join(&parent_path, p));
         intermediate.mappers.push(mapper);
         mapper = Mapper::Object(intermediate);

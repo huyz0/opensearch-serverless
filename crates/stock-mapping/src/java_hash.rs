@@ -20,7 +20,7 @@ fn spread(s: &str) -> u32 {
 /// The table size of `new HashMap<>(map)` over `n` entries before any is
 /// put: the power of two at least `ceil(n / 0.75)`.
 fn copy_table(n: usize) -> usize {
-    (n * 4).div_ceil(3).max(1).next_power_of_two()
+    n.saturating_mul(4).div_ceil(3).max(1).next_power_of_two()
 }
 
 /// Puts `keys` in order into a table of size `table`, as `putVal` does:
@@ -30,14 +30,14 @@ fn copy_table(n: usize) -> usize {
 fn table_after(keys: &[u32], mut table: usize) -> usize {
     let mut counts = vec![0usize; table];
     for (size, &h) in keys.iter().enumerate() {
-        let bucket = h as usize & (table - 1);
-        counts[bucket] += 1;
+        let bucket = h as usize & table.saturating_sub(1);
+        counts[bucket] = counts[bucket].saturating_add(1);
         if counts[bucket] > 8 && table < 64 {
-            table *= 2;
+            table = table.saturating_mul(2);
             counts = recount(&keys[..=size], table);
         }
-        if size + 1 > table / 4 * 3 {
-            table *= 2;
+        if size >= (table / 4).saturating_mul(3) {
+            table = table.saturating_mul(2);
             counts = recount(&keys[..=size], table);
         }
     }
@@ -47,7 +47,8 @@ fn table_after(keys: &[u32], mut table: usize) -> usize {
 fn recount(keys: &[u32], table: usize) -> Vec<usize> {
     let mut counts = vec![0usize; table];
     for &h in keys {
-        counts[h as usize & (table - 1)] += 1;
+        let bucket = h as usize & table.saturating_sub(1);
+        counts[bucket] = counts[bucket].saturating_add(1);
     }
     counts
 }
@@ -68,7 +69,7 @@ pub(crate) fn order<T>(items: &mut [(String, T)], built: Built) {
         Built::Copy => copy_table(items.len()),
         Built::Puts => 16,
     };
-    let mask = u32::try_from(table_after(&hashes, start) - 1).unwrap_or(u32::MAX);
+    let mask = u32::try_from(table_after(&hashes, start).saturating_sub(1)).unwrap_or(u32::MAX);
     items.sort_by_key(|(k, _)| spread(k) & mask);
 }
 
@@ -112,7 +113,12 @@ mod tests {
         // fourteen keys share a bucket until the table reaches 64.
         let mut copied = items("aa bb cc dd ee ff gg hh ii jj kk ll mm nn");
         order(&mut copied, Built::Copy);
-        assert_eq!(keys(&copied), ["bb", "dd", "ff", "hh", "jj", "ll", "nn", "aa", "cc", "ee", "gg", "ii", "kk", "mm"]);
+        assert_eq!(
+            keys(&copied),
+            [
+                "bb", "dd", "ff", "hh", "jj", "ll", "nn", "aa", "cc", "ee", "gg", "ii", "kk", "mm"
+            ]
+        );
     }
 
     #[test]

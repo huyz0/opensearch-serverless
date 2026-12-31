@@ -295,7 +295,9 @@ pub(crate) fn parse_meta(_: &IndexContext, name: &str, n: &Json) -> Result<Val> 
         }
         match v {
             Json::Null => {
-                return Err(Failure::parsing(format!("[meta] values can't be null (field [{name}])")));
+                return Err(Failure::parsing(format!(
+                    "[meta] values can't be null (field [{name}])"
+                )));
             }
             Json::Str(s) if s.chars().count() > 10_000 => {
                 return Err(Failure::parsing(format!(
@@ -317,10 +319,12 @@ pub(crate) fn parse_meta(_: &IndexContext, name: &str, n: &Json) -> Result<Val> 
 }
 
 /// `Parameter.metaParam()`: updateable, empty by default.
-pub(crate) const META: Param = Param::new("meta", |_, _| Val::Meta(Vec::new()), parse_meta).updateable();
+pub(crate) const META: Param =
+    Param::new("meta", |_, _| Val::Meta(Vec::new()), parse_meta).updateable();
 
 /// `Parameter.boostParam()`: updateable, 1.0.
-pub(crate) const BOOST: Param = Param::new("boost", |_, _| Val::Float(1.0), parse_float).updateable();
+pub(crate) const BOOST: Param =
+    Param::new("boost", |_, _| Val::Float(1.0), parse_float).updateable();
 
 /// `Parameter.indexParam`, true by default.
 pub(crate) const INDEX: Param = Param::new("index", |_, _| Val::Bool(true), parse_bool);
@@ -332,7 +336,10 @@ pub(crate) const STORE: Param = Param::new("store", |_, _| Val::Bool(false), par
 pub(crate) const DOC_VALUES: Param = Param::new("doc_values", |_, _| Val::Bool(true), parse_bool);
 
 /// `explicitBoolParam` written as its value, a conflict printing the value.
-pub(crate) const fn explicit(name: &'static str, default: fn(&IndexContext, &[Val]) -> Val) -> Param {
+pub(crate) const fn explicit(
+    name: &'static str,
+    default: fn(&IndexContext, &[Val]) -> Val,
+) -> Param {
     let mut p = Param::new(name, default, parse_explicit).updateable();
     p.conflict = Some(|v| v.flag().to_string());
     p
@@ -363,7 +370,10 @@ mod tests {
     fn values_print_as_java_objects_do() {
         assert_eq!(Val::Float(1.0).java_string(), "1.0");
         assert_eq!(Val::Str(None).java_string(), "null");
-        assert_eq!(Val::Strs(vec!["a".into(), "b".into()]).java_string(), "[a, b]");
+        assert_eq!(
+            Val::Strs(vec!["a".into(), "b".into()]).java_string(),
+            "[a, b]"
+        );
         assert_eq!(
             Val::Meta(vec![("a".into(), "1".into()), ("b".into(), "2".into())]).java_string(),
             "{a=1, b=2}"
@@ -379,8 +389,8 @@ mod tests {
         assert_ne!(Val::Float(0.0), Val::Float(-0.0));
         assert_ne!(Val::Bool(true), Val::Explicit(true, true));
         assert_ne!(Val::Explicit(true, false), Val::Explicit(true, true));
-        assert_eq!(Val::Bool(true).flag(), true);
-        assert_eq!(Val::Int(1).flag(), false);
+        assert!(Val::Bool(true).flag());
+        assert!(!Val::Int(1).flag());
         assert_eq!(Val::Bool(true).str(), None);
         assert_eq!(Val::Bool(true).int(), 0);
     }
@@ -395,22 +405,32 @@ mod tests {
         Val::Strs(vec!["x".into()]).write("l", &mut out);
         Val::Meta(vec![("k".into(), "v".into())]).write("m", &mut out);
         out.end_object();
-        assert_eq!(out.finish(), r#"{"f":2.0,"s":null,"n":7,"l":["x"],"m":{"k":"v"}}"#);
+        assert_eq!(
+            out.finish(),
+            r#"{"f":2.0,"s":null,"n":7,"l":["x"],"m":{"k":"v"}}"#
+        );
     }
 
     #[test]
     fn meta_is_checked_and_sorted() {
         let c = ctx();
-        let Val::Meta(m) = parse_meta(&c, "f", &parse(br#"{"b":"2","a":"1"}"#).unwrap()).unwrap() else {
+        let Val::Meta(m) = parse_meta(&c, "f", &parse(br#"{"b":"2","a":"1"}"#).unwrap()).unwrap()
+        else {
             panic!()
         };
         assert_eq!(m, vec![("a".into(), "1".into()), ("b".into(), "2".into())]);
         let e = parse_meta(&c, "f", &parse(b"5").unwrap()).unwrap_err();
-        assert_eq!(e.message, "[meta] must be an object, got Integer[5] for field [f]");
+        assert_eq!(
+            e.message,
+            "[meta] must be an object, got Integer[5] for field [f]"
+        );
         let e = parse_meta(&c, "f", &parse(br#"{"a":null}"#).unwrap()).unwrap_err();
         assert_eq!(e.message, "[meta] values can't be null (field [f])");
         let e = parse_meta(&c, "f", &parse(br#"{"a":1}"#).unwrap()).unwrap_err();
-        assert_eq!(e.message, "[meta] values can only be strings, but got Integer[1] for field [f]");
+        assert_eq!(
+            e.message,
+            "[meta] values can only be strings, but got Integer[1] for field [f]"
+        );
         let long_key = format!(r#"{{"{}":"v"}}"#, "k".repeat(256));
         assert!(parse_meta(&c, "f", &parse(long_key.as_bytes()).unwrap()).is_err());
         let long_value = format!(r#"{{"k":"{}"}}"#, "v".repeat(10_001));
@@ -422,9 +442,24 @@ mod tests {
 
     #[test]
     fn restricted_strings_name_the_accepted_values() {
-        assert!(restricted(&Val::Str(Some("docs".into())), "index_options", &["docs", "freqs"]).is_ok());
-        let e = restricted(&Val::Str(Some("x".into())), "index_options", &["docs", "freqs"]).unwrap_err();
-        assert_eq!(e.message, "Unknown value [x] for field [index_options] - accepted values are [docs, freqs]");
+        assert!(
+            restricted(
+                &Val::Str(Some("docs".into())),
+                "index_options",
+                &["docs", "freqs"]
+            )
+            .is_ok()
+        );
+        let e = restricted(
+            &Val::Str(Some("x".into())),
+            "index_options",
+            &["docs", "freqs"],
+        )
+        .unwrap_err();
+        assert_eq!(
+            e.message,
+            "Unknown value [x] for field [index_options] - accepted values are [docs, freqs]"
+        );
     }
 
     #[test]
@@ -442,7 +477,14 @@ mod tests {
         assert_eq!(out.finish(), r#"{"index":false,"always":false}"#);
         assert!(INDEX.may_merge(&Val::Bool(true), &Val::Bool(true)));
         assert!(!INDEX.may_merge(&Val::Bool(true), &Val::Bool(false)));
-        assert!(META.may_merge(&Val::Meta(vec![]), &Val::Meta(vec![("a".into(), "b".into())])));
-        assert_eq!(explicit("x", |_, _| Val::Explicit(false, false)).conflict_text(&Val::Explicit(true, true)), "true");
+        assert!(META.may_merge(
+            &Val::Meta(vec![]),
+            &Val::Meta(vec![("a".into(), "b".into())])
+        ));
+        assert_eq!(
+            explicit("x", |_, _| Val::Explicit(false, false))
+                .conflict_text(&Val::Explicit(true, true)),
+            "true"
+        );
     }
 }

@@ -139,6 +139,9 @@ mod tests {
         out.key("b");
         out.json(&parse(br#"{"c":[1.50,{"d":null}],"e":true,"f":10}"#).unwrap());
         out.end_object();
-        assert_eq!(out.finish(), r#"{"a":["x\"y",false,1],"b":{"c":[1.5,{"d":null}],"e":true,"f":10}}"#);
+        assert_eq!(
+            out.finish(),
+            r#"{"a":["x\"y",false,1],"b":{"c":[1.5,{"d":null}],"e":true,"f":10}}"#
+        );
     }
 }

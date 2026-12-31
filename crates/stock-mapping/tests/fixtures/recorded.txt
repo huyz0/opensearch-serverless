@@ -205,3 +205,33 @@ merged 1 {"_doc":{"dynamic_properties":{"x*":{"type":"keyword"}},"properties":{"
 merged 1 {"_doc":{"dynamic_properties":{"x*":{"type":"keyword"}},"properties":{"g":{"type":"geo_point"},"t":{"type":"text","index_prefixes":{"min_chars":2,"max_chars":5}}}}}
 error IllegalArgumentException mapper [g] cannot be changed from type [geo_point] to [text]
 end
+case redundant_includes_written_before_fix
+existing_out {"_doc":{"properties":{"n":{"type":"nested","include_in_parent":true,"include_in_root":true,"properties":{"x":{"type":"long"}}}}}}
+merged 1 {"_doc":{"properties":{"n":{"type":"nested","include_in_parent":true,"properties":{"x":{"type":"long"}}},"y":{"type":"long"}}}}
+error MapperException the [include_in_root] parameter can't be updated on a nested object mapping
+merged 1 {"_doc":{"properties":{"m":{"type":"nested","include_in_parent":true,"include_in_root":true},"n":{"type":"nested","include_in_parent":true,"properties":{"x":{"type":"long"}}},"y":{"type":"long"}}}}
+merged 1 {"_doc":{"properties":{"m":{"type":"nested","include_in_parent":true},"n":{"type":"nested","include_in_parent":true,"properties":{"x":{"type":"long"}}},"y":{"type":"long"},"z":{"type":"long"}}}}
+end
+case auto_put_shapes
+existing_out {"_doc":{"dynamic":"true","_meta":{"owner":"team","v":3},"_routing":{"required":true},"_source":{"excludes":["secret"]},"dynamic_templates":[{"s":{"match_mapping_type":"string","mapping":{"type":"keyword"}}}],"date_detection":false,"properties":{"n":{"type":"nested","properties":{"k":{"type":"keyword"}}},"o":{"dynamic":"strict","properties":{"a":{"type":"keyword"}}}}}}
+merged 1 {"_doc":{"dynamic":"true","_meta":{"owner":"team","v":3},"_routing":{"required":true},"_source":{"excludes":["secret"]},"dynamic_templates":[{"s":{"match_mapping_type":"string","mapping":{"type":"keyword"}}}],"date_detection":false,"properties":{"count":{"type":"long"},"flag":{"type":"boolean"},"msg":{"type":"keyword"},"n":{"type":"nested","properties":{"k":{"type":"keyword"}}},"o":{"dynamic":"strict","properties":{"a":{"type":"keyword"}}},"ratio":{"type":"float"},"when":{"type":"date"}}}}
+merged 1 {"_doc":{"dynamic":"true","_meta":{"owner":"team","v":3},"_routing":{"required":true},"_source":{"excludes":["secret"]},"dynamic_templates":[{"s":{"match_mapping_type":"string","mapping":{"type":"keyword"}}}],"date_detection":false,"properties":{"count":{"type":"long"},"flag":{"type":"boolean"},"msg":{"type":"keyword"},"n":{"type":"nested","properties":{"j":{"type":"keyword"},"k":{"type":"keyword"}}},"o":{"dynamic":"strict","properties":{"a":{"type":"keyword"}}},"ratio":{"type":"float"},"when":{"type":"date"}}}}
+merged 1 {"_doc":{"dynamic":"true","_meta":{"owner":"team","v":3},"_routing":{"required":true},"_source":{"excludes":["secret"]},"dynamic_templates":[{"s":{"match_mapping_type":"string","mapping":{"type":"keyword"}}}],"date_detection":false,"properties":{"count":{"type":"long"},"deep":{"properties":{"er":{"properties":{"leaf":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}}}}}},"flag":{"type":"boolean"},"msg":{"type":"keyword"},"n":{"type":"nested","properties":{"j":{"type":"keyword"},"k":{"type":"keyword"}}},"o":{"dynamic":"strict","properties":{"a":{"type":"keyword"}}},"ratio":{"type":"float"},"when":{"type":"date"}}}}
+end
+case null_value_checks
+merged 1 {"_doc":{"properties":{"ip":{"type":"ip","null_value":"not-an-ip"}}}}
+error IllegalArgumentException Failed to parse value [yes] as only [true] or [false] are allowed.
+merged 1 {"_doc":{"properties":{"d":{"type":"date","null_value":"not a date"},"ip":{"type":"ip","null_value":"not-an-ip"}}}}
+merged 1 {"_doc":{"properties":{"d":{"type":"date","null_value":"not a date"},"d2":{"type":"date","null_value":"1234"},"ip":{"type":"ip","null_value":"not-an-ip"}}}}
+merged 1 {"_doc":{"properties":{"d":{"type":"date","null_value":"not a date"},"d2":{"type":"date","null_value":"1234"},"ip":{"type":"ip","null_value":"not-an-ip"},"k":{"type":"keyword","null_value":"5"}}}}
+merged 1 {"_doc":{"properties":{"d":{"type":"date","null_value":"not a date"},"d2":{"type":"date","null_value":"1234"},"ip":{"type":"ip","null_value":"not-an-ip"},"k":{"type":"keyword","null_value":"5"},"mv":{"type":"keyword","multi_value":true}}}}
+merged 1 {"_doc":{"properties":{"d":{"type":"date","null_value":"not a date"},"d2":{"type":"date","null_value":"1234"},"ip":{"type":"ip","null_value":"not-an-ip"},"ip2":{"type":"ip","null_value":"::1"},"k":{"type":"keyword","null_value":"5"},"mv":{"type":"keyword","multi_value":true}}}}
+end
+case object_options
+merged 1 {"_doc":{"enabled":false}}
+error MapperException the [enabled] parameter can't be updated for the object mapping [_doc]
+error IllegalArgumentException Could not convert [enabled.enabled] to boolean
+error MapperException the [enabled] parameter can't be updated for the object mapping [_doc]
+error OpenSearchParseException derived must be a map type
+error MapperParsingException No handler for type [weird_object_type] declared on field [o]
+end

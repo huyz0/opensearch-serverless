@@ -30,8 +30,12 @@ pub(crate) const NAMES: &[&str] = &[
 /// `Parameter.stringArrayParam`'s read: a list, each item's `toString`.
 fn parse_strings(_: &IndexContext, _: &str, n: &Json) -> Result<Val> {
     match n {
-        Json::Arr(items) if !items.contains(&Json::Null) => Ok(Val::Strs(items.iter().map(node::text).collect())),
-        _ => Err(Failure::unsupported("a metadata field list that is not a list of values")),
+        Json::Arr(items) if !items.contains(&Json::Null) => {
+            Ok(Val::Strs(items.iter().map(node::text).collect()))
+        }
+        _ => Err(Failure::unsupported(
+            "a metadata field list that is not a list of values",
+        )),
     }
 }
 
@@ -76,9 +80,13 @@ fn parse_timestamp(_: &IndexContext, _: &str, n: &Json) -> Result<Val> {
     match n {
         Json::Obj(_) => match n.get("name") {
             Some(Json::Str(s)) => Ok(Val::Str(Some(s.clone()))),
-            _ => Err(Failure::unsupported("a [timestamp_field] without a string [name]")),
+            _ => Err(Failure::unsupported(
+                "a [timestamp_field] without a string [name]",
+            )),
         },
-        _ => Err(Failure::unsupported("a [timestamp_field] that is not an object")),
+        _ => Err(Failure::unsupported(
+            "a [timestamp_field] that is not an object",
+        )),
     }
 }
 
@@ -94,19 +102,32 @@ fn write_timestamp(name: &str, v: &Val, out: &mut Out) {
 /// `Object.toString` of a `TimestampField`: class name and `hashCode`.
 fn timestamp_text(v: &Val) -> String {
     let hash = 31i32.wrapping_add(crate::java_hash::string_hash(v.str().unwrap_or_default()));
-    format!("org.opensearch.cluster.metadata.DataStream$TimestampField@{:x}", hash.cast_unsigned())
+    format!(
+        "org.opensearch.cluster.metadata.DataStream$TimestampField@{:x}",
+        hash.cast_unsigned()
+    )
 }
 
 const TIMESTAMP: Param = {
-    let mut p = Param::new("timestamp_field", |_, _| Val::Str(Some("@timestamp".into())), parse_timestamp);
+    let mut p = Param::new(
+        "timestamp_field",
+        |_, _| Val::Str(Some("@timestamp".into())),
+        parse_timestamp,
+    );
     p.write = Some(write_timestamp);
     p.conflict = Some(timestamp_text);
     p
 };
 
-static DATA_STREAM: TypeDef = meta_type("_data_stream_timestamp", &[flag("enabled", false), TIMESTAMP]);
+static DATA_STREAM: TypeDef = meta_type(
+    "_data_stream_timestamp",
+    &[flag("enabled", false), TIMESTAMP],
+);
 
-static FIELD_NAMES: TypeDef = meta_type("_field_names", &[explicit("enabled", |_, _| Val::Explicit(true, false))]);
+static FIELD_NAMES: TypeDef = meta_type(
+    "_field_names",
+    &[explicit("enabled", |_, _| Val::Explicit(true, false))],
+);
 
 /// The configurable metadata field `name`'s builder.
 fn configurable(name: &str) -> Option<&'static TypeDef> {
@@ -131,33 +152,15 @@ impl Metadata {
     /// field from `mapping`, in order.
     pub(crate) fn parse(ctx: &IndexContext, mapping: &mut Members) -> Result<Self> {
         let mut metadata = Self::default();
-        let mut i = 0;
-        while i < mapping.len() {
-            let (name, value) = &mapping[i];
-            if !NAMES.contains(&name.as_str()) {
-                i += 1;
-                continue;
+        node::take_each(mapping, |name, value| {
+            if !NAMES.contains(&name) {
+                return Ok(false);
             }
-            let Json::Obj(members) = value else {
-                return Err(Failure::illegal("[_parent] must be an object containing [type]"));
-            };
-            let Some(ty) = configurable(name) else {
-                return Err(Failure::parsing(format!("{name} is not configurable")));
-            };
-            let mut members = members.clone();
-            if node::get(&members, "fields").is_some() || node::get(&members, "copy_to").is_some() {
-                return Err(Failure::unsupported(format_args!("[fields] or [copy_to] on [{name}]")));
-            }
-            let type_name = match node::take(&mut members, "type") {
-                Some(Json::Str(s)) => s,
-                None => "null".to_owned(),
-                Some(_) => return Err(Failure::unsupported(format_args!("a [type] on [{name}] that is not a string"))),
-            };
-            let field = Field::parse(ctx, ty, &type_name, name, "", members)?;
+            let field = parse_one(ctx, name, value)?;
             metadata.fields.retain(|f| f.simple != field.simple);
             metadata.fields.push(field);
-            mapping.remove(i);
-        }
+            Ok(true)
+        })?;
         Ok(metadata)
     }
 
@@ -207,6 +210,34 @@ impl Metadata {
             .and_then(|f| f.value("required"))
             .is_some_and(Val::flag)
     }
+}
+
+/// One metadata field's builder from its node.
+fn parse_one(ctx: &IndexContext, name: &str, value: &Json) -> Result<Field> {
+    let Json::Obj(members) = value else {
+        return Err(Failure::illegal(
+            "[_parent] must be an object containing [type]",
+        ));
+    };
+    let Some(ty) = configurable(name) else {
+        return Err(Failure::parsing(format!("{name} is not configurable")));
+    };
+    if node::get(members, "fields").is_some() || node::get(members, "copy_to").is_some() {
+        return Err(Failure::unsupported(format_args!(
+            "[fields] or [copy_to] on [{name}]"
+        )));
+    }
+    let mut members = members.clone();
+    let type_name = match node::take(&mut members, "type") {
+        Some(Json::Str(s)) => s,
+        None => "null".to_owned(),
+        Some(_) => {
+            return Err(Failure::unsupported(format_args!(
+                "a [type] on [{name}] that is not a string"
+            )));
+        }
+    };
+    Field::parse(ctx, ty, &type_name, name, "", members)
 }
 
 #[cfg(test)]

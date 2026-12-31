@@ -15,7 +15,9 @@ use crate::types::date::known_format;
 use crate::write::Out;
 
 /// `XContentFieldType` names, in Java's order.
-const MATCH_TYPES: &[&str] = &["object", "string", "long", "double", "boolean", "date", "binary"];
+const MATCH_TYPES: &[&str] = &[
+    "object", "string", "long", "double", "boolean", "date", "binary",
+];
 
 /// One `DynamicTemplate`, as it is written back.
 #[derive(Clone, Debug, PartialEq)]
@@ -58,11 +60,17 @@ impl Template {
                 "match_pattern" => pattern = node::text(value),
                 "mapping" => match value {
                     Json::Obj(m) => mapping = Some(m.clone()),
-                    _ => return Err(Failure::unsupported("a dynamic template [mapping] that is not an object")),
+                    _ => {
+                        return Err(Failure::unsupported(
+                            "a dynamic template [mapping] that is not an object",
+                        ));
+                    }
                 },
                 _ => {
                     // ALLOC: error path; one message.
-                    return Err(Failure::illegal(format!("Illegal dynamic template parameter: [{key}]")));
+                    return Err(Failure::illegal(format!(
+                        "Illegal dynamic template parameter: [{key}]"
+                    )));
                 }
             }
         }
@@ -78,7 +86,9 @@ impl Template {
         t.mapping = mapping;
         if let Some(mt) = match_type.filter(|mt| mt != "*") {
             if !MATCH_TYPES.contains(&mt.as_str()) {
-                return Err(Failure::unsupported(format_args!("a dynamic template matching type [{mt}]")));
+                return Err(Failure::unsupported(format_args!(
+                    "a dynamic template matching type [{mt}]"
+                )));
             }
             t.match_type = Some(mt);
         }
@@ -86,7 +96,11 @@ impl Template {
             "simple" => false,
             "regex" if trusted => true,
             "regex" => return Err(Failure::unsupported("a regex dynamic template")),
-            other => return Err(Failure::illegal(format!("No matching pattern matched on [{other}]"))),
+            other => {
+                return Err(Failure::illegal(format!(
+                    "No matching pattern matched on [{other}]"
+                )));
+            }
         };
         Ok(t)
     }
@@ -152,7 +166,12 @@ impl Root {
     /// `RootObjectMapper.TypeParser.parse` then `build`: takes the keys it
     /// knows from `mapping` and leaves the rest. `trusted` is a mapping Java
     /// already holds.
-    pub(crate) fn parse(ctx: &IndexContext, type_name: &str, mapping: &mut Members, trusted: bool) -> Result<Self> {
+    pub(crate) fn parse(
+        ctx: &IndexContext,
+        type_name: &str,
+        mapping: &mut Members,
+        trusted: bool,
+    ) -> Result<Self> {
         if node::get(mapping, "disable_objects").is_some() {
             return Err(Failure::unsupported("[disable_objects]"));
         }
@@ -168,25 +187,26 @@ impl Root {
             date_detection: None,
             numeric_detection: None,
         };
-        let mut i = 0;
-        while i < mapping.len() {
-            let (key, value) = &mapping[i];
-            if root.object.parse_option(ctx, key, value)? || root.process_field(key, value, trusted)? {
-                mapping.remove(i);
-            } else {
-                i += 1;
-            }
-        }
+        node::take_each(mapping, |key, value| {
+            Ok(root.object.parse_option(ctx, key, value)?
+                || root.process_field(key, value, trusted)?)
+        })?;
         Ok(root)
     }
 
     /// `processField`: whether `key` is a root option, read.
     fn process_field(&mut self, key: &str, value: &Json, trusted: bool) -> Result<bool> {
         match key {
-            "date_formats" | "dynamic_date_formats" => self.date_formats = Some(date_formats(value)?),
+            "date_formats" | "dynamic_date_formats" => {
+                self.date_formats = Some(date_formats(value)?)
+            }
             "dynamic_templates" => self.templates = Some(templates(value, trusted)?),
-            "date_detection" => self.date_detection = Some(node::boolean_named(value, "date_detection")?),
-            "numeric_detection" => self.numeric_detection = Some(node::boolean_named(value, "numeric_detection")?),
+            "date_detection" => {
+                self.date_detection = Some(node::boolean_named(value, "date_detection")?)
+            }
+            "numeric_detection" => {
+                self.numeric_detection = Some(node::boolean_named(value, "numeric_detection")?)
+            }
             _ => return Ok(false),
         }
         Ok(true)
@@ -202,8 +222,14 @@ impl Root {
         }
         Ok(Root {
             object,
-            date_formats: incoming.date_formats.clone().or_else(|| self.date_formats.clone()),
-            templates: incoming.templates.clone().or_else(|| self.templates.clone()),
+            date_formats: incoming
+                .date_formats
+                .clone()
+                .or_else(|| self.date_formats.clone()),
+            templates: incoming
+                .templates
+                .clone()
+                .or_else(|| self.templates.clone()),
             date_detection: incoming.date_detection.or(self.date_detection),
             numeric_detection: incoming.numeric_detection.or(self.numeric_detection),
         })
@@ -236,7 +262,10 @@ impl Root {
             }
             out.end_array();
         }
-        for (key, value) in [("date_detection", self.date_detection), ("numeric_detection", self.numeric_detection)] {
+        for (key, value) in [
+            ("date_detection", self.date_detection),
+            ("numeric_detection", self.numeric_detection),
+        ] {
             if let Some(v) = value {
                 out.key(key);
                 out.bool(v);
@@ -280,7 +309,9 @@ fn date_format(value: &Json) -> Result<String> {
         )));
     };
     if pattern.starts_with('8') || !known_format(pattern) {
-        return Err(Failure::unsupported(format_args!("the dynamic date format [{pattern}]")));
+        return Err(Failure::unsupported(format_args!(
+            "the dynamic date format [{pattern}]"
+        )));
     }
     Ok(pattern.clone())
 }
@@ -295,13 +326,19 @@ fn templates(value: &Json, trusted: bool) -> Result<Vec<Template>> {
     let mut out = Vec::with_capacity(items.len());
     for item in items {
         let Json::Obj(entry) = item else {
-            return Err(Failure::unsupported("a dynamic template that is not an object"));
+            return Err(Failure::unsupported(
+                "a dynamic template that is not an object",
+            ));
         };
         let [(name, conf)] = entry.as_slice() else {
-            return Err(Failure::parsing("A dynamic template must be defined with a name"));
+            return Err(Failure::parsing(
+                "A dynamic template must be defined with a name",
+            ));
         };
         let Json::Obj(conf) = conf else {
-            return Err(Failure::unsupported("a dynamic template that is not an object"));
+            return Err(Failure::unsupported(
+                "a dynamic template that is not an object",
+            ));
         };
         out.push(Template::parse(name, conf, trusted)?);
     }

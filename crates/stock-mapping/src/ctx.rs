@@ -10,12 +10,52 @@ use crate::error::{Failure, Result};
 /// `analysis-common` module's, as `IndexAnalyzers.getAnalyzers()` lists
 /// them for an index with no analysis settings.
 const BUILT_IN_ANALYZERS: &[&str] = &[
-    "arabic", "armenian", "basque", "bengali", "brazilian", "bulgarian", "catalan", "chinese",
-    "cjk", "classic", "czech", "danish", "default", "dutch", "english", "estonian",
-    "fingerprint", "finnish", "french", "galician", "german", "greek", "hindi", "hungarian",
-    "indonesian", "irish", "italian", "keyword", "latvian", "lithuanian", "norwegian", "pattern",
-    "persian", "portuguese", "romanian", "russian", "simple", "snowball", "sorani", "spanish",
-    "standard", "stop", "swedish", "thai", "turkish", "whitespace",
+    "arabic",
+    "armenian",
+    "basque",
+    "bengali",
+    "brazilian",
+    "bulgarian",
+    "catalan",
+    "chinese",
+    "cjk",
+    "classic",
+    "czech",
+    "danish",
+    "default",
+    "dutch",
+    "english",
+    "estonian",
+    "fingerprint",
+    "finnish",
+    "french",
+    "galician",
+    "german",
+    "greek",
+    "hindi",
+    "hungarian",
+    "indonesian",
+    "irish",
+    "italian",
+    "keyword",
+    "latvian",
+    "lithuanian",
+    "norwegian",
+    "pattern",
+    "persian",
+    "portuguese",
+    "romanian",
+    "russian",
+    "simple",
+    "snowball",
+    "sorani",
+    "spanish",
+    "standard",
+    "stop",
+    "swedish",
+    "thai",
+    "turkish",
+    "whitespace",
 ];
 
 /// The normalizers every 3.10.0 index has (`analysis-common`'s prebuilt one).
@@ -103,8 +143,14 @@ impl IndexContext {
             coerce: true,
             analyzers: BUILT_IN_ANALYZERS.iter().map(|s| (*s).to_owned()).collect(),
             search_only: BTreeSet::new(),
-            normalizers: BUILT_IN_NORMALIZERS.iter().map(|s| (*s).to_owned()).collect(),
-            similarities: BUILT_IN_SIMILARITIES.iter().map(|s| (*s).to_owned()).collect(),
+            normalizers: BUILT_IN_NORMALIZERS
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
+            similarities: BUILT_IN_SIMILARITIES
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
             partitioned: false,
             sort_fields: Vec::new(),
             created_before_3_2: false,
@@ -131,7 +177,10 @@ impl IndexContext {
         updateable_filters: &mut BTreeSet<String>,
         analyzer_filters: &mut Vec<(String, String)>,
     ) -> Result<()> {
-        let long = |v: &str| v.parse::<i64>().map_err(|_| Failure::unsupported(format_args!("the setting [{key}] of [{v}]")));
+        let long = |v: &str| {
+            v.parse::<i64>()
+                .map_err(|_| Failure::unsupported(format_args!("the setting [{key}] of [{v}]")))
+        };
         match key {
             "index.mapping.total_fields.limit" => self.limits.total_fields = long(value)?,
             "index.mapping.depth.limit" => self.limits.depth = long(value)?,
@@ -142,10 +191,16 @@ impl IndexContext {
             "index.routing_partition_size" => self.partitioned = long(value)? > 1,
             "index.version.created" => {
                 let id = long(value)?;
-                let id = if id & VERSION_MASK == 0 { id } else { id ^ VERSION_MASK };
+                let id = if id & VERSION_MASK == 0 {
+                    id
+                } else {
+                    id ^ VERSION_MASK
+                };
                 self.created_before_3_2 = id < V_3_2_0;
             }
-            "index.derived_source.enabled" | "index.pluggable.dataformat.enabled" if value == "true" => {
+            "index.derived_source.enabled" | "index.pluggable.dataformat.enabled"
+                if value == "true" =>
+            {
                 return Err(Failure::unsupported(format_args!("the setting [{key}]")));
             }
             _ if key == "index.sort.field" || key.starts_with("index.sort.field.") => {
@@ -180,13 +235,13 @@ impl IndexContext {
             let name = rest.split_once('.').map_or(rest, |(n, _)| n);
             // ALLOC: one similarity name.
             self.similarities.insert(name.to_owned());
-        } else if let Some(rest) = key.strip_prefix("index.analysis.filter.") {
-            if let Some(name) = rest.strip_suffix(".updateable") {
-                if value == "true" {
-                    // ALLOC: one filter name.
-                    updateable_filters.insert(name.to_owned());
-                }
-            }
+        } else if let Some(name) = key
+            .strip_prefix("index.analysis.filter.")
+            .and_then(|rest| rest.strip_suffix(".updateable"))
+            .filter(|_| value == "true")
+        {
+            // ALLOC: one filter name.
+            updateable_filters.insert(name.to_owned());
         }
     }
 
@@ -213,7 +268,9 @@ impl IndexContext {
     /// The default search analyzer's name: `default_search` when the index
     /// defines one, else `None` (the index analyzer).
     pub(crate) fn default_search(&self) -> Option<&'static str> {
-        self.analyzers.contains("default_search").then_some("default_search")
+        self.analyzers
+            .contains("default_search")
+            .then_some("default_search")
     }
 
     /// The default search quote analyzer: `default_search_quoted` when the
@@ -262,7 +319,10 @@ mod tests {
             ("index.analysis.analyzer.my.type", "custom"),
             ("index.analysis.analyzer.my.filter.0", "syn"),
             ("index.analysis.analyzer.default_search.type", "standard"),
-            ("index.analysis.analyzer.default_search_quoted.type", "standard"),
+            (
+                "index.analysis.analyzer.default_search_quoted.type",
+                "standard",
+            ),
             ("index.analysis.filter.syn.updateable", "true"),
             ("index.analysis.normalizer.norm.type", "custom"),
             ("index.similarity.sim.type", "DFR"),
@@ -270,7 +330,12 @@ mod tests {
         .unwrap();
         assert_eq!(
             c.limits,
-            Limits { total_fields: 5, depth: 3, nested_fields: 1, field_name_length: 9 }
+            Limits {
+                total_fields: 5,
+                depth: 3,
+                nested_fields: 1,
+                field_name_length: 9
+            }
         );
         assert!(c.ignore_malformed && !c.coerce && c.partitioned);
         assert_eq!(c.sort_fields, ["a"]);

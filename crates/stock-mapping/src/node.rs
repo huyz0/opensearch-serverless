@@ -32,7 +32,10 @@ pub(crate) fn boolean(node: &Json) -> Result<bool> {
 pub(crate) fn boolean_named(node: &Json, name: &str) -> Result<bool> {
     boolean(node).map_err(|e| {
         // ALLOC: error path; one message.
-        e.wrapped(Kind::IllegalArgument, format!("Could not convert [{name}] to boolean"))
+        e.wrapped(
+            Kind::IllegalArgument,
+            format!("Could not convert [{name}] to boolean"),
+        )
     })
 }
 
@@ -44,7 +47,9 @@ pub(crate) fn integer(node: &Json) -> Result<i32> {
             .trim_start_matches('+')
             .parse::<i32>()
             .map_err(|_| Failure::unsupported(format_args!("an integer parameter of [{t}]"))),
-        Json::Num(t) => Err(Failure::unsupported(format_args!("an integer parameter of [{t}]"))),
+        Json::Num(t) => Err(Failure::unsupported(format_args!(
+            "an integer parameter of [{t}]"
+        ))),
         _ => {
             let s = text(node);
             s.parse::<i32>().map_err(|_| number_format(&s))
@@ -100,7 +105,9 @@ fn java_parse_float(s: &str) -> Result<f64> {
             return Err(Failure::unsupported(format_args!("the number [{s}]")));
         }
         _ => {
-            let body = unsigned.strip_suffix(['f', 'F', 'd', 'D']).unwrap_or(unsigned);
+            let body = unsigned
+                .strip_suffix(['f', 'F', 'd', 'D'])
+                .unwrap_or(unsigned);
             if !java_decimal(body) {
                 return Err(number_format(s));
             }
@@ -113,24 +120,18 @@ fn java_parse_float(s: &str) -> Result<f64> {
 /// Digits with an optional point (at least one digit in all), then an
 /// optional exponent with digits.
 fn java_decimal(body: &str) -> bool {
-    let (mantissa, exponent) = match body.find(['e', 'E']) {
-        Some(at) => (&body[..at], Some(&body[at + 1..])),
+    let (mantissa, exponent) = match body.split_once(['e', 'E']) {
+        Some((m, e)) => (m, Some(e)),
         None => (body, None),
     };
-    let mut points = 0;
-    let mut digits = 0;
-    for b in mantissa.bytes() {
-        match b {
-            b'.' => points += 1,
-            b'0'..=b'9' => digits += 1,
-            _ => return false,
-        }
-    }
+    let mantissa_ok = mantissa.bytes().all(|b| b == b'.' || b.is_ascii_digit())
+        && mantissa.bytes().any(|b| b.is_ascii_digit())
+        && mantissa.matches('.').count() <= 1;
     let exponent_ok = exponent.is_none_or(|e| {
         let e = e.strip_prefix(['+', '-']).unwrap_or(e);
         !e.is_empty() && e.bytes().all(|b| b.is_ascii_digit())
     });
-    points <= 1 && digits > 0 && exponent_ok
+    mantissa_ok && exponent_ok
 }
 
 /// `NumberFormatException.forInputString`.
@@ -145,6 +146,28 @@ pub(crate) fn members(node: &Json) -> Option<&Members> {
         Json::Obj(m) => Some(m),
         _ => None,
     }
+}
+
+/// Runs `take` over each member in order, removing those it takes;
+/// stops at its first failure.
+pub(crate) fn take_each(
+    members: &mut Members,
+    mut take: impl FnMut(&str, &Json) -> Result<bool>,
+) -> Result<()> {
+    let mut failed = None;
+    members.retain(|(key, value)| {
+        if failed.is_some() {
+            return true;
+        }
+        match take(key, value) {
+            Ok(taken) => !taken,
+            Err(e) => {
+                failed = Some(e);
+                true
+            }
+        }
+    });
+    failed.map_or(Ok(()), Err)
 }
 
 /// Removes and returns the member `key`.
@@ -239,9 +262,15 @@ mod tests {
     fn integers_floats_and_doubles_read_as_java_does() {
         assert_eq!(integer(&j("256")).unwrap(), 256);
         assert_eq!(integer(&j("\"12\"")).unwrap(), 12);
-        assert_eq!(integer(&j("\"x\"")).unwrap_err().message, "For input string: \"x\"");
+        assert_eq!(
+            integer(&j("\"x\"")).unwrap_err().message,
+            "For input string: \"x\""
+        );
         assert_eq!(integer(&j("1.5")).unwrap_err().kind, Kind::Unsupported);
-        assert_eq!(integer(&j("99999999999")).unwrap_err().kind, Kind::Unsupported);
+        assert_eq!(
+            integer(&j("99999999999")).unwrap_err().kind,
+            Kind::Unsupported
+        );
         assert!((float(&j("2")).unwrap() - 2.0).abs() < f32::EPSILON);
         assert!((float(&j("\"2.5\"")).unwrap() - 2.5).abs() < f32::EPSILON);
         assert!((double(&j("\" 3 \"")).unwrap() - 3.0).abs() < f64::EPSILON);
@@ -250,7 +279,10 @@ mod tests {
         assert_eq!(double(&j("\"\"")).unwrap_err().message, "empty String");
         assert_eq!(double(&j("\"0x1p3\"")).unwrap_err().kind, Kind::Unsupported);
         assert!((double(&j("\" 1.5f \"")).unwrap() - 1.5).abs() < f64::EPSILON);
-        assert_eq!(double(&j("\"1.5.2\"")).unwrap_err().kind, Kind::NumberFormat);
+        assert_eq!(
+            double(&j("\"1.5.2\"")).unwrap_err().kind,
+            Kind::NumberFormat
+        );
         assert_eq!(double(&j("\"inf\"")).unwrap_err().kind, Kind::NumberFormat);
         assert_eq!(double(&j("\"1e\"")).unwrap_err().kind, Kind::NumberFormat);
         assert_eq!(double(&j("\".\"")).unwrap_err().kind, Kind::NumberFormat);
@@ -262,7 +294,9 @@ mod tests {
 
     #[test]
     fn remaining_members_are_listed_as_java_prints_them() {
-        let Json::Obj(m) = j(r#"{"a":{"b":[1,2.5]},"c":"d"}"#) else { panic!() };
+        let Json::Obj(m) = j(r#"{"a":{"b":[1,2.5]},"c":"d"}"#) else {
+            panic!()
+        };
         let e = check_field_remaining("f", &m).unwrap_err();
         assert_eq!(
             e.message,
@@ -273,25 +307,50 @@ mod tests {
 
     #[test]
     fn class_names_follow_jacksons_reads() {
-        let names: Vec<_> = ["null", "true", "1", "3000000000", "99999999999999999999", "1.5", "\"s\"", "[]", "{}"]
-            .iter()
-            .map(|s| class_name(&j(s)))
-            .collect();
+        let names: Vec<_> = [
+            "null",
+            "true",
+            "1",
+            "3000000000",
+            "99999999999999999999",
+            "1.5",
+            "\"s\"",
+            "[]",
+            "{}",
+        ]
+        .iter()
+        .map(|s| class_name(&j(s)))
+        .collect();
         assert_eq!(
             names,
-            ["null", "Boolean", "Integer", "Long", "BigInteger", "Double", "String", "ArrayList", "LinkedHashMap"]
+            [
+                "null",
+                "Boolean",
+                "Integer",
+                "Long",
+                "BigInteger",
+                "Double",
+                "String",
+                "ArrayList",
+                "LinkedHashMap"
+            ]
         );
     }
 
     #[test]
     fn members_are_taken_and_read() {
-        let Json::Obj(mut m) = j(r#"{"a":1,"b":2}"#) else { panic!() };
+        let Json::Obj(mut m) = j(r#"{"a":1,"b":2}"#) else {
+            panic!()
+        };
         assert_eq!(get(&m, "b"), Some(&Json::Num("2".into())));
         assert_eq!(take(&mut m, "a"), Some(Json::Num("1".into())));
         assert_eq!(take(&mut m, "a"), None);
         assert!(members(&Json::Null).is_none());
         assert_eq!(class_full_name(&j("[]")), "java.util.ArrayList");
         assert_eq!(class_full_name(&j("\"s\"")), "java.lang.String");
-        assert_eq!(class_full_name(&j("99999999999999999999")), "java.math.BigInteger");
+        assert_eq!(
+            class_full_name(&j("99999999999999999999")),
+            "java.math.BigInteger"
+        );
     }
 }

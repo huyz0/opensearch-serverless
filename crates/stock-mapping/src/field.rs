@@ -23,6 +23,9 @@ pub(crate) enum Slot {
     CopyTo,
 }
 
+/// A type's `build` check over the field's simple name and values.
+pub(crate) type BuildCheck = fn(&IndexContext, &str, &[Val]) -> Result<()>;
+
 /// A field type's builder: its parameters, in `getParameters()` order.
 pub(crate) struct TypeDef {
     /// The content type, `keyword` and so on.
@@ -32,7 +35,7 @@ pub(crate) struct TypeDef {
     /// Its own write order (`TextFieldMapper.doXContentBody`), if any.
     pub order: Option<&'static [Slot]>,
     /// The checks its `build` makes, given its full name and values.
-    pub build: Option<fn(&IndexContext, &str, &[Val]) -> Result<()>>,
+    pub build: Option<BuildCheck>,
     /// The field mappers it adds beside itself (a text field's prefix and
     /// phrase fields), which the total-fields limit counts.
     pub extra_fields: fn(&[Val]) -> usize,
@@ -63,7 +66,15 @@ impl std::fmt::Debug for TypeDef {
 
 /// `ParametrizedFieldMapper.Builder.DEPRECATED_PARAMS`: parameters dropped
 /// without effect from a type that does not declare them.
-const DEPRECATED_PARAMS: &[&str] = &["store", "meta", "boost", "index", "doc_values", "index_options", "similarity"];
+const DEPRECATED_PARAMS: &[&str] = &[
+    "store",
+    "meta",
+    "boost",
+    "index",
+    "doc_values",
+    "index_options",
+    "similarity",
+];
 
 /// Joins a parent path and a name as `ContentPath.pathAsText` does.
 pub(crate) fn join(path: &str, name: &str) -> String {
@@ -290,7 +301,12 @@ fn put_multi(multi: &mut Vec<Field>, sub: Field) {
 
 /// `TypeParsers.parseMultiField`: the multi-fields of the field `name`
 /// (whose path is `full`).
-fn parse_multi_fields(ctx: &IndexContext, name: &str, full: &str, node: &Json) -> Result<Vec<Field>> {
+fn parse_multi_fields(
+    ctx: &IndexContext,
+    name: &str,
+    full: &str,
+    node: &Json,
+) -> Result<Vec<Field>> {
     let entries = match node {
         Json::Arr(items) if items.is_empty() => return Ok(Vec::new()),
         Json::Obj(entries) => entries,
@@ -316,11 +332,15 @@ fn parse_multi_fields(ctx: &IndexContext, name: &str, full: &str, node: &Json) -
         };
         let mut members = members.clone();
         let Some(type_node) = node::take(&mut members, "type") else {
-            return Err(Failure::parsing(format!("no type specified for property [{sub}]")));
+            return Err(Failure::parsing(format!(
+                "no type specified for property [{sub}]"
+            )));
         };
         let type_name = node::text(&type_node);
         if matches!(type_name.as_str(), "object" | "nested" | "alias") {
-            return Err(Failure::parsing(format!("Type [{type_name}] cannot be used in multi field")));
+            return Err(Failure::parsing(format!(
+                "Type [{type_name}] cannot be used in multi field"
+            )));
         }
         let ty = types::leaf(&type_name)?;
         fields.push(Field::parse(ctx, ty, &type_name, sub, full, members)?);
