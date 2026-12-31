@@ -167,6 +167,8 @@ mod ism_node_actions;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod serverless_clusters_aliases;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
+mod serverless_clusters_arrive;
+#[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod serverless_clusters_async;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod serverless_clusters_continue;

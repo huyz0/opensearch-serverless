@@ -177,3 +177,52 @@ fn the_place_check_is_asked_before_every_create_whatever_check_it_asks() {
             .unwrap();
     }
 }
+
+/// A place check that refuses `moving-` names, except a copy arriving in
+/// a move.
+struct MovingHere;
+
+impl oss_meta::CreateCheck for MovingHere {
+    fn check(&self, name: &str) -> Result<(), MetaError> {
+        if name.starts_with("moving-") {
+            return Err(MetaError::Refused {
+                status: 503,
+                kind: "serverless_slot_unavailable_exception",
+                reason: format!("[{name}] moves"),
+            });
+        }
+        Ok(())
+    }
+
+    fn check_arriving(&self, _name: &str) -> Result<(), MetaError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn only_a_copy_arriving_in_a_move_is_created_in_a_slot_that_moves_here() {
+    for b in all() {
+        let d = b
+            .descriptors(DeleteMode::Tombstone)
+            .place_creates_with(Arc::new(MovingHere));
+        let mut buf = vec![0u8; 4096];
+        let any = ReleaseOnly(std::sync::atomic::AtomicUsize::new(0));
+        let record = IndexRecord::new("moving-logs", "u", 1);
+        let refused = d.create_checked(&record, &any, NOW, &mut buf);
+        assert!(
+            matches!(refused, Err(MetaError::Refused { status: 503, .. })),
+            "{refused:?}"
+        );
+        assert!(d.check_place("moving-logs").is_err());
+        assert!(d.check_place_arriving("moving-logs").is_ok());
+        // The create's own check is still asked: it refuses this one.
+        assert!(matches!(
+            d.create_arriving(&record, &any, NOW, &mut buf),
+            Err(MetaError::Refused { status: 409, .. })
+        ));
+        let release = HeldElsewhere;
+        d.create_arriving(&record, &release, NOW, &mut buf).unwrap();
+        assert!(d.check_create_arriving("moving-other").is_ok());
+        assert!(d.check_create("moving-other").is_err());
+    }
+}

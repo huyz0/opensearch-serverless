@@ -198,6 +198,11 @@ impl FollowCopy {
         &self.leader_base
     }
 
+    /// The leader's bucket, for a member.
+    pub(crate) fn leader_bucket(&self) -> Option<&str> {
+        self.leader_bucket.as_deref()
+    }
+
     /// The leader's registers, read only.
     pub(crate) fn leader_state(&self) -> &dyn StateStore {
         self.leader_state.as_ref()

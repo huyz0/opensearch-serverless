@@ -247,6 +247,27 @@ impl LiveClusters {
         }
     }
 
+    /// How `name`'s slot moves to this cluster, by the map as last read:
+    /// `None` when it does not (no map, a map that does not read, or a
+    /// slot whose target is not this cluster), else whether it is frozen.
+    pub(crate) fn arriving(&self, name: &str) -> Option<bool> {
+        if is_local(name) || !self.answered.load(Ordering::Acquire) {
+            return None;
+        }
+        match &self
+            .seen
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .held
+        {
+            Held::Map(mapped) => {
+                let placed = mapped.map().place_name(name);
+                (placed.target == Some(mapped.this())).then_some(placed.frozen)
+            }
+            Held::None | Held::Unread(_) => None,
+        }
+    }
+
     /// The requests a node sends to other clusters at once.
     pub(crate) fn max_forwards(&self) -> usize {
         self.max_forwards.load(Ordering::Relaxed).max(1)
@@ -358,6 +379,15 @@ impl CreateCheck for SlotCheck {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
         self.live.may_create(name, now_ms)
+    }
+
+    /// A copy arriving in a move is created in a slot whose target is this
+    /// cluster, frozen or not; any other name as [`CreateCheck::check`] says.
+    fn check_arriving(&self, name: &str) -> Result<(), MetaError> {
+        if self.live.arriving(name).is_some() {
+            return Ok(());
+        }
+        self.check(name)
     }
 }
 
