@@ -166,3 +166,7 @@ pub trait ShardOpener: Send + Sync {
         Ok(None)
     }
 }
+
+#[cfg(test)]
+#[path = "contract_tests.rs"]
+mod tests;
