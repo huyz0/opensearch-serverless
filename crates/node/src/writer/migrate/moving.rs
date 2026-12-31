@@ -123,7 +123,8 @@ impl super::super::WriterRole {
         // ALLOC: one key a seal.
         let key = (index.uuid.clone(), shard);
         // A lift waits for a publish in flight, which could mark the slot
-        // sealed after the lift cleared it.
+        // sealed after the lift cleared it. Where the gate is node-wide,
+        // publishes wait behind the lift's few head and manifest requests.
         let _gate = (!sealed).then(|| publishing.gate(&key, &index.name));
         for _ in 0..SEAL_TRIES {
             let (mut held, quiet) = super::super::pipelined::quiet_slot(&slot);

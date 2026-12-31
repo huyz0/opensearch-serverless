@@ -414,5 +414,8 @@ fn a_seal_landing_after_the_holder_opened_refuses_its_next_writes() {
     let (status, text) = send(&a, "POST", &format!("{seal}&lift=true"), None);
     assert_eq!(status, 200, "{text}");
     let (status, text) = send(&a, "GET", "/tenant-42_x/_doc/2", None);
-    assert_eq!(status, 200, "the write acknowledged before the seal: {text}");
+    assert_eq!(
+        status, 200,
+        "the write acknowledged before the seal: {text}"
+    );
 }
