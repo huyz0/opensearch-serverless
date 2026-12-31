@@ -1,5 +1,7 @@
 //! The opener's half of a slot move's seal: the head swap, by the process
-//! that holds the shard.
+//! that holds the shard, or for a bucket's member the swap of its entry in
+//! the bucket's manifest, then a read of the bucket's head to make sure no
+//! take read the manifest before it.
 
 use oss_cluster::heads::Sealing;
 
@@ -13,14 +15,28 @@ impl HeadOpener {
         term: i64,
         sealed: bool,
     ) -> Result<Sealing, String> {
-        self.heads
-            .seal(
-                (index, shard),
-                (&self.node_id, &self.ephemeral_id),
-                term,
-                uuid,
-                sealed,
-            )
-            .map_err(|e| e.to_string())
+        let owner = (self.node_id.as_str(), self.ephemeral_id.as_str());
+        let outcome = self
+            .heads
+            .seal((index, shard), owner, term, uuid, sealed)
+            .map_err(|e| e.to_string())?;
+        let Sealing::Bucketed { bucket } = &outcome else {
+            return Ok(outcome);
+        };
+        let Some(members) = &self.member_commit else {
+            return Ok(outcome);
+        };
+        members.seal(bucket, uuid, sealed)?;
+        // A take of the bucket between the head read and the manifest swap
+        // may have read the manifest unsealed: the head says whether one did.
+        let holds = self
+            .heads
+            .holds((index, shard), owner, term, uuid)
+            .map_err(|e| e.to_string())?;
+        Ok(if holds {
+            Sealing::Done
+        } else {
+            Sealing::NotOwned
+        })
     }
 }

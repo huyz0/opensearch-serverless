@@ -34,6 +34,7 @@ impl super::BucketMember {
             index_name: index_name.to_owned(),
             version,
             commit,
+            sealed: false,
         })
     }
 
@@ -48,7 +49,18 @@ impl super::BucketMember {
             index_name: self.index_name.clone(),
             version: self.version.saturating_add(1),
             commit: Some(commit),
+            sealed: self.sealed,
         })
+    }
+
+    /// This member sealed (or its seal lifted), at the same version: a seal
+    /// lands no commit.
+    #[must_use]
+    pub fn with_sealed(&self, sealed: bool) -> Self {
+        Self {
+            sealed,
+            ..self.clone()
+        }
     }
 }
 
@@ -105,6 +117,12 @@ impl BucketManifest {
     #[must_use]
     pub fn member(&self, index_uuid: &str) -> Option<&super::BucketMember> {
         self.members.get(index_uuid)
+    }
+
+    /// Whether any member is sealed, so the manifest is written as JSON.
+    #[must_use]
+    pub fn any_sealed(&self) -> bool {
+        self.members.values().any(|m| m.sealed)
     }
 
     /// Every member by uuid, in uuid order.
@@ -171,8 +189,8 @@ impl BucketManifest {
     }
 
     /// Writes the JSON encoding: `bucket`, `term`, then `members` by uuid,
-    /// each with `index`, `version` when positive and `commit` when there is
-    /// one.
+    /// each with `index`, `version` when positive, `commit` when there is
+    /// one and `serverless_sealed` when sealed.
     ///
     /// # Errors
     ///
@@ -210,6 +228,9 @@ impl BucketManifest {
                 CommitManifest::parse(commit)?;
                 out.extend_from_slice(b",\"commit\":");
                 out.extend_from_slice(commit);
+            }
+            if member.sealed {
+                out.extend_from_slice(b",\"serverless_sealed\":true");
             }
             out.push(b'}');
         }

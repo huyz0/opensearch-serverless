@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use oss_format::CommitManifest;
+use oss_format::{BucketMember, CommitManifest};
 
 use super::{BucketError, BucketRead, BucketStore};
 
@@ -41,6 +41,9 @@ pub enum MemberOutcome {
     /// The member's entry is at another version (`Some`), or it is not a
     /// member (`None`).
     Conflict(Option<u64>),
+    /// The member is sealed for a move: its commit did not land, whatever
+    /// version it read.
+    Sealed,
 }
 
 /// One member's latest commit.
@@ -106,6 +109,27 @@ impl BucketCommits {
             .slot(bucket)
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// One member's entry: its latest commit, version and seal.
+    ///
+    /// # Errors
+    ///
+    /// [`BucketError::NoBucket`] or [`BucketError::NotAMember`], and the
+    /// store's and the manifest's failures.
+    pub fn member(&self, bucket: &str, index_uuid: &str) -> Result<BucketMember, BucketError> {
+        let entry =
+            self.store
+                .read_member(bucket, index_uuid)?
+                .ok_or_else(|| BucketError::NoBucket {
+                    // ALLOC: one id in an error.
+                    bucket: bucket.to_owned(),
+                })?;
+        entry.member.ok_or_else(|| BucketError::NotAMember {
+            // ALLOC: two ids in an error.
+            bucket: bucket.to_owned(),
+            uuid: index_uuid.to_owned(),
+        })
     }
 
     /// One member's latest commit: `None` before its first.
@@ -183,6 +207,8 @@ impl BucketCommits {
                 let outcome = match next.member(uuid) {
                     // Moved out of the bucket: its own read says so, and its siblings still land.
                     None => MemberOutcome::Conflict(None),
+                    // A holder that lost the seal's race lands nothing after it.
+                    Some(member) if member.sealed => MemberOutcome::Sealed,
                     Some(member) if member.version != swap.expected_version => {
                         MemberOutcome::Conflict(Some(member.version))
                     }
@@ -217,6 +243,62 @@ impl BucketCommits {
                 return Ok(results);
             }
             from_cache = false;
+        }
+        Err(BucketError::Busy {
+            attempts: MAX_ATTEMPTS,
+        })
+    }
+
+    /// Seals member `index_uuid` of `bucket` for a move, or lifts its seal
+    /// (`sealed` false), at the version it is at: a read (or the manifest
+    /// this node last wrote) and, unless the entry says so already, one
+    /// swap. The caller publishes every write of the member it acknowledged
+    /// first, takes no write between that and this, and checks afterwards
+    /// that it still holds the bucket's head at the term it sealed under.
+    ///
+    /// # Errors
+    ///
+    /// [`BucketError::NoBucket`], [`BucketError::NotAMember`],
+    /// [`BucketError::Busy`] when the register kept moving, and the
+    /// store's failures.
+    pub fn seal(&self, bucket: &str, index_uuid: &str, sealed: bool) -> Result<(), BucketError> {
+        let slot = self.slot(bucket);
+        let mut cached = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut read = cached.take();
+        for _ in 0..MAX_ATTEMPTS {
+            let current = match read.take() {
+                Some(current) => current,
+                None => self
+                    .store
+                    .read(bucket)?
+                    .ok_or_else(|| BucketError::NoBucket {
+                        // ALLOC: one id in an error.
+                        bucket: bucket.to_owned(),
+                    })?,
+            };
+            let Some(member) = current.manifest.member(index_uuid) else {
+                return Err(BucketError::NotAMember {
+                    // ALLOC: two ids in an error.
+                    bucket: bucket.to_owned(),
+                    uuid: index_uuid.to_owned(),
+                });
+            };
+            if member.sealed == sealed {
+                *cached = Some(current);
+                return Ok(());
+            }
+            let entry = member.with_sealed(sealed);
+            // ALLOC: the manifest being edited: at most 1,024 commits, once an attempt.
+            let next = current.manifest.clone().with_member(index_uuid, entry)?;
+            self.writes.fetch_add(1, Ordering::Relaxed);
+            if let Some(swapped) = self.store.swap(&next, current.generation)? {
+                *cached = Some(BucketRead {
+                    manifest: next,
+                    generation: swapped.generation,
+                    stored_bytes: swapped.stored_bytes,
+                });
+                return Ok(());
+            }
         }
         Err(BucketError::Busy {
             attempts: MAX_ATTEMPTS,

@@ -33,7 +33,9 @@ mod taken;
 use super::takeover::Opening;
 use super::{ModuleLoader, Takeover, WriterRole, publish_age_of};
 pub use adopt::WARM_FETCH_MAX_BYTES;
-pub use contract::{HandOver, MemberCommitRead, OpenRefused, ShardOpener};
+pub use contract::{
+    HandOver, MemberCommitRead, MemberEntries, MemberRead, OpenRefused, ShardOpener,
+};
 pub(super) use locks::OpenLocks;
 
 /// Opens shards whose head this process wins and which hold no commit yet.
@@ -349,9 +351,11 @@ impl HeadOpener {
             shard,
         };
         // A member of a bucket has its commit in the bucket's manifest, and no register.
-        let member = match (record.bucket.as_deref(), &self.member_commit) {
-            (Some(bucket), Some(read)) => Some(read(bucket, &index.uuid)?),
-            _ => None,
+        let (member, member_sealed) = match (record.bucket.as_deref(), &self.member_commit) {
+            (Some(bucket), Some(read)) => {
+                read.read(bucket, &index.uuid).map(|(c, s)| (Some(c), s))?
+            }
+            _ => (None, false),
         };
         let bucketed = member.is_some();
         // The register as read once: its bytes and generation, for a logged
@@ -416,7 +420,7 @@ impl HeadOpener {
             gc_deletes: super::delete_retention::of(record.settings),
             context_aware: context_aware::of(record.settings),
             commit_bytes: 0,
-            sealed: head.sealed,
+            sealed: head.sealed || member_sealed,
         };
         // This node's own log, read for an earlier open, names the epochs it
         // had then; the node has written into later ones since, and a shard it

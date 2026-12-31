@@ -82,3 +82,25 @@ fn a_seal_is_set_by_its_owner_and_kept_by_takes_of_its_incarnation() {
     };
     assert!(!head.sealed);
 }
+
+#[test]
+fn holds_says_whether_the_head_still_names_this_process_at_the_term() {
+    let fleet = Fleet::new();
+    fleet.node().renew(&lease("n1")).unwrap();
+    let heads = heads(&fleet);
+    assert!(
+        !heads.holds(("logs", 0), ("n1", "en1"), 1, "u1").unwrap(),
+        "no head"
+    );
+    heads.acquire("logs", 0, "n1", "en1", Some("u1")).unwrap();
+    let before = fleet.total();
+    assert!(heads.holds(("logs", 0), ("n1", "en1"), 1, "u1").unwrap());
+    assert_eq!(fleet.total() - before, 1, "one read");
+    assert!(!heads.holds(("logs", 0), ("n1", "en1"), 2, "u1").unwrap());
+    assert!(!heads.holds(("logs", 0), ("n1", "en9"), 1, "u1").unwrap());
+    assert!(!heads.holds(("logs", 0), ("n1", "en1"), 1, "u2").unwrap());
+    // Taken by another process once the owner is gone.
+    fleet.clock.advance(TTL * 2);
+    heads.acquire("logs", 0, "n2", "en2", Some("u1")).unwrap();
+    assert!(!heads.holds(("logs", 0), ("n1", "en1"), 1, "u1").unwrap());
+}

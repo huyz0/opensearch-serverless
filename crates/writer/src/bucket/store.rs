@@ -37,6 +37,10 @@ pub enum ManifestWrite {
 
 impl ManifestWrite {
     fn encode(self, manifest: &BucketManifest) -> Result<Vec<u8>, FormatError> {
+        // A sealed member's seal is kept only in JSON.
+        if manifest.any_sealed() {
+            return manifest.encode();
+        }
         match self {
             Self::Json => manifest.encode(),
             Self::Compact(codec) => manifest.encode_compact(codec),

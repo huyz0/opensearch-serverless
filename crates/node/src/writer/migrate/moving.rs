@@ -129,8 +129,8 @@ impl super::super::WriterRole {
                     held.set_sealed(sealed);
                     Ok(())
                 }
-                Ok(oss_cluster::heads::Sealing::Bucketed) => Err(format!(
-                    "[{}][{shard}] is a bucket's member, whose seal is not built yet",
+                Ok(oss_cluster::heads::Sealing::Bucketed { .. }) => Err(format!(
+                    "[{}][{shard}] is a bucket's member and buckets are off here",
                     index.name
                 )
                 .into()),
