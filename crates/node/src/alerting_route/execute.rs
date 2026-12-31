@@ -313,6 +313,9 @@ impl AlertingService {
                     let reason = format!("Can't find monitor with id: {id}");
                     return Err(alerting(404, reason.clone(), status_cause(&reason)));
                 };
+                // A monitor stored before the map placed its indices in
+                // another serverless cluster is refused, never run here.
+                super::monitor::placed_inputs(req, &stored)?;
                 (stored, Some((id, entry.version)))
             }
         };
@@ -445,6 +448,7 @@ impl AlertingService {
         let raw = read_body(req, MAX_REQUEST_BYTES, "an execute is over its size bound")?;
         let body: Value =
             serde_json::from_slice(&raw).map_err(|e| bad(format!("invalid body: {e}")))?;
+        super::monitor::placed_inputs(req, &body)?;
         let checked = Checked::from_put(&body, now_millis(), self.min_interval_secs, false)
             .map_err(refused)?;
         self.execute_with(req, resp, Some(checked.stored), &body)

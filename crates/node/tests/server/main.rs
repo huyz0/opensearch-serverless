@@ -175,6 +175,8 @@ mod serverless_clusters_forward;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod serverless_clusters_lists;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
+mod serverless_clusters_monitors;
+#[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod serverless_clusters_refs;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod serverless_clusters_restore;
