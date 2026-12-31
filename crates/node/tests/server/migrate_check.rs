@@ -245,3 +245,47 @@ fn a_holder_counts_its_shard_and_refuses_what_it_cannot_count() {
     assert_eq!(ask("dst", "dst-uuid", 0, false), CountResponse::Counted(0));
     assert_eq!(ask("dst", "dst-uuid", 0, true), CountResponse::Counted(0));
 }
+
+#[test]
+fn a_holder_answers_a_count_over_the_wire_and_refuses_one_it_cannot_read() {
+    use oss_transport::frame::VariableHeader;
+    use oss_transport::server::{Handler, Request};
+    use oss_transport::stream::{Input, Output};
+    use oss_transport::version::WireVersion;
+
+    let handler = CountHandler::new(role());
+    let variable = VariableHeader::default();
+    let ask = |message: &[u8]| {
+        let request = Request {
+            action: "internal:migrate/count",
+            variable: &variable,
+            message,
+            version: WireVersion::SHELL,
+        };
+        let mut sink = Vec::new();
+        handler
+            .handle(&request, &mut Output::new(&mut sink, 1 << 16))
+            .map(|()| sink)
+    };
+    let mut message = Vec::new();
+    CountRequest {
+        parent: oss_transport::stream::TaskId::default(),
+        shard: ShardRef {
+            index_name: "dst".to_owned(),
+            index_uuid: "dst-uuid".to_owned(),
+            shard: 0,
+        },
+        open: false,
+    }
+    .write(&mut Output::new(&mut message, 1 << 16))
+    .expect("writes");
+    let answer = ask(&message).expect("answered");
+    let read = CountResponse::read(&mut Input::new(&answer)).expect("reads");
+    assert_eq!(read, CountResponse::Counted(0));
+    // Cut short: not a request.
+    let refused = ask(&message[..message.len() - 1]).expect_err("refused");
+    assert!(
+        format!("{refused:?}").contains("bad count request"),
+        "{refused:?}"
+    );
+}
