@@ -65,6 +65,42 @@ impl LeaderBucket {
 }
 
 impl FollowCopy {
+    /// Whether leader shard `(index, uuid, shard)` is sealed for a move to
+    /// another serverless cluster: a member's entry in its bucket's
+    /// manifest says so, or else the shard's head at `head_key` (the
+    /// caller's, as the leader's heads are keyed) does, for incarnation
+    /// `uuid`. A sealed shard lands no commit until its seal is lifted, so
+    /// a commit read after this answers `true` is the shard's last. One GET.
+    ///
+    /// # Errors
+    ///
+    /// The store failing, a register that does not parse, or a member's
+    /// manifest not of its bucket.
+    pub fn leader_sealed(
+        &self,
+        (_, uuid, shard): ShardAt<'_>,
+        head_key: &str,
+        buf: &mut [u8],
+    ) -> Result<bool, RestoreError> {
+        let Some(bucket) = self.leader_bucket() else {
+            let Some(read) = self.leader_state().read(head_key, buf)? else {
+                return Ok(false);
+            };
+            let head = oss_format::ShardHead::parse(buf.get(..read.len).unwrap_or_default())?;
+            return Ok(head.sealed && head.index_uuid.as_deref() == Some(uuid));
+        };
+        one_shard(shard)?;
+        let key = bucket_manifest_key(self.leader_base(), bucket)?;
+        let Some(read) = self.leader_state().read(&key, buf)? else {
+            return Ok(false);
+        };
+        let entry = parse_bucket_member(buf.get(..read.len).unwrap_or_default(), uuid)?;
+        match entry.member {
+            Some(member) if entry.bucket == bucket => Ok(member.sealed),
+            _ => Err(RestoreError::Unsupported(NOT_A_MEMBER)),
+        }
+    }
+
     /// [`Self::follow_shard_seen`], with the leader commit `given` as a
     /// read of it already found it, or read here when `None`.
     #[allow(clippy::too_many_arguments)]

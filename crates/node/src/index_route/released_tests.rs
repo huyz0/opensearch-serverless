@@ -96,6 +96,7 @@ fn a_released_index_keeps_javas_uuid_and_shards_and_is_created_write_blocked() {
         check: &check,
         dry: false,
         following: None,
+        arriving: false,
     };
     service
         .create_released(
@@ -144,6 +145,7 @@ fn a_release_asks_only_its_own_check_and_refuses_before_writing() {
         check: &check,
         dry: false,
         following: None,
+        arriving: false,
     };
     let refused = service
         .create_released(&mut scratch(), "other", asked(&[]), &released)
@@ -202,6 +204,7 @@ fn a_dry_release_refuses_what_the_create_refuses_and_writes_nothing() {
         check: &check,
         dry: true,
         following: None,
+        arriving: false,
     };
     service
         .create_released(&mut scratch(), "logs", asked(&[]), &dry)
@@ -246,6 +249,7 @@ fn an_ebs_only_node_releases_nothing() {
         check: &check,
         dry: false,
         following: None,
+        arriving: false,
     };
     let refused = service
         .create_released(&mut scratch(), "logs", asked(&[]), &released)
@@ -271,6 +275,7 @@ fn a_release_is_refused_where_the_place_check_refuses_even_dry() {
             check: &check,
             dry,
             following: None,
+            arriving: false,
         };
         let refused = service.create_released(&mut scratch(), "logs", asked(&[]), &released);
         assert_eq!(refused.unwrap_err().status(), 400, "dry {dry}");

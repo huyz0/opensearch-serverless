@@ -243,3 +243,65 @@ fn a_round_of_an_unchanged_shard_reads_only_the_leader_commit() {
         assert_eq!(spent[3], 0, "a round deletes nothing");
     }
 }
+
+// docs/specs/serverless-clusters AC-33: a move's land fences each follower
+// manifest by swapping it to its own bytes; a step that read the manifest
+// before the fence lands nothing.
+#[test]
+fn a_step_that_read_the_follower_before_a_fence_lands_nothing() {
+    let leader = Arc::new(Emulator::new(1 << 22, 1));
+    let follower = Arc::new(Emulator::new(1 << 22, 1));
+    publish(&leader, 3, &[("_0.cfs", b"compound")]);
+    let copy = FollowCopy::new(
+        Arc::clone(&leader) as Arc<dyn BlobStore>,
+        LEADER_BASE,
+        Arc::clone(&follower) as Arc<dyn BlobStore>,
+        BASE,
+    );
+    assert!(matches!(step(&copy), Followed::Landed { .. }));
+    publish(
+        &leader,
+        4,
+        &[("_0.cfs", b"compound"), ("_1.cfs", b"merged")],
+    );
+    let key = ShardRef {
+        index: "logs-copy",
+        uuid: "Fu1",
+        shard: 0,
+    }
+    .manifest_key(BASE)
+    .unwrap();
+    let before = {
+        let mut buf = vec![0u8; 1 << 16];
+        let read = follower.read_register(&key, &mut buf).unwrap().unwrap();
+        buf[..read.len].to_vec()
+    };
+    // The fence lands between the step's read of the follower and its swap.
+    let fence = || {
+        let mut buf = vec![0u8; 1 << 16];
+        let read = follower.read_register(&key, &mut buf).unwrap().unwrap();
+        follower
+            .swap_register(&key, read.generation, &buf[..read.len])
+            .unwrap();
+        true
+    };
+    let (mut read, mut write) = (vec![0u8; 1 << 12], vec![0u8; 1 << 12]);
+    let stepped = copy.follow_shard(
+        ("logs", "Lu1", 0),
+        ("logs-copy", "Fu1", 0),
+        &mut vec![0u8; 1 << 16],
+        &mut CopyBuffers {
+            read: &mut read,
+            write: &mut write,
+        },
+        &|| false,
+        &fence,
+    );
+    assert!(
+        matches!(stepped, Err(oss_meta::RestoreError::Conflict { .. })),
+        "{stepped:?}"
+    );
+    let mut buf = vec![0u8; 1 << 16];
+    let read = follower.read_register(&key, &mut buf).unwrap().unwrap();
+    assert_eq!(buf[..read.len], before[..], "the fenced manifest stands");
+}
