@@ -1,6 +1,6 @@
 //! A restore that reads a commit's large files in ranged parts, several at
-//! once: each file over [`PART`] lands in its directory's sized file, one GET
-//! a part, while the rest of each blob is read as one span, as
+//! once: each file over [`PART`] is held whole, one GET a part, and handed
+//! to its directory with `write_file`, while the rest of each blob is read as one span, as
 //! [`super::restore_value_as`] reads it. The node's [`ReadFanout`] bounds
 //! the reads in flight.
 
@@ -153,7 +153,7 @@ fn fanned(
             spans.push((blob, rest));
         }
     }
-    let tasks = plan(&mut parted, &spans);
+    let tasks = plan(&mut parted, &spans)?;
     run(store, &tasks, dir, buf, fanout)?;
     drop(tasks);
     for (file, _, _) in parted {
@@ -185,12 +185,17 @@ enum Task<'a> {
 fn plan<'a>(
     parted: &'a mut [(WholeFile, String, u64)],
     spans: &'a [(String, Vec<Member>)],
-) -> Vec<Task<'a>> {
+) -> Result<Vec<Task<'a>>, RestoreError> {
     // ALLOC: one task a part and one a span, bounded by the commit's files
     // and bytes.
     let mut tasks = Vec::new();
     for (file, blob, offset) in parted.iter_mut() {
-        let (name, bytes) = file.name_and_bytes_mut();
+        let (name, bytes) = file
+            .name_and_bytes_mut()
+            // ALLOC: error path; one message.
+            .ok_or_else(|| {
+                RestoreError::Directory("a restored file shared before it is full".to_owned())
+            })?;
         let mut start = *offset;
         for piece in bytes.chunks_mut(usize::try_from(PART).unwrap_or(usize::MAX)) {
             let len = u64::try_from(piece.len()).unwrap_or(u64::MAX);
@@ -206,7 +211,7 @@ fn plan<'a>(
     for (blob, members) in spans {
         tasks.push(Task::Span { blob, members });
     }
-    tasks
+    Ok(tasks)
 }
 
 /// Runs `tasks` on this thread and on as many helpers as `fanout` has free,

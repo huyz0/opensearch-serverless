@@ -37,14 +37,17 @@ impl WholeFile {
         }))
     }
 
-    /// The file's name and its bytes, to be written in place in any order.
-    /// The allocation is never shared before it is published, so the slice
-    /// is the whole file.
-    pub(super) fn name_and_bytes_mut(&mut self) -> (&str, &mut [u8]) {
-        (
-            &self.name,
-            Arc::get_mut(&mut self.bytes).unwrap_or_default(),
-        )
+    /// The file's name and its bytes, to be written in place in any order,
+    /// or `None` if the allocation were shared, which it never is before it
+    /// is published: a caller fails rather than publish bytes it could not
+    /// write.
+    pub(super) fn name_and_bytes_mut(&mut self) -> Option<(&str, &mut [u8])> {
+        Arc::get_mut(&mut self.bytes).map(|bytes| (self.name.as_str(), bytes))
+    }
+
+    /// The file's length.
+    pub(super) fn len(&self) -> usize {
+        self.bytes.len()
     }
 
     /// Hands the file to `dir`, readable with its bytes as they are.
@@ -87,7 +90,9 @@ impl Out {
             Out::Whole { file, at } => {
                 let start = *at;
                 let end = start.checked_add(b.len()).ok_or("a file past its length")?;
-                let (_, bytes) = file.name_and_bytes_mut();
+                let (_, bytes) = file
+                    .name_and_bytes_mut()
+                    .ok_or("a file shared before it is full")?;
                 bytes
                     .get_mut(start..end)
                     .ok_or("a file past its length")?
@@ -103,11 +108,14 @@ impl Out {
         match self {
             // ALLOC: error path; one message.
             Out::Stream(out) => out.close().map(|_| ()).map_err(|e| e.to_string()),
-            Out::Whole { mut file, at } => {
-                let (name, bytes) = file.name_and_bytes_mut();
-                if at != bytes.len() {
+            Out::Whole { file, at } => {
+                if at != file.len() {
                     // ALLOC: error path; one message.
-                    return Err(format!("{name}: {at} of {} bytes written", bytes.len()));
+                    return Err(format!(
+                        "{}: {at} of {} bytes written",
+                        file.name,
+                        file.len()
+                    ));
                 }
                 // ALLOC: error path; one message.
                 file.publish(dir).map_err(|e| e.to_string())

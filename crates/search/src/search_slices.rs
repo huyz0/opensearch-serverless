@@ -54,11 +54,11 @@ impl Drop for InFlight {
     }
 }
 
-/// The most collectors a search may hold, whatever the setting: each keeps
-/// a window of [`ScoreDoc`]s, and a search reserves one [`Hit`]'s bytes for
-/// every hit of its window, so the collectors' windows (and the reduce's
-/// copy of them) are covered by that reservation while they are no more
-/// than a hit is of a `ScoreDoc`.
+/// The most slices one aggregation pass may split into, whatever the
+/// setting: each slice holds its own copy of the pass's aggregation state
+/// until the reduce, so this fixed ceiling (a [`Hit`]'s size over a
+/// [`ScoreDoc`]'s, kept from when searches for hits split) bounds the
+/// copies one pass holds at once.
 fn memory_cap() -> usize {
     std::mem::size_of::<Hit>()
         .checked_div(std::mem::size_of::<ScoreDoc>())

@@ -13,7 +13,7 @@ A profile of the write path (callgrind over `Shard::index`, wall-clock benches u
 
 ## Decision
 
-Items 1 and 2 are internal speedups with the same output. Item 3 skips a check only for documents the shard itself builds: `Shard::index_routed` marks a write trusted exactly when `FastIngest::prepare` produced its documents, which is the only constructor of such documents; the complete path, replay and every other caller still validate, and debug builds validate everything. The differential test is `fast_documents_pass_the_schema_check_*` in `crates/shard-engine/tests/it/fast_trusted.rs`.
+Items 1 and 2 are internal speedups with the same output. Item 3 (withdrawn 2026-12-30, see above: every document is checked now, so its gain is given up; re-measure with the checked adds before relying on that figure) skipped a check only for documents the shard itself builds: `Shard::index_routed` marks a write trusted exactly when `FastIngest::prepare` produced its documents, which is the only constructor of such documents; the complete path, replay and every other caller still validate, and debug builds validate everything. The differential test is `fast_documents_pass_the_schema_check_*` in `crates/shard-engine/tests/it/fast_trusted.rs`.
 
 Item 4 adds `Target::dispatch`, whose default stays serial. The node's implementation applies the groups of a slice together (`crates/node/src/writer/fanout.rs`):
 

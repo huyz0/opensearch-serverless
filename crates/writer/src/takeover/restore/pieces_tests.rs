@@ -261,7 +261,7 @@ fn a_blob_shorter_than_a_part_fails_the_restore_and_publishes_nothing() {
 }
 
 #[test]
-fn a_directory_without_sized_files_reads_large_files_in_their_span() {
+fn a_directory_that_does_not_keep_files_in_memory_reads_large_files_in_their_span() {
     let (st, one, _, blobs) = world();
     // ALLOC: test data.
     let tmp = std::env::temp_dir().join(format!("pieces-{}", std::process::id()));

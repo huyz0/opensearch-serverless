@@ -1,6 +1,6 @@
 # Verified
 
-Emulator, 4 cores, release build, so every timing is provisional. Numbers from `crates/reader/tests/it/segment_slices.rs` (ignored runs `timings` and `under_load`, `SLICE_DOCS=1500000`: 1.5M documents in 150 segments).
+Emulator, 4 cores, release build, so every timing is provisional. Numbers from `crates/reader/tests/it/segment_slices.rs` (ignored runs `timings` and `under_load`, deleted with the feature on 2026-12-30; `SLICE_DOCS=1500000`: 1.5M documents in 150 segments).
 
 - AC-1: the existing reader and node search tests at the default; `a_search_takes_the_idle_cores_and_no_more` (setting 1 gives one slice).
 - AC-2: NOT-RUN: superseded 2026-12-30 (ADR 0173): searches for hits no longer split. `a_search_for_hits_is_one_collector_whatever_the_setting` in crates/reader/tests/it/segment_slices.rs checks that every setting answers as setting 1 does and that no search for hits splits.

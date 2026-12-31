@@ -28,25 +28,22 @@ pub const FANOUT_SHARDS: IntSetting = IntSetting::new(
 )
 .dynamic();
 
-/// `serverless.search.segment_slices`: the most collectors a long search of
-/// one shard hands its unsearched segments to. 1 searches the segments one
-/// after another on the search's own thread, as before. Above 1 a search
-/// that has run half a millisecond and has more than a millisecond and a
-/// half to go splits what is left across the cores the other searches leave
-/// idle (never more slices than that, nor more than a hit's reserved bytes
-/// cover). Dynamic; see docs/specs/search-segment-slices.
+/// `serverless.search.segment_slices`: the most slices an aggregation pass
+/// over one shard's segments splits into, on the cores the other searches
+/// leave idle, for aggregations whose slices merge exactly (ADR 0174). 1
+/// runs every pass on the search's own thread. A search for hits is never
+/// split, whatever the setting. Dynamic.
 pub const SEGMENT_SLICES: IntSetting = IntSetting::new(
     "serverless.search.segment_slices",
     1,
     1,
     32,
     Scope::Node,
-    "The most slices a long search of one shard hands its unsearched \
-     segments to, on cores the other searches leave idle. 1 searches the \
-     segments one after another; more shortens a search that has several \
-     milliseconds to go and uses more threads. A search holds one more \
-     result window per slice. The hits and the storage requests are the \
-     same.",
+    "The most slices an aggregation over one shard is split into, on cores \
+     the other searches leave idle, for aggregations whose partial results \
+     merge exactly. 1 runs it on the search's own thread; more shortens a \
+     large aggregation and uses more threads. Searches for hits are never \
+     split. The results and the storage requests are the same.",
 )
 .dynamic();
 
