@@ -1,0 +1,49 @@
+# Checks a pull request's title and description again when they are edited
+# (scripts/pr-text.sh and check-pr.py, which the `ci` job runs on each push): a session's edit
+# brings the tool's Claude Code footer back, and this removes it. Its own check
+# name (`pr text`), so a text edit never stands in for the code run's `ci`;
+# a failed one keeps the pull request out of the merge queue (.mergify.yml).
+# Mergify's batch drafts are skipped: Mergify edits their descriptions as a
+# batch moves, and they carry no text of anyone's.
+name: pr-text
+
+on:
+  pull_request:
+    types: [edited]
+
+concurrency:
+  group: pr-text-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  pr-text:
+    name: pr text
+    if: >-
+      github.event.pull_request.draft == false
+      && !(startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: pull request description and risk
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BODY: ${{ github.event.pull_request.body }}
+          TITLE: ${{ github.event.pull_request.title }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          git diff --name-only --no-renames "$BASE...$HEAD" > "$RUNNER_TEMP/changed.txt"
+          git diff --name-only --no-renames --diff-filter=A "$BASE...$HEAD" > "$RUNNER_TEMP/added.txt"
+          scripts/pr-text.sh "$RUNNER_TEMP/pr"
+          python3 scripts/check-pr.py --title "$RUNNER_TEMP/pr/title.txt" --body "$RUNNER_TEMP/pr/body.md" --labels "$LABELS" \
+            --changed "$RUNNER_TEMP/changed.txt" --added "$RUNNER_TEMP/added.txt"

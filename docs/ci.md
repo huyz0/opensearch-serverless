@@ -13,7 +13,7 @@ AI writes code faster than a shared, free CI can build it, so CI is designed aro
 1. **The local gate is the real CI.** `scripts/gate.sh` runs on every `git push` (pre-push hook) and before calling work done. GitHub confirms; it does not discover. Where the coverage tooling cannot build, `scripts/gate.sh --no-coverage` runs every step but the tests and coverage, which are the steps CI reaches last.
 2. **One job per PR push, the only required check (`ci`).** It skips inside its steps instead of fanning out into jobs. No matrix on PRs.
 3. **Path-aware.** `scripts/ci-changes.py` decides: docs, scripts and skills run only the tree checks (seconds, no build); a Rust change builds and tests the changed crates and their dependents; `Cargo.lock`, the toolchain, the root manifest, `.cargo/` or CI files run everything. An unrecognised path runs everything.
-4. **Cancel superseded runs; skip drafts.** A newer push to a PR, or a newer commit on main (which holds every earlier one) replaces the main run still waiting to start, never one that is running, so a burst of merges still ends in a finished run; the nightly is never cancelled. Label changes start no run, since the checks read no label. Description edits run in their own concurrency group and check only the PR text, so an edit never cancels the run checking the code. A text-only run fails closed: it waits for, then requires, a code run on the same commit that passed every step (`scripts/ci-code-run.py`), because both report the check name `ci` and a green 20-second run would otherwise cover a cancelled one.
+4. **Cancel superseded runs; skip drafts.** A newer push to a PR, or a newer commit on main (which holds every earlier one) replaces the main run still waiting to start, never one that is running, so a burst of merges still ends in a finished run; the nightly is never cancelled. Label changes and description edits start no `ci` run, since the code checks read neither. A description edit is checked by `pr-text.yml` (`scripts/pr-text.sh` and `check-pr.py`, the same check the `ci` job runs on each push) under its own check name, `pr text`, so it never cancels the run checking the code nor stands in for it; until 31 Dec an edit ran `ci` in a text-only mode that had to wait for the code run's verdict, and on a Mergify batch draft such a run would post its `ci` and `queue-ok` over the code run's.
 5. **The PR job stays under 10 minutes.** Mutation testing on a PR is budgeted: at most 40 of the diff's mutants, one shard chosen from the head commit (`scripts/mutants-plan.py`), within 7 minutes, in place on the tree the tests step built (`MUTANTS_IN_PLACE`). Test processes, and so each mutant's, run under `scripts/memcap-runner.sh` (a 3 GiB cap on writable memory, `MEMCAP_KIB`): a mutated loop bound that pushes into a Vec until memory is gone fails its own test instead of killing the runner ("The runner has received a shutdown signal"). A missed mutant fails; a mutant that only times out counts as caught (the tests did not pass) and running out of time only warns, after printing how many of the diff's mutants it tested (`mutants: tested N of M`). A large change runs `scripts/mutants.sh` (every mutant in the diff) locally and names the result in the PR's Evidence; the nightly sweep tests everything. A test that takes over a second goes to the slow tier: mark it `#[ignore = "slow"]` and `scripts/slow-tests.sh` runs it nightly (it reads the exact test names from the tree and runs only those, so a hand-run test in the same binary stays out; a file holding a slow test may hold no other ignored one, since a measurement or a test needing a Java node is run by hand).
 6. **Nightly on main, at most 4 parallel jobs:** coverage at 95% (`scripts/coverage-lane.sh`: every test runs with no stop at the first failure, then a report always follows, so a failing test still leaves a number; the lane fails under 95% workspace lines or when a crate is more than half a point under its floor in `scripts/coverage-floors.tsv`, which only rises, through `scripts/coverage-floors.py --raise`; the lcov is kept 7 days as an artifact; `coverage.yml` runs the same lane on main twice more a day, because from 25 to 30 Dec the lane died before reporting and lines slid from 95.25% to 94.16% unseen; the merge queue measures no coverage, since an instrumented build misses every cache entry and its tests need a quarter of the threads), one 336th-slice of the mutation sweep per lane, dealt round-robin so each slice mixes cheap and costly crates, eight lanes a night run four at a time, so every mutant is tested every 42 nights (the workspace has about 35,000; a lane tests about 120 in its 2 h, so a 160th-slice of 228 left its second half untested every night; a seven-night cycle would need about 40 lanes, five times the runner hours), the slow tier, arm64 clippy, and 10 minutes per chunkjson fuzz target. Mutants run their tests under nextest where it is installed (`scripts/mutants.sh`; the nightly lanes install it): on `oss-node` a mutant's test step took 28 s instead of 46 s, with the same 4 missed and 5 caught on the same nine mutants; doctests are left to the PR's tests step. A lane's unmutated baseline retries a failing test twice (`MUTANTS_BASELINE=run`): one flaky test among the workspace's 7,700 left two of eight lanes with nothing tested on each of the nightlies of 30 Nov and 1 Dec; a mutant's own tests are not retried. A lane's missed mutants are listed in the `nightly: mutants` issue and do not fail it (the owner's choice, 28 Dec): the workspace had an estimated 2,000 gaps, so failing on them kept every night red; a tree that does not build, a failing baseline or any other error still fails the lane. Later: the Java differential suites. A red job opens or updates an issue titled `nightly: <job>`.
 7. **Cache written only by main and nightly** (`save-if` on main), so PR branches cannot evict it. The cache key also hashes the root `Cargo.toml`'s `[profile]` tables (`key:` in ci.yml), because the action's own key leaves them out: a `[profile]` change once hit the old cache exactly, rebuilt the engine crates in every run (tests step 9 minutes instead of 4) and never saved the new build. It hashes those tables only: hashing the whole root manifest made each new workspace crate a cold build of every dependency, since the action restores only within the same key (main's test build took 13.7 minutes cold against 6.7 to 9.6 warm, run 52285705710 against 52266301610 and 52254148984). `Cargo.lock` is committed and every build uses `--locked`; lucene-rust is pinned by commit.
@@ -84,49 +84,93 @@ Record the exact head and dirty changes (the commands print head/dirty state), b
 | `nightly.yml` | 03:17 UTC | coverage, mutants (8 lanes, four at a time, one 336th each, round-robin), slow tests, arm64 clippy, chunkjson fuzzing |
 | `docs-site.yml` | a PR or main push that changes docs, `AGENTS.md`, the skills, the site generator or a settings or boot-config file | generates the mdBook source and builds the site, so a change that breaks it fails its PR; the built site is kept 7 days as an artifact ([building the site](site/building.md)) |
 | `ci-report.yml` | Mondays | cost and queue report |
+| `pr-text.yml` | a PR description or title edit | removes the tool-appended Claude Code footer and checks the title, description and risk routing (`pr text`; a failed one keeps the PR out of the merge queue) |
 | `strip-comment-footer.yml` | a PR or issue comment, review or review comment posted or edited | removes the tool-appended Claude Code footer with its own token, as `ci.yml` does for PR bodies (`strip-pr-footer.py`, run from the default branch) |
 
 ## Merge queue
 
-`ci.yml` also runs on `merge_group`, the queue's merge of `main` and the queued
-pull requests, with the steps chosen by what the group changes against `main`
-(the PR-only steps, PR text, commit messages, torch worker and mutants, are
-skipped). The queue itself is a ruleset on `main` that requires `ci`;
-`scripts/merge-queue-setup.sh` creates it. Once it is on, a green PR is
-enqueued with auto-merge (`gh api -X PUT repos/zeroio/opensearch-serverless/pulls/N/ccr/auto_merge -f merge_method=squash`),
-not merged directly, and the squash commit takes the PR title and body.
+The queue is Mergify ([`.mergify.yml`](../.mergify.yml)), as in lucene-rust.
+A pull request enters it once its own `ci` run passed; Mergify then tests a
+batch of up to 8 queued pull requests through a draft pull request from a
+`mergify/merge-queue/*` branch (`main` plus one merge commit per pull
+request, those of the batches ahead first), at most two batches at once.
+`ci.yml` runs on that draft like on any pull request, with the pull-request-only
+steps skipped (PR text, commit messages, torch worker, mutants), and its
+`queue-ok` job, which exists only on a draft, is what the batch must pass. A
+passed batch lands as one squash commit per pull request, its title and body
+the commit message (passed explicitly, so GitHub adds no trailer). A failing
+batch is split until the culprit leaves the queue.
+
+- **Queue a pull request:** tick "Queue this pull request" in Mergify's comment
+  on it. From a session, `scripts/mergify-queue.sh <n>...` ticks it: an
+  `@mergifyio queue` comment written by a session arrives rewritten and Mergify
+  never sees it. A person may comment `@mergifyio queue`.
+- **A push to a queued pull request dequeues it;** after the push, queue it
+  again (the box reads "Requeue").
+- **No `labeled` or `edited` trigger on `ci`:** Mergify labels pull requests
+  as they enter and leave the queue, and a run per label would cancel the one
+  in flight and dequeue the pull request; it edits a draft's description as
+  the batch moves, and a run per edit would post `ci` and `queue-ok` over the
+  code run's. Description edits are checked by `pr-text.yml`, which skips
+  drafts.
+- **A replaced batch stops early:** when a pull request ahead fails or leaves,
+  Mergify closes the draft and deletes its branch; a draft run whose branch is
+  already gone when its job starts cancels itself. One already under way runs
+  to its end.
+- **The queue is the way in, not a lock:** the ruleset requires `ci`, but a
+  person with write access can still merge a green pull request by hand. Such
+  a commit's `main` run finds no batch that held it and runs everything.
+- **Budgets on a batch:** a budget that each pull request passes alone can fail
+  on the batch's combined change.
+- **Setup** (admin, once): the Mergify app has access to the repository, the
+  organisation is active on dashboard.mergify.com, and
+  `scripts/merge-queue-setup.sh` sets the ruleset on `main`: `ci` required,
+  the Mergify app exempt. `scripts/merge-queue-setup.sh --github` puts GitHub's
+  own queue back (its ruleset adds the `merge_queue` rule, and a pull request is
+  then enqueued with `gh api -X PUT repos/zeroio/opensearch-serverless/pulls/N/ccr/auto_merge -f merge_method=squash`);
+  `ci.yml` still serves its `merge_group` runs.
 
 ### No commit checked twice
 
 A pull request is checked on its branch, again in the queue, and once more on
 `main` after it lands. `scripts/ci-tested.py` removes the repeats:
 
-- **Queue run.** The pull request's last passed run recorded the `main` it was
-  merged with (a `tested on` notice). The queue run diffs that `main` against
-  its own parent and tests again only the crates that both the pull request
-  and those later `main` changes reach (`ci-changes.py --retest-after`). A
-  crate only the pull request reaches has the closure its own run tested; one
-  only `main` reaches was checked when that change went through the queue. The
-  tree checks always run. With no record, or a `main` that is not an ancestor
-  of the parent, every affected crate runs, as before.
-- **Main push.** The queue pushes the commit it checked, so a `main` push whose
-  commit passed a queue run builds the workspace's test binaries (main alone
-  writes the caches), runs fmt, clippy and rustdoc (builds the caches keep too)
-  and runs no test. A commit that reached `main` any other
-  way runs everything. Tests across the whole workspace still run nightly
-  under coverage.
+- **Queue run.** Each pull request's last passed run recorded the `main` it
+  was merged with (a `tested on` notice). For each pull request of the draft
+  (`ci-tested.py batch`), what moved under it is the `main` changes since that
+  record plus the other pull requests in the draft; the queue run tests again
+  only the crates that both the pull request and what moved under it reach,
+  for every pull request, and their union (`ci-changes.py --retest-each`). A
+  crate only one pull request reaches, with nothing under it moved, has the
+  closure that pull request's own run tested; one no pull request reaches is
+  as `main` had it, checked when its change went through the queue. The tree
+  checks always run. With no record for any one pull request, a record on a
+  `main` that is not an ancestor of the draft's parent, or a draft that is not
+  a chain of one merge per pull request on `main`, every affected crate runs.
+  GitHub's queue (`merge_group`) does the same with one pull request per entry
+  (`ci-tested.py parent`, `--retest-after`).
+- **Main push.** A batch run records the trees of its draft's merge commits (a
+  `queue trees` notice): the last is the tree it tested, and each earlier one
+  is `main` with the batch's first pull requests, the state Mergify's squash
+  commits pass through as they land one by one. A `main` push whose tree a
+  passed batch recorded (or, with GitHub's queue, whose commit a queue run
+  passed) builds the workspace's test binaries (main alone writes the caches),
+  runs fmt, clippy and rustdoc (builds the caches keep too) and runs no test.
+  The earlier trees were not tested apart from the rest of their batch, as
+  Mergify itself merges them on the batch's result; if a batch landed only in
+  part (a pull request dequeued between two squashes), `main` stays on such a
+  tree until the next batch lands on it. A commit that reached
+  `main` any other way runs everything. Tests across the whole workspace still
+  run nightly under coverage.
 
-Both rest on the queue's ruleset as `merge-queue-setup.sh` writes it: one pull
-request per queue entry, `ALLGREEN` grouping (every entry's run must pass, so
-the parent a queue run leans on was itself checked), squash merges. Switching
-to `HEADGREEN` or to entries holding several pull requests needs this logic
-revisited first.
+Both rest on every merged pull request having passed in a queue run that held
+it, which Mergify's `merge_conditions` (`queue-ok`) and GitHub's `ALLGREEN`
+grouping guarantee.
 
 ## Enforced by
 
 - `scripts/ci-changes.py --self-test` (in the tree-checks step) pins the path classification.
-- `scripts/ci-tested.py --self-test` pins how an earlier passed run is found: only a job whose last step passed, only a record for the same head, only a queue branch.
-- `scripts/ci-code-run.py --self-test` pins the text-only run's verdict: no code run, a cancelled one or a failed one fails; a passed one passes; one still going waits.
+- `scripts/ci-tested.py --self-test` pins how an earlier passed run is found: only a job whose last step passed, only a record for the same head, only a queue branch, only a Mergify draft branch of this repository, only a draft that is a chain of merges on `main`.
 - The workflows themselves; changing one runs everything, so a broken workflow shows at once.
 - Not mechanical: keeping the PR job under 10 minutes. Watch the weekly report.
 

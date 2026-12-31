@@ -4,6 +4,10 @@
   ci-changes.py FILE                       changed paths, one per line
   ci-changes.py FILE --retest-after DELTA  only what FILE's change needs
                                            again after DELTA's paths changed
+  ci-changes.py FILE --retest-each DIR     the same for each pull request of a
+                                           batch: DIR holds <n>.paths and
+                                           <n>.delta per pull request; the
+                                           answer is the union
   ci-changes.py --self-test                prove the classification on fixed examples
 
 Prints `key=value` lines (append them to $GITHUB_OUTPUT):
@@ -22,6 +26,9 @@ if both changes reach it (the intersection of the two affected sets): one
 only the pull request reaches has the closure that pull request run tested,
 and one only DELTA reaches has the closure the queue's parent was checked
 with.
+--retest-each is for a Mergify batch, several pull requests tested together:
+each one's DELTA also holds the other pull requests' paths, so a crate two of
+them reach is tested again, and the batch needs the union of the answers.
 Any path this script does not recognise answers "run everything", because a
 wrong skip costs more than a wasted run.
 
@@ -29,6 +36,7 @@ Cannot catch: a crate that reads a non-Rust file outside its directory and is
 not listed in READS below (the crate's tests then miss that file's change).
 """
 import json
+import os
 import re
 import subprocess
 import sys
@@ -37,7 +45,7 @@ from checklib import ROOT
 
 FULL = [r"^Cargo\.lock$", r"^Cargo\.toml$", r"^rust-toolchain\.toml$", r"^\.cargo/",
         r"^\.config/nextest\.toml$", r"^\.github/workflows/", r"^scripts/gate\.sh$", r"^scripts/coverage\.sh$"]
-TREE_ONLY = [r"\.md$", r"^docs/", r"^\.agents/", r"^\.claude/", r"^scripts/", r"^\.githooks/",
+TREE_ONLY = [r"\.md$", r"^\.mergify\.yml$", r"^docs/", r"^\.agents/", r"^\.claude/", r"^scripts/", r"^\.githooks/",
              r"^\.github/pull_request_template\.md$", r"^LICENSE$", r"^\.git(ignore|attributes)$", r"^CLAUDE\.md$"]
 CRATE = re.compile(r"^crates/([^/]+)/")
 # Files outside crates/ that a crate's tests read: a change to one is a change
@@ -109,6 +117,24 @@ def retest(paths, delta, by_dir, deps):
     return outputs(False, a & b)
 
 
+def retest_each(pairs, by_dir, deps):
+    """The union of retest() over (paths, delta) pairs, one per pull request."""
+    full, crates = False, set()
+    for paths, delta in pairs:
+        got = retest(paths, delta, by_dir, deps)
+        if got["full"] == "true":
+            full = True
+        crates.update(p for p in got["packages"].split() if p != "-p")
+    return outputs(full, set() if full else crates)
+
+
+def read_pairs(folder):
+    """(paths, delta) per `<n>.paths` file in `folder` and its `<n>.delta`."""
+    names = sorted(f[:-len(".paths")] for f in os.listdir(folder) if f.endswith(".paths"))
+    return [(read_paths(os.path.join(folder, n + ".paths")), read_paths(os.path.join(folder, n + ".delta")))
+            for n in names]
+
+
 def self_test():
     by_dir = {"types": "oss-types", "blob": "oss-blob", "reader": "oss-reader", "node": "oss-node"}
     deps = {"oss-types": set(), "oss-blob": {"oss-types"}, "oss-reader": {"oss-blob"}, "oss-node": {"oss-reader"}}
@@ -143,7 +169,24 @@ def self_test():
     ]
     bad += [f"{paths} after {delta} -> {got}, expected {want}" for paths, delta, want in retests
             if (got := retest(paths, delta, by_dir, deps)) != want]
-    total = len(cases) + len(retests)
+    reader, blob, types = "crates/reader/src/lib.rs", "crates/blob/src/lib.rs", "crates/types/src/lib.rs"
+    batches = [
+        # Two pull requests whose crates never meet, on an unchanged main.
+        ([([reader], [blob]), ([blob], [reader])],
+         {"full": "false", "rust": "true", "packages": "-p oss-node -p oss-reader"}),
+        # One pull request alone, nothing moved: nothing to test again.
+        ([([reader], [])], none),
+        # Only docs in the others: nothing either.
+        ([([reader], ["docs/ci.md"]), (["docs/ci.md"], [reader])], none),
+        # A full answer for any one is the batch's answer.
+        ([(["Cargo.lock"], ["Cargo.lock"]), ([reader], [blob])], {"full": "true", "rust": "true", "packages": ""}),
+        # The union of what each needs again.
+        ([([types], [blob]), ([reader], ["docs/ci.md"])],
+         {"full": "false", "rust": "true", "packages": "-p oss-blob -p oss-node -p oss-reader"}),
+    ]
+    bad += [f"batch {pairs} -> {got}, expected {want}" for pairs, want in batches
+            if (got := retest_each(pairs, by_dir, deps)) != want]
+    total = len(cases) + len(retests) + len(batches)
     print("\n".join(bad) if bad else f"ci-changes: self-test ok ({total} cases)")
     return 1 if bad else 0
 
@@ -161,6 +204,8 @@ def main():
     if "--retest-after" in sys.argv:
         delta = read_paths(sys.argv[sys.argv.index("--retest-after") + 1])
         result = retest(paths, delta, by_dir, deps)
+    elif "--retest-each" in sys.argv:
+        result = retest_each(read_pairs(sys.argv[sys.argv.index("--retest-each") + 1]), by_dir, deps)
     else:
         result = classify(paths, by_dir, deps)
     for k, v in result.items():
