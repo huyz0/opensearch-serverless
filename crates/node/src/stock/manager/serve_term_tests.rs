@@ -72,7 +72,13 @@ fn a_member_that_does_not_lead_tells_the_sender_to_retry() {
         committed: Arc::new(Committed::default()),
     };
     leading_with_nothing.mode.set(Unserved::Leading);
-    assert!(ask(&leading_with_nothing).is_err(), "no state applied yet");
+    let e = ask(&leading_with_nothing).unwrap_err();
+    assert_eq!(
+        e.kind,
+        Some(ExceptionKind::OpenSearch(NODE_CLOSED)),
+        "no state applied yet"
+    );
+    assert!(e.complete);
 }
 
 #[test]

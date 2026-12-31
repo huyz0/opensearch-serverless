@@ -142,6 +142,16 @@ def local_manager(port):
     return found and found["name"]
 
 
+def unserved(logs):
+    """The actions a member refused as not served, from its structured log."""
+    names = set()
+    for log in logs:
+        for line in Path(log).read_text().splitlines():
+            if "does not serve an action" in line:
+                names.add(json.loads(line).get("action"))
+    return names
+
+
 def read(port, path):
     try:
         return get(port, path)
@@ -259,6 +269,9 @@ def main():
         for text in ("stepped down", "could not lead"):
             if any(logged(log, text) for log in logs):
                 fail(f"a member logged that it {text}")
+        refused = unserved(logs) - {"indices:admin/create"}
+        if refused:
+            fail(f"the leader refused actions the run does not send on purpose: {sorted(refused)}")
         print("PASS")
     finally:
         for member in members:
