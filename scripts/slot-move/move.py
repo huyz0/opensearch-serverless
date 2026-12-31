@@ -415,8 +415,12 @@ class Move:
             # the flip.
             raise plan.Refused(f"{gone} were followed and are gone from [{source}]: "
                                "run again with --abort")
+        # A seal names the move's record, so the source's automatic retire
+        # deletes only the copies this move sealed (AC-40).
+        named = f"&move={q(self.record[1])}" if self.record else ""
         for name in indices:
-            self.ask(src, "POST", f"/_serverless/slot_moves/_seal?index={q(name)}", timeout=LONG)
+            self.ask(src, "POST", f"/_serverless/slot_moves/_seal?index={q(name)}{named}",
+                     timeout=LONG)
         for name in indices:
             self.ask(tgt, "POST", f"/_serverless/slot_moves/_land?index={q(name)}", timeout=LONG)
         say(f"sealed and landed {len(indices)} indices")

@@ -11,7 +11,9 @@
 //! an open move of another span or target is refused, so one cluster never
 //! has two moves of one slot open.
 
-use oss_doc::mapping::json::{Json, parse, write_str};
+#[path = "move_record_json.rs"]
+mod json;
+pub(super) use json::{open_json, parse_open};
 
 /// The most moves open at once from one cluster.
 pub(super) const MAX_OPEN: usize = 32;
@@ -19,6 +21,12 @@ pub(super) const MAX_OPEN: usize = 32;
 pub(super) const MAX_OPEN_BYTES: usize = 64 << 10;
 /// The most bytes of a run id.
 const MAX_RUN_BYTES: usize = 64;
+/// The format of an entry this build writes and reads. An entry of a later
+/// format is refused, not rewritten: a node would drop the fields it does
+/// not know.
+const FORMAT: u64 = 1;
+/// The most bytes of the names a retire left that an entry keeps.
+const MAX_LEFT_NAMES_BYTES: usize = 512;
 
 /// Where a move stands, each step following the one before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,6 +121,33 @@ pub(super) struct Entry {
     pub(super) flip_ms: Option<u64>,
     /// When the move ended.
     pub(super) ended_ms: Option<u64>,
+    /// How far the retire of the source's copies went.
+    pub(super) retire: Progress,
+}
+
+/// How far a retire of a move's copies went: its checkpoint.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Progress {
+    /// The catalog name the retire's pages go on after.
+    pub(super) cursor: Option<String>,
+    /// The copies retired.
+    pub(super) retired: u64,
+    /// The names left: not indices this move sealed.
+    pub(super) left: u64,
+    /// The first of them, up to [`MAX_LEFT_NAMES_BYTES`].
+    pub(super) left_names: Vec<String>,
+}
+
+impl Progress {
+    /// Counts `name` as left, kept by name while there is room.
+    pub(super) fn leave(&mut self, name: &str) {
+        self.left = self.left.saturating_add(1);
+        let held: usize = self.left_names.iter().map(String::len).sum();
+        if held.saturating_add(name.len()) <= MAX_LEFT_NAMES_BYTES {
+            // ALLOC: one name, within MAX_LEFT_NAMES_BYTES an entry.
+            self.left_names.push(name.to_owned());
+        }
+    }
 }
 
 impl Entry {
@@ -129,119 +164,6 @@ impl Entry {
     fn overlaps(&self, lo: u16, hi: u16) -> bool {
         self.lo <= hi && lo <= self.hi
     }
-
-    /// The entry as JSON.
-    pub(super) fn to_json(&self) -> String {
-        // ALLOC: one entry's text, under a kilobyte.
-        let mut out = String::with_capacity(256);
-        out.push_str("{\"id\":");
-        write_str(&mut out, &self.id());
-        for (key, value) in [("lo", u64::from(self.lo)), ("hi", u64::from(self.hi))] {
-            push_number(&mut out, key, Some(value));
-        }
-        for (key, value) in [
-            ("source", self.source.as_str()),
-            ("target", &self.target),
-            ("run", &self.run),
-            ("step", self.step.name()),
-        ] {
-            out.push(',');
-            write_str(&mut out, key);
-            out.push(':');
-            write_str(&mut out, value);
-        }
-        for (key, value) in [
-            ("start_epoch", Some(self.start_epoch)),
-            ("started_millis", Some(self.started_ms)),
-            ("frozen_millis", self.frozen_ms),
-            ("flip_epoch", self.flip_epoch),
-            ("flip_millis", self.flip_ms),
-            ("ended_millis", self.ended_ms),
-        ] {
-            push_number(&mut out, key, value);
-        }
-        out.push('}');
-        out
-    }
-
-    /// The entry `doc` holds.
-    fn of(doc: &Json) -> Result<Self, String> {
-        let text_of = |key: &str| match doc.get(key) {
-            Some(Json::Str(s)) => Ok(s.clone()),
-            // ALLOC: error path; one message.
-            _ => Err(format!("a slot move record has no [{key}]")),
-        };
-        let number = |key: &str| match doc.get(key) {
-            Some(Json::Num(n)) => n.parse::<u64>().ok(),
-            _ => None,
-        };
-        let slot = |key: &str| {
-            number(key)
-                .and_then(|n| u16::try_from(n).ok())
-                // ALLOC: error path; one message.
-                .ok_or_else(|| format!("a slot move record has no [{key}]"))
-        };
-        let step = text_of("step")?;
-        Ok(Self {
-            lo: slot("lo")?,
-            hi: slot("hi")?,
-            source: text_of("source")?,
-            target: text_of("target")?,
-            run: text_of("run")?,
-            step: Step::of(&step)
-                // ALLOC: error path; one message.
-                .ok_or_else(|| format!("a slot move record has an unknown step [{step}]"))?,
-            start_epoch: number("start_epoch").ok_or("a slot move record has no start epoch")?,
-            started_ms: number("started_millis").unwrap_or(0),
-            frozen_ms: number("frozen_millis"),
-            flip_epoch: number("flip_epoch"),
-            flip_ms: number("flip_millis"),
-            ended_ms: number("ended_millis"),
-        })
-    }
-
-    /// The entry `text` holds, as an ended move's register holds it.
-    pub(super) fn parse(text: &[u8]) -> Result<Self, String> {
-        let doc =
-            parse(text).map_err(|e| format!("a slot move record is not JSON: {}", e.reason))?;
-        Self::of(&doc)
-    }
-}
-
-fn push_number(out: &mut String, key: &str, value: Option<u64>) {
-    if let Some(value) = value {
-        out.push(',');
-        write_str(out, key);
-        out.push(':');
-        out.push_str(&value.to_string());
-    }
-}
-
-/// The moves open from this cluster, as the open register holds them.
-///
-/// # Errors
-///
-/// Text that is not an open register.
-pub(super) fn parse_open(text: &[u8]) -> Result<Vec<Entry>, String> {
-    let doc = parse(text).map_err(|e| format!("the open slot moves are not JSON: {}", e.reason))?;
-    let Some(Json::Arr(moves)) = doc.get("moves") else {
-        return Err("the open slot moves have no [moves]".to_owned());
-    };
-    moves.iter().map(Entry::of).collect()
-}
-
-/// The open register's text for `open`.
-pub(super) fn open_json(open: &[Entry]) -> String {
-    // ALLOC: one register's text, bounded by MAX_OPEN entries.
-    let mut out = String::from("{\"format\":1,\"moves\":[");
-    for (i, entry) in open.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        out.push_str(&entry.to_json());
-    }
-    out.push_str("]}");
-    out
 }
 
 /// Why a run's ask of a move is refused.
@@ -332,6 +254,7 @@ pub(super) fn take(
         flip_epoch: None,
         flip_ms: None,
         ended_ms: None,
+        retire: Progress::default(),
     });
     Ok((open.len().saturating_sub(1), true))
 }
@@ -382,6 +305,32 @@ pub(super) fn step(
         }
         entry.step = next;
     }
+    Ok(entry.clone())
+}
+
+/// Writes the retire `progress` of the open move `id`, driven by `run` and
+/// retiring: the entry as written.
+///
+/// # Errors
+///
+/// No such move, another run drives it, or it is not retiring.
+pub(super) fn checkpoint(
+    open: &mut [Entry],
+    id: &str,
+    run: &str,
+    progress: &Progress,
+) -> Result<Entry, Refusal> {
+    let entry = open
+        .iter_mut()
+        .find(|e| e.id() == id)
+        .ok_or(Refusal::NotOpen)?;
+    if entry.run != run {
+        return Err(Refusal::Taken(entry.run.clone()));
+    }
+    if entry.step != Step::Retiring {
+        return Err(Refusal::Order(entry.step, Step::Retiring));
+    }
+    progress.clone_into(&mut entry.retire);
     Ok(entry.clone())
 }
 

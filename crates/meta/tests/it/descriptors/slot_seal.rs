@@ -58,6 +58,18 @@ fn sealed_index(d: &DescriptorStore, name: &str) {
         .expect("sealed");
 }
 
+fn sealed_by(d: &DescriptorStore, name: &str, settings: &'static str) {
+    let mut buf = vec![0u8; 4096];
+    let mut read = vec![0u8; 4096];
+    d.create(&IndexRecord::new(name, "u", 1), NOW, &mut buf)
+        .unwrap();
+    let (mut record, at) = held(d, name, &mut read);
+    record.settings = settings.as_bytes();
+    d.update_slot_seal(&record, at.generation, &mut buf)
+        .unwrap()
+        .expect("sealed");
+}
+
 fn is_sealed_refusal<T: std::fmt::Debug>(r: &Result<T, MetaError>) -> bool {
     matches!(r, Err(MetaError::Refused { status: 503, kind, .. }) if *kind == SLOT_SEALED)
 }
@@ -334,5 +346,51 @@ fn a_retire_deletes_only_a_sealed_index_whatever_the_change_check_says() {
                     .is_none()
             );
         }
+    }
+}
+
+#[test]
+fn an_automatic_retire_deletes_only_what_its_own_move_sealed() {
+    for b in all() {
+        let d = b.descriptors(DeleteMode::Conditional);
+        sealed_index(&d, "plain");
+        sealed_by(
+            &d,
+            "mine",
+            r#"{"index.serverless.slot_sealed":"true","index.serverless.sealed_by_move":"0-9-b-3-17"}"#,
+        );
+        sealed_by(
+            &d,
+            "theirs",
+            r#"{"index.serverless.slot_sealed":"true","index.serverless.sealed_by_move":"0-9-c-2-11"}"#,
+        );
+        sealed_by(
+            &d,
+            "unsealed",
+            r#"{"index.serverless.sealed_by_move":"0-9-b-3-17"}"#,
+        );
+        let q = queue(&b.store);
+        let mut l = lifecycle(&d, &q, &NoHeads, &NO_PINS);
+        for kept in ["plain", "theirs", "unsealed"] {
+            let (refused, sent) = counted(b.meter(), || {
+                l.retire_sealed_by(kept, "0-9-b-3-17", NOW, |_, _| {})
+            });
+            assert!(
+                matches!(refused, Err(MetaError::Refused { status: 409, .. })),
+                "{kept}: {refused:?}"
+            );
+            assert!(sent.iter().all(|(op, _)| *op != Put), "{sent:?}");
+            assert!(d.get(kept, &mut vec![0u8; 4096]).unwrap().is_some());
+        }
+        let gone = l
+            .retire_sealed_by("mine", "0-9-b-3-17", NOW, |_, _| {})
+            .unwrap();
+        assert!(gone.is_some(), "{:?}", b.kind);
+        assert!(d.get("mine", &mut vec![0u8; 4096]).unwrap().is_none());
+        assert!(
+            l.retire_sealed_by("mine", "0-9-b-3-17", NOW, |_, _| {})
+                .unwrap()
+                .is_none()
+        );
     }
 }

@@ -17,6 +17,8 @@ mod moving;
 mod moving_ends;
 mod pause;
 mod retire;
+mod retire_job;
+mod retire_pass;
 pub(crate) mod settings;
 mod start;
 mod stop;
@@ -76,6 +78,8 @@ pub(crate) struct ReplicationService {
     first_copies: std::sync::Mutex<std::collections::BTreeSet<String>>,
     /// The slot map, which says which names move to this cluster.
     live: Arc<crate::settings::clusters_live::LiveClusters>,
+    /// The automatic retire of moved copies.
+    retire_job: Arc<retire_job::Job>,
 }
 
 fn refuse(status: u16, kind: &'static str, reason: impl Into<String>) -> RestError {
@@ -222,7 +226,9 @@ pub(crate) fn mount(
         stream: Arc::default(),
         first_copies: std::sync::Mutex::default(),
         live: Arc::clone(&config.live.clusters),
+        retire_job: Arc::default(),
     });
+    retire_job::start(&service);
     if service.enabled {
         stream::start(&service);
     }

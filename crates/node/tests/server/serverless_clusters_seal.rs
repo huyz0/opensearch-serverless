@@ -72,6 +72,10 @@ fn a_sealed_shard_takes_no_write_until_lifted_even_after_a_restart() {
     assert_eq!(status, 404, "{text}");
     let (status, text) = send(&a, "POST", &format!("{seal}&lift=maybe"), None);
     assert_eq!(status, 400, "{text}");
+    for bad in ["&move=a/b", "&move=", "&lift=true&move=m"] {
+        let (status, text) = send(&a, "POST", &format!("{seal}{bad}"), None);
+        assert_eq!(status, 400, "{bad}: {text}");
+    }
     let (status, text) = send(
         &a,
         "POST",
@@ -86,12 +90,17 @@ fn a_sealed_shard_takes_no_write_until_lifted_even_after_a_restart() {
         None,
     );
     assert_eq!(status, 400, "{text}");
-    // Sealed: both shards.
-    let (status, text) = send(&a, "POST", seal, None);
+    // Sealed: both shards, the seal naming its move, then sealed again
+    // naming none, which clears the move.
+    let (status, text) = send(&a, "POST", &format!("{seal}&move=0-5000-b-3-17"), None);
     assert_eq!(status, 200, "{text}");
     let answer = json(&text);
     assert_eq!(answer["shards"], 2, "{text}");
     assert_eq!(answer["failed"], 0, "{text}");
+    assert_eq!(sealed_by(&a), Some("0-5000-b-3-17".to_owned()));
+    let (status, text) = send(&a, "POST", seal, None);
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(sealed_by(&a), None);
     // Asked again, it writes nothing; a node's own writes elsewhere may
     // fall in a window, so the count is taken until one holds only it.
     let quiet = (0..20).any(|_| {
@@ -126,6 +135,15 @@ fn a_sealed_shard_takes_no_write_until_lifted_even_after_a_restart() {
     assert_eq!(status, 200, "{text}");
     let (status, text) = send(&a, "PUT", "/tenant-42_x/_doc/102", Some("{}"));
     assert_eq!(status, 201, "{text}");
+}
+
+/// The move `tenant-42_x`'s seal names, as its settings show it.
+fn sealed_by(a: &oss_node::boot::Node) -> Option<String> {
+    let (status, text) = send(a, "GET", "/tenant-42_x/_settings?flat_settings=true", None);
+    assert_eq!(status, 200, "{text}");
+    json(&text)["tenant-42_x"]["settings"]["index.serverless.sealed_by_move"]
+        .as_str()
+        .map(str::to_owned)
 }
 
 /// A node on `root` whose lease view refreshes fast, so two nodes see each

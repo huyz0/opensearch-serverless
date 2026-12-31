@@ -54,6 +54,7 @@ mod reclaim_intents;
 mod record_format;
 mod records;
 mod registry_rev;
+mod seal_move;
 mod shard_heads;
 mod shell_blobs;
 mod smile_fixtures;
