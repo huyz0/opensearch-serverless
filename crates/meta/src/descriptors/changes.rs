@@ -19,6 +19,16 @@ pub const SLOT_SEALED: &str = "serverless_slot_sealed";
 /// rather than counting a failure.
 pub const UNTIL_MOVED: &str = "retry once it moved";
 
+/// The refusal of a retire of `name`, whose record holds no slot seal.
+pub(crate) fn not_sealed(name: &str) -> MetaError {
+    MetaError::Refused {
+        status: 409,
+        kind: "serverless_slot_move_exception",
+        // ALLOC: error path; one message.
+        reason: format!("[{name}] is not sealed for a move, so it is not retired"),
+    }
+}
+
 /// What a change knows of the descriptor it replaces: the generation it
 /// read and whether that record holds the slot seal.
 #[derive(Clone, Copy, Debug)]

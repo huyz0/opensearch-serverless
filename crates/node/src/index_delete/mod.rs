@@ -409,6 +409,28 @@ impl DeleteService {
         Ok(deleted.is_some())
     }
 
+    /// Retires `index`, sealed for a move that ended at another cluster:
+    /// the one delete its seal lets pass, asked no change check. `false`
+    /// when there is no such index or a change to it won. The caller decides
+    /// the move ended and reserves [`DeleteService::remove_bytes`].
+    ///
+    /// # Errors
+    ///
+    /// 409 when the index is not sealed; [`MetaError`] from any step.
+    pub fn retire(&self, index: &str) -> Result<bool, MetaError> {
+        let now = || self.now();
+        let pause = |d: Duration| std::thread::sleep(d);
+        let retired = self
+            .lifecycle((&now, &pause), &self.pins, None)
+            .retire_index_with(index, None, self.now(), |id, shards| {
+                self.deleted(index, id, shards);
+            })?;
+        if let Some(done) = &retired {
+            self.leave_bucket(done);
+        }
+        Ok(retired.is_some())
+    }
+
     fn deleted(&self, index: &str, uuid: &str, shards: u32) {
         if let Some(writer) = self.writer.upgrade() {
             writer.deleted_index(index, uuid, shards);

@@ -7,6 +7,7 @@ decisions, this file the calls.
           --slots LO-HI --to B --remote ALIAS [--user USER:PASS]
           [--stop-before-flip] [--abort] [--wait-seconds 600]
           [--settle-seconds S]
+  move.py --cluster ... --slots LO-HI --to B --retire --from A
 
 Every cluster with an origin is named with `--cluster id=url`, its id as
 its `serverless.clusters.self`; a set that differs from the clusters'
@@ -55,7 +56,17 @@ every 2 s for up to `--wait-seconds`; any other refusal ends the run.
 frozen span is thawed first (so no flip can follow), then each copy the
 target's follows made is dropped, each index on the source is unsealed,
 and the span goes back to its owner.
+
+`--retire --from A`, once the span is the target's, retires A's sealed
+copies (AC-37): it pages through the names A holds in the span, skips
+names gone already, and asks A to retire each index. A answers 409 until
+`serverless.clusters.retire_hold_seconds` passed since the span's gained
+time, naming when: the run sleeps until then and asks again. Aliases,
+data streams and indices A holds unsealed are never retired: they are
+named at the end, and the run ends refused.
 """
+
+import re
 
 import argparse
 import base64
@@ -337,6 +348,49 @@ class Move:
             self.unseal(source, indices)
             self.write(plan.with_span(current, self.lo, self.hi, source), source)
 
+    def retire(self, source):
+        current = self.read()
+        where = plan.state(current, self.lo, self.hi)
+        if where != ("owned", self.to):
+            raise plan.Refused(f"slots {self.lo}-{self.hi} are not [{self.to}]'s alone: "
+                               f"{where}; retire once the move ended")
+        if source == self.to or source not in self.clusters:
+            raise plan.Refused(f"--from [{source}] is another --cluster than --to")
+        self.settle_once()
+        src = self.clusters[source]
+        left = []
+        for name, kind in self.names(source, current.epoch):
+            if kind == "gone":
+                continue
+            if kind != "index":
+                left.append(name)
+                continue
+            path = f"/_serverless/slot_moves/_retire?index={q(name)}"
+
+            def retired(path=path, name=name):
+                while True:
+                    status, answer = src.call("POST", path, timeout=LONG)
+                    reason = str(((answer or {}).get("error") or {}).get("reason") or "")
+                    held = re.search(r"retired from \[(\d+)\] ms", reason)
+                    if status != 409 or not held:
+                        break
+                    # The hold is waited out apart from --wait-seconds.
+                    wait = max(int(held.group(1)) / 1000 - time.time() + 1, 0)
+                    say(f"[{name}] is retired after the hold: {wait:.0f} s")
+                    time.sleep(wait)
+                if status == 200:
+                    return True, None
+                if status == 409 and "not sealed" in reason:
+                    left.append(name)
+                    return True, None
+                return None, (status, answer)
+            self.retry(f"[{source}] POST {path}", retired)
+            say(f"retired [{name}] on [{source}]")
+        if left:
+            raise plan.Refused(f"[{source}] keeps {sorted(left)}, which no move sealed: "
+                               "an administrator decides")
+        say(f"[{source}] holds no copy in slots {self.lo}-{self.hi}")
+
     def drop(self, indices):
         tgt = self.clusters[self.to]
         for name in indices:
@@ -371,6 +425,8 @@ def main(argv=None):
     p.add_argument("--stop-before-flip", action="store_true")
     p.add_argument("--wait-seconds", type=float, default=600)
     p.add_argument("--settle-seconds", type=float)
+    p.add_argument("--retire", action="store_true")
+    p.add_argument("--from", dest="source")
     args = p.parse_args(argv)
     clusters = {}
     for spec in args.cluster:
@@ -380,13 +436,18 @@ def main(argv=None):
         clusters[cid] = Cluster(cid, url, args.user)
     if args.to not in clusters:
         p.error(f"--to [{args.to}] is not a --cluster")
-    if not args.abort and not args.remote:
+    if args.retire and (args.abort or not args.source):
+        p.error("--retire takes --from, the cluster the slots moved from, and no --abort")
+    if not args.abort and not args.retire and not args.remote:
         p.error("--remote names the alias the target reads the source's store under")
     try:
         lo, hi = plan.span(args.slots)
         move = Move(clusters, lo, hi, args.to, args.remote, args.wait_seconds,
                     args.stop_before_flip, args.settle_seconds)
-        move.abort() if args.abort else move.run()
+        if args.retire:
+            move.retire(args.source)
+        else:
+            move.abort() if args.abort else move.run()
     except plan.Refused as e:
         print(f"refused: {e}", file=sys.stderr)
         return 1

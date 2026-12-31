@@ -14,6 +14,7 @@ mod mark;
 mod moving;
 mod moving_ends;
 mod pause;
+mod retire;
 pub(crate) mod settings;
 mod start;
 mod stop;
@@ -234,8 +235,15 @@ fn routes(router: Router, service: Arc<ReplicationService>) -> Result<Router, Ro
         Arc::clone(&service),
     );
     let (follow_move, land) = (Arc::clone(&service), Arc::clone(&service));
-    let (followed, drop) = (Arc::clone(&service), service);
+    let (followed, drop) = (Arc::clone(&service), Arc::clone(&service));
+    let retire = service;
     router
+        .route(
+            Method::Post,
+            "/_serverless/slot_moves/_retire",
+            &moving::PARAMS[..1],
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| retire.retire(req, resp),
+        )?
         .route(
             Method::Post,
             "/_serverless/slot_moves/_follow",

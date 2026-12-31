@@ -1,6 +1,7 @@
 //! `GET /_serverless/slot_moves/_names`: an administrator's page through
 //! the catalog names this cluster holds in slots its map moves to another
-//! cluster, the candidates a move resolves. A call makes one LIST of at
+//! cluster, or that cluster owns, the candidates a move resolves and,
+//! once it ended, retires. A call makes one LIST of at
 //! most [`MAX_LIST_KEYS`] catalog names and reads no descriptor; the names
 //! are placed by the map in memory. They are raw catalog names: indices,
 //! aliases, data streams, and names deleted but not yet swept alike, so
@@ -54,7 +55,7 @@ impl Names {
             Some(Err(why)) => return Err(unavailable(&why)),
             None => return Err(no_move(&target)),
         };
-        if !moves_to(&mapped, &target) {
+        if !moves_to(&mapped, &target) && !owns(&mapped, &target) {
             return Err(no_move(&target));
         }
         req.body().reserve(ANSWER_BYTES)?;
@@ -69,7 +70,7 @@ impl Names {
             })?;
         let moving = names
             .iter()
-            .filter(|name| moving_to(&mapped, name, &target) && in_span(&mapped, name, span));
+            .filter(|name| placed_at(&mapped, name, &target) && in_span(&mapped, name, span));
         // ALLOC: the answer, within ANSWER_BYTES reserved above.
         let mut out: Vec<u8> = Vec::with_capacity(64);
         write!(out, "{{\"epoch\":{},\"names\":[", mapped.map().epoch())?;
@@ -97,6 +98,26 @@ fn moves_to(mapped: &Mapped, target: &str) -> bool {
             .place(slot)
             .is_some_and(|at| at.owner == mapped.this() && at.target == Some(target))
     })
+}
+
+/// Whether `target`, another cluster, owns any slot in `mapped`.
+fn owns(mapped: &Mapped, target: &str) -> bool {
+    target != mapped.this()
+        && (0..oss_format::SLOTS).any(|slot| {
+            mapped
+                .map()
+                .place(slot)
+                .is_some_and(|at| at.owner == target)
+        })
+}
+
+/// Whether `name`, held here, moves to `target` or `target` owns its slot:
+/// a move's candidate, or once it ended a copy to retire.
+fn placed_at(mapped: &Mapped, name: &str, target: &str) -> bool {
+    if is_local(name) || target == mapped.this() {
+        return false;
+    }
+    moving_to(mapped, name, target) || mapped.map().place_name(name).owner == target
 }
 
 /// The slots `lo` to `hi` the caller asks about, every slot unless given.
@@ -218,5 +239,19 @@ mod tests {
         // Another cluster's moving slot, and the cluster's own names.
         assert!(!moving_to(&map, "globex_x", "a"));
         assert!(!moving_to(&map, ".plugins-ml-config", "b"));
+    }
+
+    #[test]
+    fn once_a_move_ended_the_names_held_in_the_targets_slots_are_listed() {
+        let map = mapped("5;_;0-5000=b@1;5001-8000=a;8001-16383=c>a");
+        assert!(!moves_to(&map, "b"));
+        assert!(owns(&map, "b") && owns(&map, "c"));
+        assert!(!owns(&map, "a"));
+        assert!(placed_at(&map, "tenant-42_x", "b"));
+        assert!(!placed_at(&map, "tenant-42_x", "c"));
+        assert!(!placed_at(&map, "tenant-42_x", "a"));
+        assert!(!placed_at(&map, ".plugins-ml-config", "b"));
+        // A slot moving here is not this cluster's to list.
+        assert!(placed_at(&map, "globex_x", "c"));
     }
 }
