@@ -14,11 +14,21 @@ The other half of the lookup cost was in lucene-rust: a segment's terms enum ans
 - Node `stock_shards`: `StockShards::merging` and `Recoveries::merging` pass it to every schema they open a copy with (`schema_in`), so primaries, recovered replicas, promoted and relocated copies all merge.
 - lucene-rust pinned to its main at 3fe3b7d9, which merged PR 1097 (`seekExact` on a segment's terms enum) beside PRs 1093, 1094 and 1096.
 
-A merge runs inside the refresh, under the copy's lock, as the hybrid writer's does; Java merges on its own threads. Bulks wait for it. Every refresh path merges: the scheduled refresh, a search's refresh past `index.refresh_interval`, a `?refresh` bulk, and refreshes on replicas, which merge their own segments as Java's replicas do.
+### Merges run without the copy's lock
+
+At first a merge ran inside the refresh, under the copy's lock, as the hybrid writer's does, and bulks waited for it. Java merges on its own threads (`ConcurrentMergeScheduler`). Now a stock copy's merge runs off the lock (design brief `/mnt/project-files/stock-mode/off-lock-merges-options.md`, option B, chosen by two independent reviews):
+
+- lucene-rust `IndexWriter::take_merge` / `TakenMerge::run` / `publish_merge` (lucene-rust PR 1110): take the merge holding the writer, run it without the writer, publish it holding the writer again. Deletes and doc-value updates the sources take meanwhile are carried onto the merged segment. Sweeps keep the merge's files. Rollback, `delete_all` and close cancel it.
+- `oss-shard-engine` `Shard::taking_merges`: the refresh only marks a merge due. `Shard::take_merge` picks it under the same gate and admission as a merge in place, and returns a `ShardMerge` that holds the gate's guard until it is published or discarded. `publish_merge` puts the segment in place; the next refresh commits it.
+- `oss-stock-engine`: a stock schema that merges always takes its merges. `LocalShard::merge_due`, `take_merge`, `publish_merge` (marks the copy dirty, so the next refresh commits with fresh checkpoints) and `cancel_merge`. A failed or refused merge does not fail the copy, as a failed merge in a refresh does not.
+- Node `stock_shards` `merge_runs.rs`: after each use of a copy's engine holding its lock (`Slot::with`, `with_group`, `with_primary`), a merge a refresh made due is taken and run on a thread of its own. The thread publishes it holding the copy (`lock_now`: it does not wait for a segment a bulk builds). The merge gate bounds the threads: a merge is only taken with a guard. One merge runs per copy at a time.
+- Shutting a copy, resetting it to its global checkpoint, starting a recovery over it, or dropping it first ends its merge, holding the copy. It aborts the run (the next write fails), waits for the run to end, cancels the merge in the writer, and deletes what the run wrote, before another writer on the directory could reuse the merged segment's name.
+
+Every refresh path makes a merge due: the scheduled refresh, a search's refresh past `index.refresh_interval`, a `?refresh` bulk, and refreshes on replicas, which merge their own segments as Java's replicas do.
 
 Known limits, left for follow-ups:
 
-- Merging off the copy's lock (a lucene-rust primitive that takes a merge out and publishes it later, as `take_flush` does for flushes) would stop bulks from waiting for a merge.
+- One merge per copy at a time; Java's scheduler can run several on one shard.
 - At the 64 MiB default cap a large shard still ends with many capped segments, so id lookups still grow with shard size, more slowly. Java's default cap is 5 GiB.
 - Soft-deleted documents are not retained by a merge (`index.soft_deletes.retention_lease` and its operation history are not ported for stock copies, as [stock-local-engine](../stock-local-engine/SPEC.md) records); a merge drops them as a hybrid shard's does, so peer recovery of operations below the safe commit relies on the translog.
 - Native vector indices (`faiss`) admit their own memory during a merge, outside the private pool before a writer gate is shared.
@@ -34,6 +44,10 @@ Not changed: any request, answer, translog or Lucene format; a copy's documents.
 - AC-2: a member with merging off builds no `StockMerging`; with it on, a copy merges by the node's settings unless its index's merge policy sets them in the applied state at that refresh, a `max_merged_segment` above the node's cap merging at the cap, and a policy of another index with the same name (another UUID) is ignored; the member's own gate grants one merge at a time and nothing past twice the cap, and a gate shared later is the one asked (`crates/node/src/stock/stock_shards/merging.rs` tests).
 - AC-5: a copy that merged reopens at its global checkpoint with exactly the operations at or below it (`crates/stock-engine/tests/engine_merging.rs`); a copy opened through `StockShards` with merging keeps at most 16 segments across 24 refreshes, 24 without (`a_copy_the_member_opens_merges_its_segments`).
 - AC-3: the node's stock tests pass (`cargo test -p oss-node --all-features --lib stock`).
+- AC-6: a stock shard takes the merge a refresh made due and merges nothing in the refresh itself; while the taken merge runs on another thread, the shard indexes, updates, deletes and refreshes; the publish carries the update and the delete, and the next refresh commits it; a cancelled merge fails at its first write and its discard leaves the directory as it was (`crates/stock-engine/tests/engine_merging.rs`).
+- AC-7: on a member, a merge taken after a refresh waits before it runs while the copy takes bulks and refreshes and nothing is merged; let go, it is published once and the next refresh commits fewer segments, every document live (`merge_runs_tests.rs`).
+- AC-8: shutting a copy, or resetting it to its global checkpoint, while its merge waits to run ends the merge: nothing is published, the shut leaves no file the merge wrote, and the reset copy merges again (`merge_runs_tests.rs`).
+- AC-9: on the rig, the data node bench at 1 shard (800,000 documents, 6 clients) with merges off the lock indexes at least as fast as with merges in the refresh, with the same binary pair, search p99 and peak memory recorded (`scripts/stock-rig/bench/datanode.py --binary`, provisional).
 - AC-4: on the rig, the data node bench at 1 shard (800,000 documents, 6 clients) indexes faster than main with the same binary pair, with search p99 and peak memory recorded (`scripts/stock-rig/bench/datanode.py --binary`, provisional).
 
 ## S3 request budget

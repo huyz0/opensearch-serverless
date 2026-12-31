@@ -25,9 +25,10 @@ pub struct Schema {
     /// The analyzers and normalizers the index defines, which its fields
     /// may name.
     pub analysis: Option<Arc<Registry>>,
-    /// How the shard merges its small segments after a refresh, and the
-    /// gate it asks first ([`Shard::with_merging_from`]); `None` never
-    /// merges.
+    /// How the shard merges its small segments, and the gate it asks
+    /// first ([`Shard::with_merging_from`]): the caller takes each merge a
+    /// refresh makes due ([`super::LocalShard::take_merge`]) and runs it
+    /// without the shard. `None` never merges.
     pub merging: Option<(MergeSource, Arc<dyn MergeGate>)>,
 }
 
@@ -97,7 +98,10 @@ impl Schema {
             shard = shard.with_analysis(Arc::clone(analysis));
         }
         if let Some((source, gate)) = &self.merging {
-            shard = shard.with_merging_from(Arc::clone(source), Arc::clone(gate));
+            // The node runs each merge without the copy's lock.
+            shard = shard
+                .with_merging_from(Arc::clone(source), Arc::clone(gate))
+                .taking_merges();
         }
         Ok(shard)
     }

@@ -77,6 +77,14 @@ pub(crate) struct Slot {
     pub(super) leases: super::lease_state::Leases,
     /// A segment a bulk builds with the copy's lock let go.
     pub(super) building: Arc<super::primary_bulk::Building>,
+    /// A merge run with the copy's lock let go.
+    pub(super) merges: Arc<super::merge_runs::Merges>,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.end_merge();
+    }
 }
 
 /// How a copy is opened.
@@ -164,6 +172,7 @@ impl Slot {
             upkeep: super::upkeep::Upkeep::default(),
             leases,
             building: Arc::default(),
+            merges: Arc::default(),
         })
     }
 
@@ -185,6 +194,7 @@ impl Slot {
             upkeep: super::upkeep::Upkeep::default(),
             leases: super::lease_state::Leases::default(),
             building: Arc::default(),
+            merges: Arc::default(),
         }
     }
 
@@ -205,6 +215,7 @@ impl Slot {
         if self.released {
             return Err("the copy was let go".to_owned());
         }
+        self.end_merge();
         self.cell = None;
         self.group = None;
         self.view = None;
@@ -294,9 +305,16 @@ impl Slot {
         self.with(|_| ()).is_some()
     }
 
-    /// Runs `f` over the open engine; `None` once the copy is shut, or
-    /// while it recovers.
+    /// Runs `f` over the open engine, then starts the merge it made due;
+    /// `None` once the copy is shut, or while it recovers.
     pub(super) fn with<T>(&mut self, f: impl FnOnce(&mut LocalShard<'_>) -> T) -> Option<T> {
+        let done = self.engine(f);
+        self.start_due_merge();
+        done
+    }
+
+    /// [`Self::with`], starting no merge.
+    pub(super) fn engine<T>(&mut self, f: impl FnOnce(&mut LocalShard<'_>) -> T) -> Option<T> {
         self.cell.as_mut().and_then(|cell| {
             cell.with_dependent_mut(|_, held| match held {
                 Held::Open(shard) => Some(f(shard)),
@@ -312,12 +330,14 @@ impl Slot {
         f: impl FnOnce(&mut LocalShard<'_>, Option<&mut super::primary_group::Group>) -> T,
     ) -> Option<T> {
         let group = self.group.as_mut();
-        self.cell.as_mut().and_then(|cell| {
+        let done = self.cell.as_mut().and_then(|cell| {
             cell.with_dependent_mut(|_, held| match held {
                 Held::Open(shard) => Some(f(shard, group)),
                 Held::Recovering(_) | Held::Gone => None,
             })
-        })
+        });
+        self.start_due_merge();
+        done
     }
 
     /// A primary opened here, leading its replication group over `state`.
@@ -347,12 +367,14 @@ impl Slot {
             return None;
         }
         let group = self.group.as_mut()?;
-        self.cell.as_mut().and_then(|cell| {
+        let done = self.cell.as_mut().and_then(|cell| {
             cell.with_dependent_mut(|_, held| match held {
                 Held::Open(shard) => Some(f(shard, group)),
                 Held::Recovering(_) | Held::Gone => None,
             })
-        })
+        });
+        self.start_due_merge();
+        done
     }
 
     /// Runs `f` over an open primary's directory, engine and replication
@@ -411,6 +433,7 @@ impl Slot {
             // ALLOC: one message a failed reset.
             .ok_or_else(|| "the copy is not open".to_owned())?
             .map_err(|e| e.to_string())?;
+        self.end_merge();
         let dir = self
             .cell
             .take()
@@ -448,10 +471,11 @@ impl Slot {
     /// this slot before finds it empty, and the directory is free.
     pub(super) fn shut(&mut self, flush: bool) -> Result<(), EngineError> {
         let flushed = if flush {
-            self.with(|s| s.flush(false)).unwrap_or(Ok(()))
+            self.engine(|s| s.flush(false)).unwrap_or(Ok(()))
         } else {
             Ok(())
         };
+        self.end_merge();
         self.cell = None;
         self.released = true;
         flushed
@@ -462,23 +486,5 @@ impl Slot {
         self.cell
             .as_ref()
             .map(|cell| Arc::clone(cell.borrow_owner()))
-    }
-
-    /// The bytes of the copy's files on disk, index and translog.
-    pub(super) fn bytes(&self) -> u64 {
-        fn walk(path: &Path) -> u64 {
-            let Ok(entries) = std::fs::read_dir(path) else {
-                return 0;
-            };
-            entries
-                .filter_map(Result::ok)
-                .map(|e| match e.metadata() {
-                    Ok(m) if m.is_dir() => walk(&e.path()),
-                    Ok(m) => m.len(),
-                    Err(_) => 0,
-                })
-                .fold(0, u64::saturating_add)
-        }
-        walk(&self.dir)
     }
 }

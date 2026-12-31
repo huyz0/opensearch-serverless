@@ -3,8 +3,14 @@
 //! shard, builds them with [`build_flush`] after letting it go, and hands
 //! the result back. Until then nothing may commit: the caller keeps
 //! refreshes, flushes and recoveries away from the shard meanwhile.
+//!
+//! Merges are taken the same way, after a refresh, but anything may use the
+//! shard while one runs: its publish only replaces segments, and the next
+//! refresh commits it.
 
-pub use oss_shard_engine::{BuiltFlush, FailedFlush, TakenFlush, build_flush};
+pub use oss_shard_engine::{
+    BuiltFlush, FailedFlush, RanShardMerge, ShardMerge, TakenFlush, build_flush,
+};
 
 use super::{EngineError, LocalShard};
 
@@ -67,5 +73,38 @@ impl LocalShard<'_> {
     /// that the caller waits for it before adding more.
     pub fn flush_stalled(&self) -> bool {
         self.shard.flush_stalled()
+    }
+
+    /// Whether a refresh committed since the last merge was taken, so one
+    /// may be due ([`Self::take_merge`]).
+    pub fn merge_due(&self) -> bool {
+        self.failure().is_none() && self.shard.merge_due()
+    }
+
+    /// The merge a full tier of small segments wants, when the node's gate
+    /// allows it, to run without the shard; `None` when none is due. A take
+    /// that fails is counted as a failed merge, not a failed shard: the
+    /// segments stay as they are.
+    pub fn take_merge(&mut self) -> Option<ShardMerge> {
+        if self.failure().is_some() {
+            return None;
+        }
+        self.shard.take_merge().ok().flatten()
+    }
+
+    /// Publishes a merge that ran; the next refresh commits it. A failed or
+    /// refused merge leaves the segments as they were and does not fail the
+    /// shard, as a merge failing in a refresh does not.
+    pub fn publish_merge(&mut self, ran: RanShardMerge) -> bool {
+        let published = self.shard.publish_merge(ran).unwrap_or(false);
+        if published {
+            self.dirty = true;
+        }
+        published
+    }
+
+    /// Gives up the merge in flight, whose result is then only discarded.
+    pub fn cancel_merge(&mut self) {
+        self.shard.cancel_merge();
     }
 }

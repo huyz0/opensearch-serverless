@@ -6,6 +6,7 @@ mod handoff;
 mod lease_state;
 mod lease_sync;
 mod lost;
+mod merge_runs;
 mod merging;
 mod on_disk;
 mod peers;
@@ -134,6 +135,8 @@ pub(crate) fn add_with_shard_actions(
 mod lease_sync_tests;
 #[cfg(test)]
 mod lease_tests;
+#[cfg(test)]
+mod merge_runs_tests;
 #[cfg(test)]
 mod over_client_tests;
 #[cfg(test)]

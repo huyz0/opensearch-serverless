@@ -1,5 +1,6 @@
-//! A stock shard merging its small segments after a refresh when its schema
-//! says how, and keeping every segment it flushed when it does not.
+//! A stock shard merging its small segments when its schema says how, each
+//! merge taken after a refresh, run without the shard and published back,
+//! and keeping every segment it flushed when it does not.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,6 +23,17 @@ impl MergeGate for Counting {
 }
 
 const REFRESHES: usize = 24;
+
+/// Runs the merge a refresh made due, as the node's merge thread does.
+fn merge_if_due(shard: &mut LocalShard<'_>, dir: &dyn lucene_store::Directory) {
+    if !shard.merge_due() {
+        return;
+    }
+    if let Some(merge) = shard.take_merge() {
+        let ran = merge.run(dir);
+        shard.publish_merge(ran);
+    }
+}
 
 fn schema(merging: Option<(MergeSource, Arc<dyn MergeGate>)>) -> Schema {
     Schema {
@@ -57,7 +69,10 @@ fn segments_after_refreshes(schema: Schema) -> usize {
             )
             .expect("indexed");
         shard.refresh().expect("refresh");
+        merge_if_due(&mut shard, &dir);
     }
+    // The last merge's segment is committed and searched.
+    shard.refresh().expect("refresh");
     for i in 0..REFRESHES {
         assert!(
             shard.get(&format!("d{i}"), false).expect("get").is_some(),
@@ -130,6 +145,7 @@ fn a_copy_that_merged_reopens_at_its_global_checkpoint_with_exactly_its_operatio
                 )
                 .expect("indexed");
             shard.refresh().expect("refresh");
+            merge_if_due(&mut shard, &dir);
         }
         // Sequence number REFRESHES: d0 again.
         shard
@@ -155,4 +171,122 @@ fn a_copy_that_merged_reopens_at_its_global_checkpoint_with_exactly_its_operatio
             "at {global}"
         );
     }
+}
+
+/// A refresh merges nothing itself; the merge taken after it runs while the
+/// shard takes writes and refreshes, and the next refresh commits it.
+#[test]
+fn writes_and_refreshes_go_on_while_a_taken_merge_runs() {
+    let settings = MergeSettings {
+        segments_per_tier: 2,
+        max_merge_at_once: 10,
+        max_merged_segment_bytes: 64 << 20,
+    };
+    let source: MergeSource = Arc::new(move || settings.clone());
+    let gate = Arc::new(Counting::default());
+    let (dir, disk) = (ByteBuffersDirectory::new(), Arc::new(MemDisk::new()));
+    let mut shard = LocalShard::create(
+        &dir,
+        disk as Arc<dyn TranslogDisk>,
+        schema(Some((source, Arc::clone(&gate) as Arc<dyn MergeGate>))),
+        1,
+        Box::new(|| 0),
+    )
+    .expect("creates");
+    let index = |shard: &mut LocalShard<'_>, i: usize| {
+        let body = format!(r#"{{"n":{i}}}"#);
+        shard
+            .index(
+                &format!("d{i}"),
+                body.as_bytes(),
+                None,
+                false,
+                &Expect::default(),
+            )
+            .expect("indexed");
+        shard.refresh().expect("refresh");
+    };
+    for i in 0..4 {
+        index(&mut shard, i);
+    }
+    assert!(shard.merge_due());
+    let segments = |shard: &LocalShard<'_>| {
+        shard
+            .shard()
+            .last_reader()
+            .expect("read")
+            .segment_readers()
+            .len()
+    };
+    assert_eq!(segments(&shard), 4, "a refresh merges nothing itself");
+    let merge = shard.take_merge().expect("a tier is full");
+    assert!(!shard.merge_due(), "one merge at a time");
+    assert!(shard.take_merge().is_none());
+    // While it runs: a new document, an update and a delete, refreshed.
+    index(&mut shard, 4);
+    index(&mut shard, 0);
+    shard
+        .delete("d1", None, &Expect::default())
+        .expect("deleted");
+    shard.refresh().expect("refresh");
+    let ran = std::thread::scope(|s| s.spawn(|| merge.run(&dir)).join().unwrap());
+    assert!(shard.publish_merge(ran));
+    shard.refresh().expect("the publish is committed");
+    assert!(segments(&shard) < 6);
+    for i in [0, 2, 3, 4] {
+        assert!(
+            shard.get(&format!("d{i}"), false).expect("get").is_some(),
+            "d{i}"
+        );
+    }
+    assert!(shard.get("d1", false).expect("get").is_none());
+    assert_eq!(shard.get("d0", false).expect("get").expect("d0").version, 2);
+}
+
+/// A cancelled merge's run is discarded: nothing is published and its
+/// files go.
+#[test]
+fn a_cancelled_merge_is_discarded() {
+    let settings = MergeSettings {
+        segments_per_tier: 2,
+        max_merge_at_once: 10,
+        max_merged_segment_bytes: 64 << 20,
+    };
+    let source: MergeSource = Arc::new(move || settings.clone());
+    let (dir, disk) = (ByteBuffersDirectory::new(), Arc::new(MemDisk::new()));
+    let mut shard = LocalShard::create(
+        &dir,
+        disk as Arc<dyn TranslogDisk>,
+        schema(Some((
+            source,
+            Arc::new(Counting::default()) as Arc<dyn MergeGate>,
+        ))),
+        1,
+        Box::new(|| 0),
+    )
+    .expect("creates");
+    for i in 0..4 {
+        let body = format!(r#"{{"n":{i}}}"#);
+        shard
+            .index(
+                &format!("d{i}"),
+                body.as_bytes(),
+                None,
+                false,
+                &Expect::default(),
+            )
+            .expect("indexed");
+        shard.refresh().expect("refresh");
+    }
+    let before = lucene_store::Directory::list_all(&dir).expect("list");
+    let merge = shard.take_merge().expect("due");
+    shard.cancel_merge();
+    let ran = merge.run(&dir);
+    assert!(ran.failed(), "a cancelled merge stops at its first write");
+    ran.discard(&dir);
+    assert_eq!(
+        lucene_store::Directory::list_all(&dir).expect("list"),
+        before
+    );
+    assert!(shard.take_merge().is_some(), "the sources merge again");
 }

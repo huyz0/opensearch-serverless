@@ -29,7 +29,7 @@ pub use open::Clock;
 pub use ops::Replicated;
 pub use oss_doc::fast::{Fast, FastPlan};
 pub use schema::Schema;
-pub use taken::{BuiltFlush, FailedFlush, TakenFlush, build_flush};
+pub use taken::{BuiltFlush, FailedFlush, RanShardMerge, ShardMerge, TakenFlush, build_flush};
 
 use crate::seqno::LocalCheckpointTracker;
 use crate::translog::Translog;

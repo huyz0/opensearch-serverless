@@ -139,6 +139,26 @@ impl OnDisk for StockShards {
     }
 }
 
+impl super::slot::Slot {
+    /// The bytes of the copy's files on disk, index and translog.
+    pub(super) fn bytes(&self) -> u64 {
+        fn walk(path: &Path) -> u64 {
+            let Ok(entries) = std::fs::read_dir(path) else {
+                return 0;
+            };
+            entries
+                .filter_map(Result::ok)
+                .map(|e| match e.metadata() {
+                    Ok(m) if m.is_dir() => walk(&e.path()),
+                    Ok(m) => m.len(),
+                    Err(_) => 0,
+                })
+                .fold(0, u64::saturating_add)
+        }
+        walk(self.dir())
+    }
+}
+
 #[cfg(test)]
 #[path = "on_disk_tests.rs"]
 mod tests;
