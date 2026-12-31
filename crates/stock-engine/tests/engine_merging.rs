@@ -37,6 +37,7 @@ fn merge_if_due(shard: &mut LocalShard<'_>, dir: &dyn lucene_store::Directory) {
 
 fn schema(merging: Option<(MergeSource, Arc<dyn MergeGate>)>) -> Schema {
     Schema {
+        takes_merges: merging.is_some(),
         merging,
         ..Schema::new(Arc::new(
             Mapping::from_stock(Some(r#"{"properties":{"n":{"type":"long"}}}"#), true)
@@ -230,9 +231,25 @@ fn writes_and_refreshes_go_on_while_a_taken_merge_runs() {
         .expect("deleted");
     shard.refresh().expect("refresh");
     let ran = std::thread::scope(|s| s.spawn(|| merge.run(&dir)).join().unwrap());
+    let before = segments(&shard);
     assert!(shard.publish_merge(ran).expect("publish"));
-    shard.refresh().expect("the publish is committed");
-    assert!(segments(&shard) < 6);
+    assert!(shard.merge_uncommitted());
+    shard.refresh().expect("refresh");
+    assert_eq!(
+        segments(&shard),
+        before,
+        "a refresh leaves the merge uncommitted"
+    );
+    // The next write commits it before it looks its id up.
+    shard
+        .index("d5", br#"{"n":5}"#, None, false, &Expect::default())
+        .expect("indexed");
+    assert!(!shard.merge_uncommitted());
+    let after = segments(&shard);
+    assert!(
+        after < before,
+        "the merge is committed: {before} then {after}"
+    );
     for i in [0, 2, 3, 4] {
         assert!(
             shard.get(&format!("d{i}"), false).expect("get").is_some(),
@@ -354,6 +371,11 @@ fn a_merge_the_gate_refused_is_taken_on_retry() {
         .expect("the gate allows it");
     let ran = merge.run(&dir);
     assert!(shard.publish_merge(ran).expect("publish"));
+    assert!(shard.merge_due(), "the next merge is due at once");
+    assert!(
+        shard.take_merge().expect("take").is_none(),
+        "the tier is fine"
+    );
     shard.retry_refused_merge();
     assert!(!shard.merge_due(), "nothing refused since");
 }

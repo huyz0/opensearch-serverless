@@ -320,14 +320,9 @@ impl StockShards {
                 held.refreshed
                     .is_none_or(|at| now.saturating_duration_since(at) >= every)
             });
-        // A merge published on a copy no longer written: nothing else
-        // commits it, so the upkeep does, as Java flushes an inactive
-        // shard once its merges end.
-        let merged = held.upkeep.last_write.is_none()
-            && held
-                .merges
-                .owed
-                .swap(false, std::sync::atomic::Ordering::Relaxed);
+        // A copy no longer written commits a merge published after its idle
+        // flush here, as Java flushes an inactive shard once its merges end.
+        let write_idle = held.upkeep.last_write.is_none();
         let check_sync = held
             .upkeep
             .sync_checked
@@ -339,6 +334,7 @@ impl StockShards {
             // A merge the node's gate refused is tried again each tick,
             // not at each bulk.
             s.retry_refused_merge();
+            let merged = write_idle && s.merge_uncommitted();
             if idle || merged || s.should_periodically_flush(knobs.flush_threshold) {
                 s.flush(false)?;
                 done.flushed = true;

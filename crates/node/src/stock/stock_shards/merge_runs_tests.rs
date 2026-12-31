@@ -1,5 +1,5 @@
 //! A copy's merges running without its lock: the copy takes writes and
-//! refreshes while one runs, publishes it, commits it on its next refresh,
+//! refreshes while one runs, publishes it, commits it at the next write,
 //! and ends one in flight before its engine is shut or reopened.
 
 use std::sync::Arc;
@@ -28,6 +28,7 @@ fn merging(name: &str) -> Member {
     member_with(name, state, |committed| {
         let on = MergeConfig {
             enabled: true,
+            stock_off_lock: true,
             ..MergeConfig::off()
         };
         super::StockMerging::of(&on, committed)
@@ -66,7 +67,7 @@ fn committed_segments(slot: &std::sync::Mutex<Slot>) -> usize {
 }
 
 #[test]
-fn bulks_and_refreshes_go_on_while_a_merge_runs_and_the_next_refresh_commits_it() {
+fn bulks_and_refreshes_go_on_while_a_merge_runs_and_the_next_write_commits_it() {
     let member = merging("stock-merge-runs");
     let slot = slot(&member);
     let (started, on_start) = sync_channel(0);
@@ -83,13 +84,16 @@ fn bulks_and_refreshes_go_on_while_a_merge_runs_and_the_next_refresh_commits_it(
     assert_eq!(committed_segments(&slot), 6, "nothing merged yet");
     go.send(()).unwrap();
     wait_idle(&slot);
-    assert_eq!(lock(&slot).merges.published.load(Ordering::Relaxed), 1);
-    // The publish only replaced segments: the next refresh commits it.
-    lock(&slot).engine(|s| s.refresh().expect("refresh"));
+    // The publish starts the next merge the tier wants, which runs too.
+    assert!(lock(&slot).merges.published.load(Ordering::Relaxed) >= 1);
+    assert_eq!(committed_segments(&slot), 6, "published, not committed");
+    // The next write commits it.
+    write(&member, &[("d6", 6, "t")]);
     let after = committed_segments(&slot);
     assert!(after < 6, "{after} segments after the merge");
+    lock(&slot).engine(|s| s.refresh().expect("refresh"));
     let docs = lock(&slot).engine(|s| s.shard().live_docs()).flatten();
-    assert_eq!(docs, Some(6));
+    assert_eq!(docs, Some(7));
 }
 
 #[test]
@@ -176,7 +180,7 @@ fn the_upkeep_commits_a_merge_published_on_a_copy_no_longer_written() {
     assert!(!tend(now + SHARD_INACTIVE).flushed, "only one");
     go.send(()).unwrap();
     wait_idle(&slot);
-    assert_eq!(lock(&slot).merges.published.load(Ordering::Relaxed), 1);
+    assert!(lock(&slot).merges.published.load(Ordering::Relaxed) >= 1);
     assert_eq!(committed_segments(&slot), 3, "published, not committed");
     let later = now + SHARD_INACTIVE + Duration::from_secs(1);
     assert!(tend(later).flushed, "the upkeep commits the merge");

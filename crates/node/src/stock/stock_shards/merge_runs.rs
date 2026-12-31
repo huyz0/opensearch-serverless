@@ -1,14 +1,14 @@
 //! A copy's merges, run without its lock: a merge a refresh made due is
 //! taken holding the copy, run on a thread of its own with the copy let
-//! go, and published holding it again, so bulks, refreshes and searches go
-//! on meanwhile. The merge gate bounds the threads: a merge is only taken
+//! go, and published holding it again, so bulks, refreshes and searches
+//! go on meanwhile; the copy's next write commits it. The merge gate bounds the threads: a merge is only taken
 //! with its guard. Whatever replaces or shuts the copy's engine ends the
 //! merge first, holding the copy: it aborts the run, waits for it, and
 //! deletes what it wrote before another writer could reuse its name
 //! ([spec](../../../../../docs/specs/stock-copy-merges/SPEC.md)).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(test)]
 use std::sync::mpsc::{Receiver, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
@@ -17,7 +17,7 @@ use lucene_index::index_writer::MergeAbort;
 use lucene_store::FsDirectory;
 use oss_stock_engine::engine::{RanShardMerge, ShardMerge};
 
-use super::shards::lock_now;
+use super::shards::lock;
 use super::slot::Slot;
 
 /// Numbers merges across copies, so a merge's thread finds its own.
@@ -32,10 +32,6 @@ pub(crate) struct Merges {
     ran: Condvar,
     /// Merges published so far.
     pub(super) published: AtomicU64,
-    /// A merge published since the copy's upkeep last flushed it: a copy
-    /// no longer written commits it there, as Java flushes an inactive
-    /// shard after its merges.
-    pub(super) owed: AtomicBool,
     /// Holds the next merge before it runs, for a test.
     #[cfg(test)]
     pub(super) pause: Mutex<Option<(SyncSender<()>, Receiver<()>)>>,
@@ -190,14 +186,18 @@ fn run(
     let Some(slot) = me.upgrade() else {
         return;
     };
-    let mut held = lock_now(&slot);
+    let mut held = lock(&slot);
     match merges.take(id) {
         Some(Phase::Ran(ran)) => {
             let mut ran = Some(*ran);
             match held.engine(|engine| ran.take().map(|ran| engine.publish_merge(ran))) {
                 Some(Some(Ok(true))) => {
                     merges.published.fetch_add(1, Ordering::Relaxed);
-                    merges.owed.store(true, Ordering::Relaxed);
+                    // The next merge a full tier wants starts now, so a
+                    // backlog drains while the copy is written, not later
+                    // beside searches. The copy's next write commits this
+                    // one (`LocalShard::commit_merged`).
+                    held.start_due_merge();
                 }
                 Some(Some(Err(reason))) => oss_obs::warn!(
                     "a stock copy's merge could not be published",

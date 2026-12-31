@@ -31,6 +31,9 @@ pub(crate) struct StockMerging {
     shared: Arc<RwLock<Shared>>,
     /// The applied state, whose index metadata holds each index's policy.
     committed: Arc<Committed>,
+    /// `serverless.writer.merge.stock_off_lock`: copies run their merges
+    /// without their lock.
+    off_lock: bool,
 }
 
 impl StockMerging {
@@ -59,7 +62,13 @@ impl StockMerging {
             // ALLOC: one shared entry a member.
             shared: Arc::new(RwLock::new((node, gate))),
             committed: Arc::clone(committed),
+            off_lock: config.stock_off_lock,
         })
+    }
+
+    /// Whether copies run their merges without their lock.
+    pub(crate) fn off_lock(&self) -> bool {
+        self.off_lock
     }
 
     /// Merges from now on under `node`'s settings through `gate`: the

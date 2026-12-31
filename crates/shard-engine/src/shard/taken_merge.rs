@@ -38,9 +38,16 @@ impl ShardMerge {
     }
 
     /// Writes the merged segment into `dir`, the shard's directory, under the
-    /// node's write reserve as a merge in place is.
+    /// node's write reserve as a merge in place is, then fsyncs its files,
+    /// so the commit that names them, holding the shard, has little left
+    /// to sync.
     pub fn run(self, dir: &dyn Directory) -> RanShardMerge {
+        // ALLOC: one segment name per merge run.
+        let merged = self.taken.merged_segment().to_owned();
         let ran = oss_doc::substring_reserve::writing(|| self.taken.run(dir));
+        if ran.is_ok() {
+            sync_segment(dir, &merged);
+        }
         RanShardMerge {
             ran,
             _guard: self.guard,
@@ -131,7 +138,7 @@ impl Shard<'_> {
     }
 
     /// Puts the merged segment in place of its sources; the next refresh
-    /// commits it. A failed run is abandoned and its files deleted. Returns
+    /// commits it, and the next merge is due at once. A failed run is abandoned and its files deleted. Returns
     /// whether a merged segment was published: `false` for a failed run, or
     /// for a merge whose source left the index while it ran.
     ///
@@ -152,8 +159,16 @@ impl Shard<'_> {
                 }
             }
         };
-        if published.is_err() {
-            self.merge_failures = self.merge_failures.saturating_add(1);
+        match published {
+            Err(_) => self.merge_failures = self.merge_failures.saturating_add(1),
+            // The tier may want another merge now, as the writer's own
+            // scheduler would start the next one, rather than at the next
+            // refresh.
+            Ok(_) => {
+                if let Some(merging) = &mut self.merging {
+                    merging.due = true;
+                }
+            }
         }
         published
     }
@@ -162,5 +177,24 @@ impl Shard<'_> {
     /// sources. Its result is then only discarded.
     pub fn cancel_merge(&mut self) {
         self.writer.cancel_merge();
+    }
+}
+
+/// Fsyncs the files of `segment` in `dir`. Best effort: the commit that
+/// names them syncs whatever this did not.
+fn sync_segment(dir: &dyn Directory, segment: &str) {
+    let Ok(names) = dir.list_all() else {
+        return;
+    };
+    let files: Vec<String> = names
+        .into_iter()
+        .filter(|name| {
+            name.strip_prefix(segment)
+                .is_some_and(|rest| rest.starts_with('.') || rest.starts_with('_'))
+        })
+        // ALLOC: the segment's file names, a handful per merge.
+        .collect();
+    if !files.is_empty() {
+        let _ = dir.sync(&files);
     }
 }

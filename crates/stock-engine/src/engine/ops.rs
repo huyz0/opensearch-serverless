@@ -110,6 +110,7 @@ impl LocalShard<'_> {
         ahead: Option<Fast>,
     ) -> Result<Written, EngineError> {
         self.ensure_open()?;
+        self.commit_merged()?;
         let written = self
             .shard
             .index_read(id, source, routing, create, expect, ahead)?;
@@ -142,6 +143,7 @@ impl LocalShard<'_> {
         expect: &Expect,
     ) -> Result<Written, EngineError> {
         self.ensure_open()?;
+        self.commit_merged()?;
         let written = self.shard.delete(id, expect)?;
         self.dirty = true;
         self.tracker.advance_max_seq_no(written.seq_no);
@@ -186,6 +188,7 @@ impl LocalShard<'_> {
                 shard: self.shard.primary_term(),
             });
         }
+        self.commit_merged()?;
         self.tracker.advance_max_seq_no(seq_no);
         if !self.tracker.has_processed(seq_no) {
             self.dirty = true;

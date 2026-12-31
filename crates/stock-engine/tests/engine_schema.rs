@@ -40,6 +40,7 @@ fn schema(index_knn: bool) -> Schema {
         },
         analysis: Some(Arc::new(registry)),
         merging: None,
+        takes_merges: false,
     }
 }
 

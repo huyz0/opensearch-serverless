@@ -26,10 +26,12 @@ pub struct Schema {
     /// may name.
     pub analysis: Option<Arc<Registry>>,
     /// How the shard merges its small segments, and the gate it asks
-    /// first ([`Shard::with_merging_from`]): the caller takes each merge a
-    /// refresh makes due ([`super::LocalShard::take_merge`]) and runs it
-    /// without the shard. `None` never merges.
+    /// first ([`Shard::with_merging_from`]). `None` never merges.
     pub merging: Option<(MergeSource, Arc<dyn MergeGate>)>,
+    /// Whether the caller takes each merge a refresh makes due
+    /// ([`super::LocalShard::take_merge`]) and runs it without the shard;
+    /// otherwise the refresh merges in place.
+    pub takes_merges: bool,
 }
 
 impl std::fmt::Debug for Schema {
@@ -45,6 +47,7 @@ impl std::fmt::Debug for Schema {
                     .collect::<Vec<_>>(),
             )
             .field("merging", &self.merging.is_some())
+            .field("takes_merges", &self.takes_merges)
             .finish_non_exhaustive()
     }
 }
@@ -98,10 +101,10 @@ impl Schema {
             shard = shard.with_analysis(Arc::clone(analysis));
         }
         if let Some((source, gate)) = &self.merging {
-            // The node runs each merge without the copy's lock.
-            shard = shard
-                .with_merging_from(Arc::clone(source), Arc::clone(gate))
-                .taking_merges();
+            shard = shard.with_merging_from(Arc::clone(source), Arc::clone(gate));
+            if self.takes_merges {
+                shard = shard.taking_merges();
+            }
         }
         Ok(shard)
     }

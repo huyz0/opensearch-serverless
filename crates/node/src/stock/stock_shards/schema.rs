@@ -36,6 +36,7 @@ pub(super) fn schema_in(
         .ok_or_else(|| format!("[{index}] is not in the applied state"))?;
     let mut schema = schema_of(metadata).map_err(|e| format!("[{index}]: {e}"))?;
     schema.merging = merging.map(|m| m.of_index(index, uuid));
+    schema.takes_merges = merging.is_some_and(StockMerging::off_lock);
     Ok(schema)
 }
 
@@ -58,6 +59,7 @@ pub(super) fn schema_of(index: &IndexMetadata) -> Result<Schema, String> {
         // copies of one settings version share them.
         analysis: Defined::of(Some(&json)).map_err(|e| e.0)?.0,
         merging: None,
+        takes_merges: false,
     })
 }
 

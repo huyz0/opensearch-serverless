@@ -110,10 +110,24 @@ impl LocalShard<'_> {
     /// The writer refusing the publish, counted as a failed merge.
     pub fn publish_merge(&mut self, ran: RanShardMerge) -> Result<bool, String> {
         let published = self.shard.publish_merge(ran)?;
-        if published {
-            self.dirty = true;
-        }
+        self.merged |= published;
         Ok(published)
+    }
+
+    /// Whether a published merge waits for a commit.
+    pub fn merge_uncommitted(&self) -> bool {
+        self.merged
+    }
+
+    /// Commits a published merge before a write: lookups by id read the
+    /// last commit, so until then they seek every source segment. Not while
+    /// a taken flush is in flight, which a commit may not run beside: the
+    /// next write commits it then.
+    pub(super) fn commit_merged(&mut self) -> Result<(), EngineError> {
+        if self.merged && !self.shard.flush_in_flight() {
+            self.commit()?;
+        }
+        Ok(())
     }
 
     /// Gives up the merge in flight, whose result is then only discarded.

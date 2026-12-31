@@ -329,15 +329,23 @@ impl Slot {
         &mut self,
         f: impl FnOnce(&mut LocalShard<'_>, Option<&mut super::primary_group::Group>) -> T,
     ) -> Option<T> {
+        let done = self.group_engine(f);
+        self.start_due_merge();
+        done
+    }
+
+    /// [`Self::with_group`] starting no merge, for a search.
+    pub(super) fn group_engine<T>(
+        &mut self,
+        f: impl FnOnce(&mut LocalShard<'_>, Option<&mut super::primary_group::Group>) -> T,
+    ) -> Option<T> {
         let group = self.group.as_mut();
-        let done = self.cell.as_mut().and_then(|cell| {
+        self.cell.as_mut().and_then(|cell| {
             cell.with_dependent_mut(|_, held| match held {
                 Held::Open(shard) => Some(f(shard, group)),
                 Held::Recovering(_) | Held::Gone => None,
             })
-        });
-        self.start_due_merge();
-        done
+        })
     }
 
     /// A primary opened here, leading its replication group over `state`.
