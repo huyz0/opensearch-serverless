@@ -9,9 +9,53 @@ import record
 from common import LONG, POLL, q, say
 
 
+# The run ids the source's own retire job drives a move by (AC-40).
+JOB_RUN = "auto-"
+
+
 def retire(move, source):
     """Retires `source`'s sealed copies of the span once the move ended
-    (AC-37); move.py's doc says how."""
+    (AC-37); move.py's doc says how. A move the source's retire job drives,
+    or takes over meanwhile, is left to it: the run waits for its record
+    to end (AC-40)."""
+    try:
+        retire_here(move, source)
+    except plan.Refused as e:
+        # The job took the move over, or ended it, under this run.
+        taken = f"driven by run [{JOB_RUN}" in str(e) or "is open from this cluster" in str(e)
+        if not taken or not move.record:
+            raise
+        wait_for_job(move, source, move.record[1])
+
+
+def wait_for_job(move, source, record_id):
+    """Waits until the source's retire job ended move `record_id`, and
+    names what it left."""
+    say(f"slot move [{record_id}] is retired by [{source}]'s retire job; waiting for it")
+    path = f"{record.RECORD}?id={q(record_id)}"
+
+    def ended():
+        status, answer = move.clusters[source].call("GET", path)
+        entry = answer or {}
+        walked = entry.get("step") == "retiring" and (entry.get("retire") or {}).get("walked")
+        if status == 200 and (entry.get("step") == "retired" or walked):
+            return entry, None
+        return None, (409 if status == 200 else status, answer)
+    entry = move.retry(f"[{source}] GET {path}", ended)
+    done = entry.get("retire") or {}
+    if entry.get("step") == "retiring":
+        raise plan.Refused(f"[{source}] keeps {done.get('sealed_left')} indices sealed for "
+                           f"another move, among {done.get('left_names')}; the move stays "
+                           "open: run --retire again with --take-from-job to retire them")
+    if done.get("left"):
+        raise plan.Refused(f"[{source}] keeps {done['left']} names, among them "
+                           f"{done.get('left_names')}: aliases, data streams, indices "
+                           "this move did not seal; an administrator decides")
+    say(f"[{source}] holds no copy in slots {move.lo}-{move.hi}")
+
+
+def retire_here(move, source):
+    """Retires the copies by this run's own calls."""
     current = move.read_won()
     where = plan.state(current, move.lo, move.hi)
     if where != ("owned", move.to):
@@ -21,7 +65,11 @@ def retire(move, source):
         raise plan.Refused(f"--from [{source}] is another --cluster than --to")
     move.settle_once()
     # The move's record, when its source keeps one: retiring, then retired.
-    if any(record.same_span(move, e) for e in record.open_moves(move, source)):
+    held = [e for e in record.open_moves(move, source) if record.same_span(move, e)]
+    if held and str(held[0].get("run", "")).startswith(JOB_RUN) and not move.take_from_job:
+        wait_for_job(move, source, held[0]["id"])
+        return
+    if held:
         # A record left before the flip by a stopped run follows the map.
         step = record.take(move, source)["step"]
         for later in record.rest_of(step, "flipped"):

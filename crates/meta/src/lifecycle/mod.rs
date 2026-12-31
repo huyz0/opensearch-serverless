@@ -62,6 +62,8 @@ struct Read {
     shards: u32,
     bucket: Option<String>,
     aliased_by: Vec<Cow<'static, str>>,
+    /// The move the record's seal names.
+    sealed_by: Option<String>,
 }
 
 impl<'a> IndexLifecycle<'a> {
@@ -196,7 +198,7 @@ impl<'a> IndexLifecycle<'a> {
         now_millis: i64,
         removed: impl FnOnce(&str, u32),
     ) -> Result<Option<Deleted>, MetaError> {
-        self.delete_as(name, expected_uuid, now_millis, removed, false)
+        self.delete_as(name, expected_uuid, now_millis, removed, (false, None))
     }
 
     /// [`Self::delete_index_with`] for the source's retire of a copy a move
@@ -212,7 +214,26 @@ impl<'a> IndexLifecycle<'a> {
         now_millis: i64,
         removed: impl FnOnce(&str, u32),
     ) -> Result<Option<Deleted>, MetaError> {
-        self.delete_as(name, expected_uuid, now_millis, removed, true)
+        self.delete_as(name, expected_uuid, now_millis, removed, (true, None))
+    }
+
+    /// [`Self::retire_index_with`] for a move's automatic retire: refused
+    /// 409 too unless the record's seal names `move_id`
+    /// ([`oss_format::SEALED_BY_MOVE_KEY`]), read in the same read the
+    /// conditional delete names, so a seal another move set is never
+    /// retired by this one.
+    ///
+    /// # Errors
+    /// As for [`Self::retire_index_with`], and 409 when the seal names
+    /// another move or none.
+    pub fn retire_sealed_by(
+        &mut self,
+        name: &str,
+        move_id: &str,
+        now_millis: i64,
+        removed: impl FnOnce(&str, u32),
+    ) -> Result<Option<Deleted>, MetaError> {
+        self.delete_as(name, None, now_millis, removed, (true, Some(move_id)))
     }
 
     fn delete_as(
@@ -221,7 +242,7 @@ impl<'a> IndexLifecycle<'a> {
         expected_uuid: Option<&str>,
         now_millis: i64,
         removed: impl FnOnce(&str, u32),
-        retire: bool,
+        (retire, move_id): (bool, Option<&str>),
     ) -> Result<Option<Deleted>, MetaError> {
         let Some(read) = self.read(name)? else {
             return Ok(None);
@@ -234,6 +255,9 @@ impl<'a> IndexLifecycle<'a> {
         if retire {
             if !read.held.sealed {
                 return Err(crate::descriptors::not_sealed(name));
+            }
+            if move_id.is_some_and(|id| read.sealed_by.as_deref() != Some(id)) {
+                return Err(crate::descriptors::sealed_by_another(name));
             }
         } else {
             self.descriptors.check_delete_held(name, read.held)?;
@@ -371,6 +395,7 @@ impl<'a> IndexLifecycle<'a> {
             let Target::Index(index) = resolved.target else {
                 return Ok(None);
             };
+            let sealed_by = index.sealed_by_move();
             Ok(Some(Read {
                 held: crate::HeldAt::of(&index, resolved.generation),
                 uuid: index.uuid.into_owned(),
@@ -382,6 +407,7 @@ impl<'a> IndexLifecycle<'a> {
                     .map(|alias| Cow::Owned(alias.into_owned()))
                     // ALLOC: the index's alias hint, bounded by its record.
                     .collect(),
+                sealed_by,
             }))
         })
     }

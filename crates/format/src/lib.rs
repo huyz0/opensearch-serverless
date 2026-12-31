@@ -311,3 +311,10 @@ pub const CLOSED_KEY: &str = "index.serverless.closed";
 /// whose map is behind cannot change what the move copied. Only the seal
 /// route writes it.
 pub const SLOT_SEALED_KEY: &str = "index.serverless.slot_sealed";
+
+/// The slot move whose seal an index holds, beside [`SLOT_SEALED_KEY`]: the
+/// move's id, written and cleared with the seal by the seal route when the
+/// seal names a move. A move's automatic retire deletes only copies its own
+/// seal names, so a seal left from another move, or set with no move named,
+/// is never retired by it.
+pub const SEALED_BY_MOVE_KEY: &str = "index.serverless.sealed_by_move";

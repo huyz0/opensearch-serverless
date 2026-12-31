@@ -117,6 +117,7 @@ src/index_delete/heads.rs	new		ShardHeads over the shard head registers
 src/index_delete/pins.rs	new		ShardPins over the live points in time, with a snapshot source hook
 src/index_delete/sizing.rs	new		a delete's buffers start at 64 KiB and grow from the request-body pool
 src/index_delete/timer.rs	new		the thread that drains the reclaim queue each interval
+src/index_delete/retire.rs	new		the exempt delete of a copy a slot move sealed, by any move or only the one its seal names
 src/descriptor_routes.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/metadata/ServerlessIndexResolver.java	the routing partition size, routing shards and _routing.required a write reads from an index descriptor; every shard is local until the cluster half lands
 src/tail_node.rs	new		the assembly of the tail overlay: the shell wires TailPush, TailOverlays and the lease view in its node bootstrap
 src/writer/newest_commit.rs	new		the newest-commit memory split from writer/mod.rs to keep it under the module size limit
@@ -1939,6 +1940,10 @@ src/stock/stock_shards/merging.rs	new		the merge settings and gate of the stock 
 src/stock/stock_shards/search_refresh_tests.rs	new		tests of how a stock copy's search reads its refresh interval, split from search_tests.rs
 src/replication_route/moving_ends.rs	new		the target's read of a move's follow and its drop of a move called off; no Java counterpart
 src/replication_route/retire.rs	new		the source's retire of the copy a move sealed and ended at another cluster; no Java counterpart
+src/replication_route/retire_job.rs	new		the thread that runs a retire pass on the source's designated node when a move flips, the map or the members change, or a hold ends
+src/replication_route/retire_job_tests.rs	new		the retire job's triggers, lag and failure backoff
+src/replication_route/retire_pass.rs	new		one automatic retire pass: a flipped move's copies sealed by it retired page by page past the hold, its record checkpointed; no Java counterpart
 src/replication_route/move_record.rs	new		a slot move's record on its source: the open moves in one register, which run drives each, steps that only go forward, an ended move's own record
+src/replication_route/move_record_json.rs	new		a slot move record entry as JSON, with its format version and its retire progress
 src/replication_route/move_record_tests.rs	new		a slot move's record: a span taken over by a second run, overlaps refused, steps forward only, the open register's bound
 src/replication_route/move_record_route.rs	new		the routes that take, step and read a slot move's record, the open register moved by compare-and-swap

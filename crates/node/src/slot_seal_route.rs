@@ -1,4 +1,4 @@
-//! `POST /_serverless/slot_moves/_seal?index=<name>[&lift=true]`: an
+//! `POST /_serverless/slot_moves/_seal?index=<name>[&lift=true][&move=<id>]`: an
 //! administrator seals every shard of a concrete index whose slot this
 //! cluster's map freezes moving away, through the writers, or lifts
 //! the seal while the move has not ended. Each shard is held by its
@@ -11,7 +11,11 @@
 //!
 //! The index's own record is sealed before its shards and unsealed after
 //! them (`index.serverless.slot_sealed`), so a node whose map is behind is
-//! refused every catalog change of it: one GET and one swap each way.
+//! refused every catalog change of it: one GET and one swap each way. A
+//! seal naming `move`, a slot move's record id, writes that id beside the
+//! seal (`index.serverless.sealed_by_move`), and the move's automatic retire
+//! deletes only copies its own seal names; a seal naming no move clears
+//! it, and so does a lift.
 
 use std::io::Write as _;
 use std::sync::Arc;
@@ -26,7 +30,10 @@ use crate::settings::clusters_live::{LiveClusters, is_local};
 use crate::writer::WriterRole;
 
 /// The query parameters a seal takes.
-const PARAMS: &[&str] = &["index", "lift"];
+const PARAMS: &[&str] = &["index", "lift", "move"];
+
+/// The most bytes of a move id a seal names.
+const MAX_MOVE_BYTES: usize = 256;
 
 /// The most failures an answer names; the rest are counted.
 const MAX_NAMED: usize = 16;
@@ -57,6 +64,18 @@ impl Seal {
             Some("true") => true,
             Some(_) => return Err(RestError::illegal_argument("[lift] is true or false")),
         };
+        let by = req.param("move");
+        if let Some(id) = &by {
+            let ok = (1..=MAX_MOVE_BYTES).contains(&id.len())
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+            if lift || !ok {
+                return Err(RestError::illegal_argument(format!(
+                    "[move] names a slot move's record id, 1 to {MAX_MOVE_BYTES} letters, digits, '-', '_' or '.', and only on a seal"
+                )));
+            }
+        }
         if is_local(&name) {
             return Err(refuse(format!(
                 "[{name}] is this cluster's own and never moves"
@@ -114,7 +133,7 @@ impl Seal {
             )));
         }
         if !lift {
-            self.mark(req, &info.name, &info.uuid, true)?;
+            self.mark(req, &info.name, &info.uuid, (true, by.as_deref()))?;
         }
         // ALLOC: one entry a shard that failed, at most the index's shards.
         let mut failed: Vec<(u32, String)> = Vec::new();
@@ -150,7 +169,7 @@ impl Seal {
         // Unsealed only once every shard is: a shard still sealed keeps
         // the record sealed, for the caller to ask again.
         if lift && failed.is_empty() {
-            self.mark(req, &info.name, &info.uuid, false)?;
+            self.mark(req, &info.name, &info.uuid, (false, None))?;
         }
         let status = if failed.is_empty() { 200 } else { 503 };
         resp.send(status, JSON, &out)
@@ -159,7 +178,8 @@ impl Seal {
 
 impl Seal {
     /// Sets (`sealed`) or clears the slot seal in `name`'s record while it
-    /// is the incarnation `uuid`; a record already so writes nothing. Read
+    /// is the incarnation `uuid`, with the move it names, if any; a record
+    /// already so writes nothing. Read
     /// in 64 KiB buffers first, in `buffer_bytes` ones only for a record
     /// that does not fit.
     fn mark(
@@ -167,7 +187,7 @@ impl Seal {
         req: &mut Request<'_>,
         name: &str,
         uuid: &str,
-        sealed: bool,
+        sealed: (bool, Option<&str>),
     ) -> Result<(), RestError> {
         for bytes in [FIRST_BUFFER_BYTES.min(self.buffer_bytes), self.buffer_bytes] {
             req.body().reserve(bytes.saturating_mul(2))?;
@@ -188,15 +208,25 @@ impl Seal {
 
     fn mark_in(
         &self,
-        (name, uuid, sealed): (&str, &str, bool),
+        (name, uuid, (sealed, by)): (&str, &str, (bool, Option<&str>)),
         read: &mut [u8],
         write: &mut [u8],
     ) -> Result<(), Failed> {
         // ALLOC: one setting, the key and its value.
-        let requested = [(
-            oss_format::SLOT_SEALED_KEY.to_owned(),
-            sealed.then(|| "true".to_owned()),
-        )];
+        let requested = [
+            (
+                oss_format::SLOT_SEALED_KEY.to_owned(),
+                sealed.then(|| "true".to_owned()),
+            ),
+            (
+                oss_format::SEALED_BY_MOVE_KEY.to_owned(),
+                by.filter(|_| sealed).map(str::to_owned),
+            ),
+        ];
+        let by = by.filter(|_| sealed);
+        let as_asked = |r: &oss_format::IndexRecord<'_>| {
+            r.slot_sealed() == sealed && r.sealed_by_move().as_deref() == by
+        };
         for _ in 0..MARK_ATTEMPTS {
             let held = self
                 .descriptors
@@ -212,7 +242,7 @@ impl Seal {
                     "[{name}] was replaced while it was sealed"
                 ))));
             }
-            if record.slot_sealed() == sealed {
+            if as_asked(&record) {
                 return Ok(());
             }
             // ALLOC: the record's settings once more, bounded by the record.
@@ -225,7 +255,7 @@ impl Seal {
             }
             // Written only when it reads back as asked: settings the key
             // cannot be set in or cleared from are never swapped in.
-            if merged.is_none() || next.slot_sealed() != sealed {
+            if merged.is_none() || !as_asked(&next) {
                 return Err(Failed::Refused(RestError::exception(
                     500,
                     Exception::new(
