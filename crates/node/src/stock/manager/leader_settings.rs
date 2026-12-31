@@ -11,10 +11,6 @@
 //! and a refused transient value hides a good persistent one, as it would
 //! once Java took it.
 
-// The leader hand-over in `Stand` reads these; until it lands, only the
-// tests do.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use oss_stock_cluster_state::{ClusterState, Settings};
 use oss_stock_coordination::{CoordinationSettings, Millis};
 use oss_stock_leader::{LeaderSettings, Priority};

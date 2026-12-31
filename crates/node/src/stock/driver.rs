@@ -15,8 +15,9 @@ use std::time::{Duration, Instant};
 
 use oss_stock_coordination::{CallFailure, CallId, Effect, Follower, Millis, Mode, RequestId};
 
-use super::manager::{Out, Stand, random_long};
+use super::manager::{Answering, Out, Stand, random_long};
 use oss_transport::client::Client;
+use oss_transport::exception::RemoteException;
 use oss_transport::node::{DiscoveryNode, TransportAddress};
 use oss_transport::server::Later;
 
@@ -46,6 +47,10 @@ pub(crate) enum Event {
         call: CallId,
         result: Result<Vec<u8>, CallFailure>,
         lost: Option<Box<DiscoveryNode>>,
+        /// The node's failure as it answered it, when it did.
+        remote: Option<Box<RemoteException>>,
+        /// The call never left: no room to send it.
+        unsent: bool,
     },
     /// A connect and its handshake succeeded.
     Connected {
@@ -115,7 +120,7 @@ impl Driver {
         seeds: Arc<[String]>,
         (events, inbox): (SyncSender<Event>, Receiver<Event>),
         committed: Arc<Committed>,
-        handing_on: Arc<AtomicBool>,
+        handing_on: Arc<Answering>,
     ) -> std::io::Result<Self> {
         let view = Arc::new(Mutex::new(View::default()));
         // An eligible member stands for election when it finds no manager.
@@ -187,7 +192,7 @@ struct Run {
     /// An eligible member's standing machine, which owns its own calls.
     stand: Option<Stand>,
     /// Set while unknown actions get a manager handing on's answer.
-    handing_on: Arc<AtomicBool>,
+    handing_on: Arc<Answering>,
 }
 
 impl Run {
@@ -261,7 +266,13 @@ impl Run {
                 }
                 drop(held);
             }
-            Event::Answered { call, result, lost } => {
+            Event::Answered {
+                call,
+                result,
+                lost,
+                remote,
+                unsent,
+            } => {
                 let body;
                 let result = match result {
                     Ok(bytes) => {
@@ -272,12 +283,20 @@ impl Run {
                 };
                 match self.stand.as_mut() {
                     Some(stand) if super::manager::owns(call) => {
-                        stand.answered(follower, now, call, result);
+                        stand.answered_from(
+                            follower,
+                            now,
+                            call,
+                            (result, remote.as_deref(), unsent),
+                        );
                     }
                     _ => follower.answered(now, call, result),
                 }
                 if let Some(node) = lost {
                     follower.disconnected(now, &node);
+                    if let Some(stand) = self.stand.as_mut() {
+                        stand.disconnected(follower, now, &node);
+                    }
                 }
             }
             Event::Connected { address, node } => follower.connected(now, &address, *node),
@@ -303,8 +322,7 @@ impl Run {
             self.stood(out);
         }
         if let Some(stand) = self.stand.as_mut() {
-            self.handing_on
-                .store(stand.handing_on(follower), Ordering::Release);
+            self.handing_on.set(stand.unserved(follower));
         }
     }
 
@@ -315,13 +333,20 @@ impl Run {
                 to,
                 action,
                 body,
-            } => self.jobs.send(call, *to, action, body),
+                timeout,
+            } => self.jobs.send((call, timeout), *to, action, body),
             Out::Reply { request, result } => {
                 if let Some(later) = self.pending.remove(&request) {
                     match result {
                         Ok(bytes) => later.answer(&bytes),
                         Err(rejection) => later.fail(errors::answer(rejection)),
                     }
+                }
+                None
+            }
+            Out::Fail { request, exception } => {
+                if let Some(later) = self.pending.remove(&request) {
+                    later.fail(*exception);
                 }
                 None
             }
@@ -358,7 +383,7 @@ impl Run {
                     !super::manager::owns(call),
                     "the follower's call ids stay below the standing machine's"
                 );
-                self.jobs.send(call, to, action, body)
+                self.jobs.send((call, None), to, action, body)
             }
             Effect::Reply { request, result } => {
                 if let Some(later) = self.pending.remove(&request) {

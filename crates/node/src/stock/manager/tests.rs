@@ -307,12 +307,17 @@ fn one_process_holds_a_state_directory() {
 }
 
 #[test]
-fn only_an_eligible_member_takes_joins() {
+fn only_an_eligible_member_takes_joins_and_shard_reports() {
     let (events, _inbox) = std::sync::mpsc::sync_channel(1);
-    let join = oss_stock_coordination::actions::JOIN;
     let eligible = super::super::handlers::handlers(&events, 1024, true);
     let other = super::super::handlers::handlers(&events, 1024, false);
-    assert!(eligible.contains_key(join));
-    assert!(!other.contains_key(join));
-    assert_eq!(eligible.len(), other.len() + 1);
+    for action in [
+        oss_stock_coordination::actions::JOIN,
+        oss_stock_wire::cluster_shard::actions::STARTED,
+        oss_stock_wire::cluster_shard::actions::FAILURE,
+    ] {
+        assert!(eligible.contains_key(action), "{action}");
+        assert!(!other.contains_key(action), "{action}");
+    }
+    assert_eq!(eligible.len(), other.len() + 3);
 }

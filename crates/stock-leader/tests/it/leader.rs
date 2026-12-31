@@ -78,6 +78,7 @@ fn a_java_node_that_can_win_takes_the_role_once_it_applied() {
         ]
     );
     assert!(!l.is_leading());
+    assert!(!l.is_idle(), "one that no longer leads is never idle");
     let back = l.into_handback().expect("not halted");
     assert_eq!(back.coordination.current_term(), 3);
     let last = back.last_join.expect("its vote for j1");
