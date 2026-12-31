@@ -227,3 +227,195 @@ fn a_seal_asked_of_one_node_seals_the_shards_another_node_holds() {
         assert_eq!(status, 201, "{text}");
     }
 }
+
+/// A node with buckets on, on `root`.
+fn boot_buckets(root: &std::path::Path) -> oss_node::boot::Node {
+    let root = root.display().to_string();
+    let config = oss_node::boot::NodeConfig::from_lookup(|key| {
+        Some(
+            match key {
+                "OSS_NODE_ID" => "na",
+                "OSS_STORE" => "fs",
+                "OSS_FS_ROOT" => root.as_str(),
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_BUCKETS_ENABLED" => "true",
+                _ => return None,
+            }
+            .to_owned(),
+        )
+    })
+    .expect("valid");
+    oss_node::boot::start(&config).expect("starts")
+}
+
+/// The bucket `index` is a member of, and its uuid.
+fn member_of(root: &std::path::Path, index: &str) -> (String, String) {
+    use oss_blob::BlobStore as _;
+    let store = oss_blob::FsStore::new(root).expect("store");
+    let mut buf = vec![0u8; 1 << 20];
+    let key = oss_format::descriptor_key("", index).expect("key");
+    let read = store
+        .read_register(&key, &mut buf)
+        .expect("reads")
+        .expect("exists");
+    let oss_format::DescriptorRecord::Index(record) =
+        oss_format::DescriptorRecord::parse(&buf[..read.len]).expect("descriptor")
+    else {
+        panic!("an index");
+    };
+    (
+        record.bucket.expect("bucketed").to_string(),
+        record.uuid.to_string(),
+    )
+}
+
+/// The bucket `index` is a member of, and the bucket manifest as stored.
+fn bucket_of(root: &std::path::Path, index: &str) -> (String, Vec<u8>) {
+    use oss_blob::BlobStore as _;
+    let store = oss_blob::FsStore::new(root).expect("store");
+    let (bucket, _) = member_of(root, index);
+    let key = oss_format::bucket_manifest_key("", &bucket).expect("key");
+    let mut value = vec![0u8; 1 << 20];
+    let read = store
+        .read_register(&key, &mut value)
+        .expect("reads")
+        .expect("exists");
+    value.truncate(read.len);
+    (bucket, value)
+}
+
+fn write(node: &oss_node::boot::Node, index: &str, id: u32) -> (u16, String) {
+    send(node, "PUT", &format!("/{index}/_doc/{id}"), Some("{}"))
+}
+
+// AC-30
+#[test]
+fn a_sealed_bucket_member_takes_no_write_and_its_sibling_does() {
+    let dir = TempDir::new("moves-seal-member");
+    let a = boot_buckets(dir.path());
+    let origins = format!("a=http://{},b=http://127.0.0.1:1", a.addr());
+    map(&a, "a", &origins, "1;_;0-16383=a");
+    // tenant-42 (slot 3554) moves; initech (slot 11329) stays. One bucket.
+    let one = r#"{"settings":{"number_of_shards":1,"index.serverless.bucket_group":"g"}}"#;
+    for index in ["tenant-42_x", "initech_y"] {
+        let (status, text) = send(&a, "PUT", &format!("/{index}"), Some(one));
+        assert_eq!(status, 200, "{text}");
+        for id in 0..10 {
+            let (status, text) = write(&a, index, id);
+            assert_eq!(status, 201, "{text}");
+        }
+    }
+    let (bucket, _) = bucket_of(dir.path(), "tenant-42_x");
+    assert_eq!(bucket_of(dir.path(), "initech_y").0, bucket, "one bucket");
+    map(&a, "a", &origins, "2;_;0-5000=a>b;5001-16383=a");
+    map(&a, "a", &origins, "3;_;0-5000=a>b!;5001-16383=a");
+    let seal = "/_serverless/slot_moves/_seal?index=tenant-42_x";
+    let (status, text) = send(&a, "POST", seal, None);
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(json(&text)["failed"], 0, "{text}");
+    let (_, manifest) = bucket_of(dir.path(), "tenant-42_x");
+    let text = String::from_utf8(manifest).expect("a sealed bucket is JSON");
+    assert_eq!(
+        text.matches("\"serverless_sealed\":true").count(),
+        1,
+        "{text}"
+    );
+    // Thawed: the member refuses, its sibling in the same bucket writes.
+    map(&a, "a", &origins, "4;_;0-5000=a>b;5001-16383=a");
+    let (status, text) = write(&a, "tenant-42_x", 100);
+    assert_eq!(status, 503, "{text}");
+    assert_eq!(json(&text)["error"]["type"], "serverless_slot_sealed");
+    let (status, text) = write(&a, "initech_y", 100);
+    assert_eq!(status, 201, "{text}");
+    // A new process takes the bucket and reads the seal from the manifest.
+    drop(a);
+    let a = boot_buckets(dir.path());
+    let (status, text) = write(&a, "tenant-42_x", 101);
+    assert_eq!(status, 503, "{text}");
+    assert_eq!(json(&text)["error"]["type"], "serverless_slot_sealed");
+    let (status, text) = write(&a, "initech_y", 101);
+    assert_eq!(status, 201, "{text}");
+    // Lifted: the member writes again, and the bucket is compact again.
+    let (status, text) = send(&a, "POST", &format!("{seal}&lift=true"), None);
+    assert_eq!(status, 200, "{text}");
+    let (status, text) = write(&a, "tenant-42_x", 102);
+    assert_eq!(status, 201, "{text}");
+    let (status, text) = send(&a, "POST", "/tenant-42_x/_refresh", None);
+    assert_eq!(status, 200, "{text}");
+    let (_, manifest) = bucket_of(dir.path(), "tenant-42_x");
+    assert!(!String::from_utf8_lossy(&manifest).contains("serverless_sealed"));
+    assert!(manifest.starts_with(b"OSBM"), "compact again once unsealed");
+}
+
+// AC-30
+#[test]
+fn a_seal_landing_after_the_holder_opened_refuses_its_next_writes() {
+    let dir = TempDir::new("moves-seal-member-late");
+    let a = boot_buckets(dir.path());
+    let origins = format!("a=http://{},b=http://127.0.0.1:1", a.addr());
+    map(&a, "a", &origins, "1;_;0-16383=a");
+    let one = r#"{"settings":{"number_of_shards":1,"index.serverless.bucket_group":"g"}}"#;
+    let (status, text) = send(&a, "PUT", "/tenant-42_x", Some(one));
+    assert_eq!(status, 200, "{text}");
+    let (status, text) = write(&a, "tenant-42_x", 1);
+    assert_eq!(status, 201, "{text}");
+    let (status, text) = send(&a, "POST", "/tenant-42_x/_refresh", None);
+    assert_eq!(status, 200, "{text}");
+    // Another process seals the entry: this process opened the member
+    // unsealed, as a take racing a seal leaves it.
+    let (bucket, uuid) = member_of(dir.path(), "tenant-42_x");
+    let store = std::sync::Arc::new(oss_blob::FsStore::new(dir.path()).expect("store"));
+    let other = oss_writer::bucket::BucketCommits::new(oss_writer::bucket::BucketStore::new(
+        store,
+        "",
+        oss_writer::bucket::ManifestWrite::Json,
+    ));
+    other.seal(&bucket, &uuid, true).expect("seals");
+    let (status, text) = write(&a, "tenant-42_x", 2);
+    assert_eq!(status, 201, "{text}");
+    // The seal's own publish meets the entry's seal: the shard takes no
+    // write from then on, and the seal is refused.
+    let seal = "/_serverless/slot_moves/_seal?index=tenant-42_x";
+    map(&a, "a", &origins, "2;_;0-5000=a>b;5001-16383=a");
+    map(&a, "a", &origins, "3;_;0-5000=a>b!;5001-16383=a");
+    let (status, text) = send(&a, "POST", seal, None);
+    assert!(status != 200 || json(&text)["failed"] == 1, "{text}");
+    map(&a, "a", &origins, "4;_;0-5000=a>b;5001-16383=a");
+    let (status, text) = write(&a, "tenant-42_x", 3);
+    assert_eq!(status, 503, "{text}");
+    assert_eq!(json(&text)["error"]["type"], "serverless_slot_sealed");
+    // Asked again, the seal does not call the acknowledged write sealed.
+    map(&a, "a", &origins, "5;_;0-5000=a>b!;5001-16383=a");
+    let (status, text) = send(&a, "POST", seal, None);
+    assert!(
+        text.contains("took writes the seal keeps from landing"),
+        "{status} {text}"
+    );
+    // A new process cannot open the member: its log holds a write the
+    // entry's seal keeps out. A lift clears the entry, opens the member and
+    // a seal then lands the acknowledged write.
+    drop(a);
+    let a = boot_buckets(dir.path());
+    map(&a, "a", &origins, "6;_;0-5000=a>b;5001-16383=a");
+    let (status, text) = write(&a, "tenant-42_x", 4);
+    assert_ne!(status, 201, "{text}");
+    let (status, text) = send(&a, "POST", &format!("{seal}&lift=true"), None);
+    assert_eq!(status, 200, "{text}");
+    let (_, manifest) = bucket_of(dir.path(), "tenant-42_x");
+    assert!(!String::from_utf8_lossy(&manifest).contains("serverless_sealed"));
+    map(&a, "a", &origins, "7;_;0-5000=a>b!;5001-16383=a");
+    let (status, text) = send(&a, "POST", seal, None);
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(json(&text)["failed"], 0, "{text}");
+    let (_, manifest) = bucket_of(dir.path(), "tenant-42_x");
+    let text = String::from_utf8(manifest).expect("a sealed bucket is JSON");
+    assert!(text.contains("\"version\":2"), "{text}");
+    map(&a, "a", &origins, "8;_;0-5000=a>b;5001-16383=a");
+    let (status, text) = send(&a, "POST", &format!("{seal}&lift=true"), None);
+    assert_eq!(status, 200, "{text}");
+    let (status, text) = send(&a, "GET", "/tenant-42_x/_doc/2", None);
+    assert_eq!(
+        status, 200,
+        "the write acknowledged before the seal: {text}"
+    );
+}

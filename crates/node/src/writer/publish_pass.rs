@@ -70,7 +70,11 @@ impl WriterRole {
         slot: &Arc<Mutex<ShardSlot>>,
     ) -> bool {
         let held = lock(slot);
-        !(held.failed() || held.released() || !publishing.due(key, held.acked_seq_no()))
+        // A sealed slot's commit cannot land: no pass asks until a lift.
+        !(held.failed()
+            || held.released()
+            || held.sealed()
+            || !publishing.due(key, held.acked_seq_no()))
     }
 
     fn publish_one(

@@ -3,6 +3,7 @@
 mod boot_clock;
 mod bucket_assign;
 mod bucket_commits;
+mod bucket_member_seal;
 mod bucket_placement;
 mod bucket_placement_java;
 mod bucket_policy;

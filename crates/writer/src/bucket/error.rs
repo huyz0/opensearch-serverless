@@ -24,6 +24,14 @@ pub enum BucketError {
         /// The index uuid asked for.
         uuid: String,
     },
+    /// The member is sealed for a move to another serverless cluster: no
+    /// commit of it lands until the seal is lifted.
+    Sealed {
+        /// The bucket asked.
+        bucket: String,
+        /// The member's index uuid.
+        uuid: String,
+    },
     /// The register moved under every attempt to swap it.
     Busy {
         /// How many swaps were lost.
@@ -39,6 +47,12 @@ impl fmt::Display for BucketError {
             Self::NoBucket { bucket } => write!(f, "bucket [{bucket}] has no manifest"),
             Self::NotAMember { bucket, uuid } => {
                 write!(f, "index [{uuid}] is not a member of bucket [{bucket}]")
+            }
+            Self::Sealed { bucket, uuid } => {
+                write!(
+                    f,
+                    "index [{uuid}] of bucket [{bucket}] is sealed for a move"
+                )
             }
             Self::Busy { attempts } => {
                 write!(f, "the bucket manifest kept moving: {attempts} swaps lost")
