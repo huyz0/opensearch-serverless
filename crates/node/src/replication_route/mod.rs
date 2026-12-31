@@ -10,6 +10,7 @@
 //! the manifest's term, and lifts the block.
 
 mod bootstrap;
+mod mark;
 mod pause;
 pub(crate) mod settings;
 mod start;

@@ -343,7 +343,7 @@ impl ReplicationService {
             Ok(Some((record, _))) if record.state == State::Paused => {
                 self.drop_named(follower);
                 if entry == Some(record.started_millis) {
-                    self.mark_paused(&record, true);
+                    self.mark_paused_or_warn(&record, true);
                 }
             }
             Ok(Some((record, _))) => {

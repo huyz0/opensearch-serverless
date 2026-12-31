@@ -13,14 +13,11 @@ use super::held::{Came, Table};
 use super::step::{Job, Outcome, kind};
 use super::{Inner, Tuning};
 use crate::writer::migrate::bucket;
-use crate::writer::migrate::follow::{self, Follow, Reason, State, Why};
+use crate::writer::migrate::follow::{Follow, Reason, State, Why};
 
 /// The reason a held follow's record is taken to hold after a write of it
 /// failed: no reason is this, so the next settle writes again.
 const UNWRITTEN: &str = "the record's reason is not known";
-
-/// What the reason of a follow a step paused begins with, as stock's.
-pub(in super::super) const AUTO_PAUSED: &str = "AutoPaused: ";
 
 /// What a settled step asks of the caller, done outside the lock.
 #[derive(Debug, PartialEq, Eq)]
@@ -69,14 +66,7 @@ impl ReplicationService {
             }
             Then::Ended => self.role.follow_ended(&follow.follower_uuid),
             Then::Failed(generation, why, text) => {
-                let (state, text) = if why == Why::FollowerGone {
-                    (State::Failed, text)
-                } else {
-                    // A follow that cannot go on pauses, as stock's does,
-                    // to be resumed once what stopped it passes.
-                    // ALLOC: one reason a follow paused.
-                    (State::Paused, format!("{AUTO_PAUSED}{text}"))
-                };
+                let (state, text) = super::super::mark::ends_as(why, text);
                 self.write_follow(follow, generation, state, Some((why, text)));
                 self.role.follow_ended(&follow.follower_uuid);
             }
@@ -103,7 +93,7 @@ impl ReplicationService {
                 drop(inner);
                 match state {
                     State::Failed => self.mark_final(follow),
-                    State::Paused => self.mark_paused(follow, true),
+                    State::Paused => self.mark_paused_or_warn(follow, true),
                     _ => {}
                 }
             }
@@ -129,39 +119,6 @@ impl ReplicationService {
                     held.written = Some(UNWRITTEN.to_owned());
                 }
             }
-        }
-    }
-
-    /// Marks `follow`'s registry entry paused, or active again: one write,
-    /// once. A mark not written is put right when its bucket's server
-    /// next reads the record. A paused mark reads the record again after
-    /// it (one GET) and marks the entry active once more when a resume
-    /// moved the record meanwhile: of a pause's mark and a resume's, the
-    /// later never leaves a syncing follow's entry paused.
-    pub(in super::super) fn mark_paused(&self, follow: &Follow, paused: bool) {
-        let root = bucket::replications(&self.base);
-        let key = (follow.follower.as_str(), follow.started_millis);
-        let marked = self.bucket_count().and_then(|count| {
-            bucket::mark_paused(&*self.store, &root, count, key, paused)?;
-            if !paused {
-                return Ok(());
-            }
-            let still = follow::read(&*self.store, &self.base, &follow.follower)?;
-            let paused_now = still.is_some_and(|(r, _)| {
-                r.state == State::Paused && r.epoch == follow.epoch && same_follow(&r, follow)
-            });
-            if paused_now {
-                return Ok(());
-            }
-            bucket::mark_paused(&*self.store, &root, count, key, false)
-        });
-        if let Err(e) = marked {
-            oss_obs::warn!(
-                "replication entry not marked",
-                index = follow.follower.as_str(),
-                paused = paused,
-                reason = e.as_str()
-            );
         }
     }
 
@@ -335,7 +292,7 @@ pub(super) fn settle_held(
 
 /// Whether `a` and `b` are the same follow: one start into one follower,
 /// at one epoch (a resumed follow is held afresh).
-pub(super) fn same_follow(a: &Follow, b: &Follow) -> bool {
+pub(in super::super) fn same_follow(a: &Follow, b: &Follow) -> bool {
     a.follower == b.follower
         && a.follower_uuid == b.follower_uuid
         && a.started_millis == b.started_millis

@@ -89,6 +89,21 @@ pub(crate) fn wait_count_within(node: &Node, index: &str, want: u64, within: Dur
     }
 }
 
+/// The state of `follower`'s registry entry on the follower's base `foll/`.
+pub(crate) fn paused_entry(
+    store: &Emulator,
+    follower: &str,
+) -> Option<oss_node::writer::migrate::bucket::State> {
+    use oss_node::writer::migrate::bucket;
+    let root = bucket::replications("foll/");
+    let count = bucket::count(store, &root).expect("count");
+    bucket::scan_unended(store, &root, bucket::bucket_of(follower, count))
+        .expect("scans")
+        .into_iter()
+        .find(|e| e.id == follower)
+        .map(|e| e.state)
+}
+
 /// GETs of the leader's bucket manifests so far.
 pub(crate) fn bucket_reads(store: &Emulator) -> u64 {
     store.requests_under(S3Op::Get, "lead/buckets/")
@@ -193,6 +208,25 @@ fn followers_of_one_leader_bucket_share_a_read_a_round() {
     let reason = paused["reason"].as_str().unwrap_or_default();
     assert!(reason.starts_with("AutoPaused: "), "{paused}");
     assert!(reason.contains("not a member"), "{paused}");
+    // Its entry is marked paused, so no read of the registry reads its
+    // record; a resume tries it again, and it pauses again.
+    let entry = paused_entry(&store, "three-copy");
+    assert_eq!(
+        entry,
+        Some(oss_node::writer::migrate::bucket::State::Paused)
+    );
+    let r = call(
+        &node,
+        "POST",
+        "/_plugins/_replication/three-copy/_resume",
+        None,
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    let again = wait_status(&node, "three-copy", "PAUSED");
+    assert!(
+        again["reason"].to_string().contains("not a member"),
+        "{again}"
+    );
     for index in ["one", "two"] {
         assert_eq!(
             crate::replication_follow::status(&node, &format!("{index}-copy"))["status"],

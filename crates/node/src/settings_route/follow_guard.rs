@@ -136,6 +136,7 @@ mod tests {
             (State::Bootstrapping, true),
             (State::Syncing, true),
             (State::Failed, true),
+            (State::Paused, true),
             (State::Stopped, false),
         ] {
             record.state = state;

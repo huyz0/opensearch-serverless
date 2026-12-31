@@ -3,17 +3,18 @@
 //! write block and mark, steps nothing and costs nothing until resumed.
 //!
 //! Each moves the record by compare-and-swap, raising its epoch so no step
-//! held before lands after, and marks the registry entry so a read of its
-//! bucket skips a paused follow without reading its record. A pause writes
-//! the record and then the entry; a resume the entry, the record, and the
-//! entry again: of a pause's mark and a resume's, the later never leaves a
-//! syncing follow's entry paused (a pause reads the record again after its
-//! mark).
+//! that asks the record after it lands, and marks the registry entry so a
+//! read of its bucket skips a paused follow without reading its record. A
+//! pause writes the record and then the entry; a resume the entry, the
+//! record, and the entry again (see `mark` for why neither order leaves a
+//! syncing follow's entry paused). A mark that fails answers 503, and the
+//! same call asked again finishes it before it is refused.
 //!
 //! Cost: a pause, one GET and one swap of the record, the entry's page walk
 //! and write, and one GET of the record; a resume, the entry's page walk
 //! and write twice (the second writes nothing when the first held) and one
-//! GET and one swap of the record.
+//! GET and one swap of the record. The registry's bucket count is read
+//! once a node; each nudges its follow's server over transport.
 
 use oss_doc::mapping::json::{Json, parse};
 use oss_rest::{JSON, Request, Response, RestError};
@@ -56,6 +57,20 @@ fn asked_reason(body: &[u8]) -> Result<Option<String>, RestError> {
     Ok(reason)
 }
 
+/// A move refused: the record refused, when one was read, and why.
+type Refused = (Option<Box<Follow>>, RestError);
+
+/// Why a follow in `state` cannot be resumed, as the stock plugin says it:
+/// a follow not paused is "already running" whatever its state.
+fn not_resumable(index: &str, _state: State) -> RestError {
+    refuse(
+        400,
+        "resource_already_exists_exception",
+        // ALLOC: error path; one message.
+        format!("Replication on Index {index} is already running"),
+    )
+}
+
 /// Why a follow in `state` cannot be paused, as the stock plugin says it.
 fn not_pausable(index: &str, state: State) -> RestError {
     match state {
@@ -80,7 +95,10 @@ fn not_pausable(index: &str, state: State) -> RestError {
 }
 
 impl ReplicationService {
-    /// `_pause`: a syncing follow is written paused, then its entry.
+    /// `_pause`: a syncing follow is written paused, then its entry. A
+    /// pause asked again of a paused follow marks its entry and nudges its
+    /// server again before it is refused, so a retry finishes a pause whose
+    /// mark failed.
     pub(super) fn pause(
         &self,
         req: &mut Request<'_>,
@@ -90,20 +108,33 @@ impl ReplicationService {
         let index = Self::follower(req)?;
         let body = read_body(req, MAX_BODY_BYTES, "the body is larger than 16 KiB")?;
         let text = asked_reason(&body)?.unwrap_or_else(|| USER_INITIATED.to_owned());
-        let paused = self.move_asked(&index, |record| match record.state {
+        let moved = self.move_asked(&index, |record| match record.state {
             State::Syncing => {
                 Ok(record.moved(State::Paused, Some((Why::UserPaused, text.clone()))))
             }
-            state => Err(not_pausable(&index, state)),
-        })?;
-        self.mark_paused(&paused, true);
+            state => Err((Some(Box::new(record.clone())), not_pausable(&index, state))),
+        });
+        let (paused, refused) = match moved {
+            Ok(paused) => (paused, None),
+            Err((Some(record), refused)) if record.state == State::Paused => {
+                (*record, Some(refused))
+            }
+            Err((_, refused)) => return Err(refused),
+        };
+        let marked = self.mark_paused(&paused, true);
         // Its server drops it at once, not at its next landing.
         self.nudge_server(&index);
+        marked.map_err(unavailable)?;
+        if let Some(refused) = refused {
+            return Err(refused);
+        }
         resp.send(200, JSON, br#"{"acknowledged":true}"#)
     }
 
     /// `_resume`: a paused follow's entry is marked active, its record
-    /// written syncing, and its entry marked active again.
+    /// written syncing, and its entry marked active again. A resume asked
+    /// of a follow already running marks its entry active before it is
+    /// refused, so a retry finishes a resume whose last mark failed.
     pub(super) fn resume(
         &self,
         req: &mut Request<'_>,
@@ -117,55 +148,51 @@ impl ReplicationService {
         else {
             return Err(not_following(&index));
         };
-        if record.state == State::Paused {
-            self.mark_paused(&record, false);
+        if matches!(record.state, State::Paused | State::Syncing) {
+            self.mark_paused(&record, false).map_err(unavailable)?;
         }
-        let resumed = self.move_asked(&index, |record| match record.state {
-            State::Paused => Ok(record.moved(State::Syncing, None)),
-            State::Bootstrapping | State::Syncing => Err(refuse(
-                400,
-                "resource_already_exists_exception",
-                // ALLOC: error path; one message.
-                format!("Replication on Index {index} is already running"),
-            )),
-            // ALLOC: error path; one message.
-            state => Err(RestError::illegal_argument(format!(
-                "Cannot resume when in {} state",
-                state.name().to_ascii_uppercase()
-            ))),
-        })?;
-        self.mark_paused(&resumed, false);
+        let resumed = self
+            .move_asked(&index, |record| match record.state {
+                State::Paused => Ok(record.moved(State::Syncing, None)),
+                state => Err((None, not_resumable(&index, state))),
+            })
+            .map_err(|(_, refused)| refused)?;
+        self.mark_paused(&resumed, false).map_err(unavailable)?;
         self.nudge_server(&index);
         resp.send(200, JSON, br#"{"acknowledged":true}"#)
     }
 
     /// Moves the record of the follow into `index` to what `next` makes of
-    /// it, at the next epoch, by compare-and-swap: the record written.
+    /// it, at the next epoch, by compare-and-swap: the record written, or
+    /// the refusal and, when `next` refused it, the record it refused.
     fn move_asked(
         &self,
         index: &str,
-        next: impl Fn(&Follow) -> Result<Follow, RestError>,
-    ) -> Result<Follow, RestError> {
+        next: impl Fn(&Follow) -> Result<Follow, Refused>,
+    ) -> Result<Follow, Refused> {
         for _ in 0..TRIES {
-            let Some((record, generation)) =
-                follow::read(&*self.store, &self.base, index).map_err(unavailable)?
+            let Some((record, generation)) = follow::read(&*self.store, &self.base, index)
+                .map_err(|e| (None, unavailable(e)))?
             else {
-                return Err(not_following(index));
+                return Err((None, not_following(index)));
             };
             let mut moved = next(&record)?;
             moved.epoch = record.epoch.saturating_add(1);
             if follow::swap(&*self.store, &self.base, generation, &moved)
-                .map_err(unavailable)?
+                .map_err(|e| (None, unavailable(e)))?
                 .is_some()
             {
                 return Ok(moved);
             }
         }
-        Err(refuse(
-            409,
-            "replication_exception",
-            // ALLOC: error path; one message.
-            format!("the replication record of [{index}] kept changing"),
+        Err((
+            None,
+            refuse(
+                409,
+                "replication_exception",
+                // ALLOC: error path; one message.
+                format!("the replication record of [{index}] kept changing"),
+            ),
         ))
     }
 }
