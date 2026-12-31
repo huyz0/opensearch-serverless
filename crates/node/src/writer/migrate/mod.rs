@@ -9,7 +9,9 @@ mod divert;
 pub mod follow;
 pub(super) mod followed;
 pub mod guard;
-pub(in crate::writer) mod moving;
+pub(crate) mod moving;
+#[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
+pub mod moving_ask;
 pub mod nudge;
 pub mod plan;
 pub mod record;

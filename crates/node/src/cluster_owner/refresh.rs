@@ -122,6 +122,38 @@ impl<S: IndexSource, L: Leases, B: BulkSend> ClusterRoutes<S, L, B> {
             Err(e) => Err(format!("[{node}] could not be asked for a page: {e:?}")),
         }
     }
+
+    /// Asks `node` to seal `shard` of `index`, which it holds, or to lift
+    /// its seal, waiting at most `wait`.
+    pub(super) fn ask_seal(
+        &self,
+        node: &str,
+        index: &IndexInfo,
+        shard: u32,
+        sealed: bool,
+        wait: std::time::Duration,
+    ) -> Result<(), String> {
+        let number = i32::try_from(shard).map_err(|_| "a shard number past the wire's range")?;
+        let request = oss_transport::actions::slot_seal::SealRequest {
+            parent: oss_transport::stream::TaskId::default(),
+            shard: ShardRef {
+                // ALLOC: two bounded index identifiers.
+                index_name: index.name.clone(),
+                index_uuid: index.uuid.clone(),
+                shard: number,
+            },
+            sealed,
+        };
+        match self.send.seal(node, &request, wait) {
+            Ok(oss_transport::actions::slot_seal::SealResponse::Done) => Ok(()),
+            Ok(oss_transport::actions::slot_seal::SealResponse::Refused(why)) => {
+                // ALLOC: error path; one message.
+                Err(format!("[{node}] did not seal: {why}"))
+            }
+            // ALLOC: error path; one message.
+            Err(e) => Err(format!("[{node}] could not be asked to seal: {e:?}")),
+        }
+    }
 }
 
 fn transport_failure(error: ForwardError) -> RefreshFailure {

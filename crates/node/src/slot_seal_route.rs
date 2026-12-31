@@ -1,12 +1,13 @@
 //! `POST /_serverless/slot_moves/_seal?index=<name>[&lift=true]`: an
 //! administrator seals every shard of a concrete index whose slot this
-//! cluster's map freezes moving away, through this node's writer, or lifts
-//! the seal while the move has not ended. Each shard is held here (taken
-//! if no live node holds it), every write it acknowledged published, and
-//! its head marked; it then refuses writes on any node that takes it.
-//! A shard another live node holds is a failure naming that node, for the
-//! caller to ask it; the answer is 503 while any shard failed. Asking again
-//! once sealed writes nothing.
+//! cluster's map freezes moving away, through the writers, or lifts
+//! the seal while the move has not ended. Each shard is held by its
+//! placed owner (taken if no live node holds it), every write it
+//! acknowledged published, and its head marked; it then refuses writes on
+//! any node that takes it.
+//! A shard placed on another live node is sealed there, asked over the
+//! transport; the answer is 503 while any shard failed. Asking again once
+//! sealed writes nothing.
 
 use std::io::Write as _;
 use std::sync::Arc;
@@ -102,7 +103,7 @@ impl Seal {
         // ALLOC: one entry a shard that failed, at most the index's shards.
         let mut failed: Vec<(u32, String)> = Vec::new();
         for shard in 0..info.shards {
-            if let Err(mut why) = self.role.seal_for_move(&info, shard, !lift) {
+            if let Err(mut why) = self.role.seal_where_held(&info, shard, !lift) {
                 why.truncate(why.floor_char_boundary(MAX_REASON_BYTES));
                 failed.push((shard, why));
             }

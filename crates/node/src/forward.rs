@@ -20,6 +20,7 @@ use oss_transport::actions::migrate::{
 use oss_transport::actions::placement::{
     HANDED_ACTION, HandedRequest, HandedResponse, PREPARE_ACTION, PrepareRequest, PrepareResponse,
 };
+use oss_transport::actions::slot_seal::{SEAL_ACTION, SealRequest, SealResponse};
 use oss_transport::actions::write::{BULK_ACTION, BULK_EXTENDED_ACTION, BulkRequest, BulkResponse};
 use oss_transport::auth::Authenticator;
 use oss_transport::client::{CallError, Client};
@@ -416,6 +417,31 @@ impl<L: Leases> BulkForwarder<L> {
         )?;
         LeaderPollResponse::read(&mut Input::new(answer.message()))
             .map_err(|_| ForwardError::BadAnswer)
+    }
+
+    /// Asks node `node_id` to seal a shard it holds for a slot move, or to
+    /// lift its seal, waiting at most `wait`.
+    ///
+    /// # Errors
+    ///
+    /// [`ForwardError`]: nothing sent, the node gone, or the call failed.
+    pub fn seal(
+        &self,
+        node_id: &str,
+        request: &SealRequest,
+        wait: Duration,
+    ) -> Result<SealResponse, ForwardError> {
+        let (lease, address) = owner_of(&self.leases, node_id)?;
+        let answer = signed_call(
+            &self.client,
+            &self.auth,
+            SEAL_ACTION,
+            (&lease, address),
+            self.timeout.min(wait),
+            COUNT_HINT_BYTES,
+            |out| request.write(out),
+        )?;
+        SealResponse::read(&mut Input::new(answer.message())).map_err(|_| ForwardError::BadAnswer)
     }
 }
 

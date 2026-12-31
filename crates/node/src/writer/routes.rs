@@ -137,6 +137,24 @@ pub trait Routes: Send + Sync {
         Err("the shard is held by another node".to_owned())
     }
 
+    /// Asks node `node` to seal `shard` of `index` for a slot move, or to
+    /// lift its seal (`sealed` false), waiting at most `wait`. A route that
+    /// never names another owner has no one to ask.
+    ///
+    /// # Errors
+    ///
+    /// The node not reached, or its seal refused.
+    fn seal_remote(
+        &self,
+        _node: &str,
+        _index: &IndexInfo,
+        _shard: u32,
+        _sealed: bool,
+        _wait: std::time::Duration,
+    ) -> Result<(), String> {
+        Err("the shard is held by another node".to_owned())
+    }
+
     /// Tells node `node` that the record of migration `id` changed, so its
     /// run reads it now: whether the run is there. A route with no
     /// transport tells no one.

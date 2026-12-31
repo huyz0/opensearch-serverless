@@ -17,10 +17,10 @@ use oss_writer::bulk::IndexInfo;
 use crate::settings::clusters_live::LiveClusters;
 
 /// The reason's prefix, which names the refusal's type in a bulk answer.
-pub(in crate::writer) const FROZEN: &str = "serverless_slot_frozen";
+pub(crate) const FROZEN: &str = "serverless_slot_frozen";
 
 /// The type a write into a sealed shard is refused with.
-pub(in crate::writer) const SEALED: &str = "serverless_slot_sealed";
+pub(crate) const SEALED: &str = "serverless_slot_sealed";
 
 /// How many times a seal publishes again when writes landed while it
 /// published.
