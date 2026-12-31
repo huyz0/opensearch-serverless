@@ -4,10 +4,12 @@
 use std::sync::Arc;
 
 use oss_stock_cluster_state::ClusterState;
+use oss_stock_coordination::settings::{CheckSettings, CoordinationSettings};
 use oss_stock_coordination::wire::{ApplyCommitRequest, Join, JoinRequest, StartJoinRequest};
 use oss_stock_manager::CoordinationState;
 use oss_transport::node::DiscoveryNode;
 
+use crate::followers::CheckId;
 use crate::joins::JoinTask;
 use crate::publication::Form;
 use crate::service::TaskFailure;
@@ -99,6 +101,18 @@ pub enum Effect<C> {
         /// Its term.
         term: i64,
     },
+    /// Send `internal:coordination/fault_detection/follower_check` to a
+    /// node, then call [`super::Leader::follower_check_answered`] once.
+    FollowerCheck {
+        /// The check.
+        id: CheckId,
+        /// The node checked.
+        to: Box<DiscoveryNode>,
+        /// This manager's term.
+        term: i64,
+        /// How long to wait for the answer.
+        timeout_ms: u64,
+    },
     /// A node removal or reroute failed, for the host's log at error
     /// level (`unexpected failure during [source]`).
     TaskFailed {
@@ -171,6 +185,11 @@ pub struct LeaderSettings {
     pub publish_timeout_ms: u64,
     /// `cluster.auto_shrink_voting_configuration` (on).
     pub auto_shrink: bool,
+    /// `cluster.fault_detection.follower_check.*` (1 s, 10 s, 3; the
+    /// retry count is read once).
+    pub follower_check: CheckSettings,
+    /// `cluster.follower_lag.timeout`, in milliseconds (90 s).
+    pub lag_timeout_ms: u64,
 }
 
 impl Default for LeaderSettings {
@@ -178,6 +197,8 @@ impl Default for LeaderSettings {
         Self {
             publish_timeout_ms: 30_000,
             auto_shrink: true,
+            follower_check: CoordinationSettings::default().follower_check,
+            lag_timeout_ms: 90_000,
         }
     }
 }

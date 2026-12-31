@@ -221,7 +221,10 @@ fn a_hand_over_not_won_naming_another_manager_or_past_its_term_is_refused() {
         Leader::<_, _, u32>::new(
             h,
             rust(),
-            Limits { queued_tasks: 4 },
+            Limits {
+                queued_tasks: 4,
+                lag_checks: 4,
+            },
             LeaderSettings::default(),
             Box::new(Unbounded),
             Box::new(crate::leader_sim::NoAllocation),
@@ -246,7 +249,10 @@ fn a_hand_over_not_won_naming_another_manager_or_past_its_term_is_refused() {
         Leader::<_, _, u32>::new(
             h,
             other,
-            Limits { queued_tasks: 4 },
+            Limits {
+                queued_tasks: 4,
+                lag_checks: 4,
+            },
             LeaderSettings::default(),
             Box::new(Unbounded),
             Box::new(crate::leader_sim::NoAllocation),
@@ -266,7 +272,7 @@ fn the_publish_timeout_follows_the_settings_and_idle_wakes_nothing() {
     assert_eq!(l.next_wake_ms(), None);
     l.set_settings(LeaderSettings {
         publish_timeout_ms: 500,
-        auto_shrink: true,
+        ..LeaderSettings::default()
     });
     let _ = join(&mut l, &peer("d1", false), 1, 100);
     let seen = {
@@ -348,7 +354,10 @@ fn the_hand_over_peers_stay_known() {
     let Ok(l) = Leader::<_, _, u32>::new(
         h,
         rust(),
-        Limits { queued_tasks: 4 },
+        Limits {
+            queued_tasks: 4,
+            lag_checks: 4,
+        },
         LeaderSettings::default(),
         Box::new(Unbounded),
         Box::new(crate::leader_sim::NoAllocation),
