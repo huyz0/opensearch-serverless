@@ -29,7 +29,7 @@ use super::super::shard_actions::refuse;
 use super::permits::{Blocked, Permit};
 use super::primary_group::Group;
 use super::primary_writes::Report;
-use super::shards::{StockShards, lock};
+use super::shards::{StockShards, lock, lock_now};
 use super::slot::Slot;
 
 /// How long a handoff waits for the operations under way to finish
@@ -120,7 +120,8 @@ impl StockShards {
         let Some(slot) = self.slot(shard) else {
             return Ok(None);
         };
-        let mut held = lock(&slot);
+        // The group only: a segment a bulk builds need not be waited for.
+        let mut held = lock_now(&slot);
         let Some(relocated) = held.group.as_ref().map(Group::is_relocated) else {
             return Ok(None);
         };
