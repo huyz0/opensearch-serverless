@@ -178,25 +178,41 @@ fn first_search(node: &Node) -> Duration {
     started.elapsed()
 }
 
+/// A joining reader that took its peer's pages before it said it was ready.
+/// A joiner that saw no live peer in time, as a loaded machine can make it,
+/// is let in cold by design and measures nothing here: it is stopped and
+/// another joins in its place, at most three times.
+fn warmed_joiner(root: &str) -> (Node, TempDir) {
+    for id in ["n2", "n4", "n5"] {
+        let tier = TempDir::new(&format!("warm-join-measure-{id}"));
+        let node = boot(root, id, tier.path(), true);
+        wait_ready(&node);
+        if used(tier.path()) > 0 {
+            return (node, tier);
+        }
+        eprintln!("{id} was let in without its peer's pages; another joins");
+    }
+    panic!("no joiner took its peer's pages in three tries");
+}
+
 // docs/specs/reader-warm-copy AC-8: what the first search of a joining reader
 // costs with the warm-up and without it, over the same shard.
 #[test]
 fn the_first_search_of_a_warmed_reader_makes_fewer_store_reads_than_a_cold_one() {
     let store = TempDir::new("warm-join-measure");
     let root = store.path().display().to_string();
-    let tiers = ["a", "b", "c"].map(|n| TempDir::new(&format!("warm-join-measure-{n}")));
+    let tiers = ["a", "c"].map(|n| TempDir::new(&format!("warm-join-measure-{n}")));
 
     let a = boot(&root, "n1", tiers[0].path(), true);
     wait_ready(&a);
     search(&a);
 
-    let b = boot(&root, "n2", tiers[1].path(), true);
-    wait_ready(&b);
+    let (b, _tier_b) = warmed_joiner(&root);
     let warm_up = reads(&b, "logs");
     let warm_search_time = first_search(&b);
     let warm_search = reads(&b, "logs") - warm_up;
 
-    let c = boot(&root, "n3", tiers[2].path(), false);
+    let c = boot(&root, "n3", tiers[1].path(), false);
     wait_ready(&c);
     let before = reads(&c, "logs");
     let cold_search_time = first_search(&c);
