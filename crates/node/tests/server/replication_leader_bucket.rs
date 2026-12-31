@@ -209,12 +209,20 @@ fn followers_of_one_leader_bucket_share_a_read_a_round() {
     assert!(reason.starts_with("AutoPaused: "), "{paused}");
     assert!(reason.contains("not a member"), "{paused}");
     // Its entry is marked paused, so no read of the registry reads its
-    // record; a resume tries it again, and it pauses again.
-    let entry = paused_entry(&store, "three-copy");
-    assert_eq!(
-        entry,
-        Some(oss_node::writer::migrate::bucket::State::Paused)
-    );
+    // record; a resume tries it again, and it pauses again. The stream
+    // writes the record before it marks the entry, so the mark may land
+    // just after the status shows the pause.
+    let started = Instant::now();
+    while paused_entry(&store, "three-copy")
+        != Some(oss_node::writer::migrate::bucket::State::Paused)
+    {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "entry still {:?}",
+            paused_entry(&store, "three-copy")
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
     let r = call(
         &node,
         "POST",
