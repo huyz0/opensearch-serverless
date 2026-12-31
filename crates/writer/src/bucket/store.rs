@@ -36,12 +36,24 @@ pub enum ManifestWrite {
 }
 
 impl ManifestWrite {
+    /// The manifest as written; refused past what a read takes, as a
+    /// sealed member's JSON could grow, so no write leaves it unreadable.
     fn encode(self, manifest: &BucketManifest) -> Result<Vec<u8>, FormatError> {
-        match self {
+        let bytes = match self {
+            // A sealed member's seal is kept only in JSON.
+            _ if manifest.any_sealed() => manifest.encode(),
             Self::Json => manifest.encode(),
             Self::Compact(codec) => manifest.encode_compact(codec),
             Self::Auto(codec) => manifest.encode_compact_auto(codec),
+        }?;
+        if bytes.len() > READ_BYTES {
+            return Err(FormatError::TooLarge {
+                what: "a bucket manifest",
+                limit: u64::try_from(READ_BYTES).unwrap_or(u64::MAX),
+                actual: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+            });
         }
+        Ok(bytes)
     }
 }
 

@@ -26,6 +26,9 @@ use crate::manifest::CommitManifest;
 
 const WHAT: &str = "bucket manifest";
 
+/// A member's seal field in the JSON encoding.
+const SEALED_FIELD: &str = "serverless_sealed";
+
 /// Where under a deployment's base the buckets are (`BucketStore.ROOT`).
 pub const BUCKETS_PREFIX: &str = "buckets/";
 
@@ -42,6 +45,12 @@ pub struct BucketMember {
     /// The latest commit as the JSON of a shard's commit register, or
     /// `None` before the member's first.
     pub commit: Option<Vec<u8>>,
+    /// Whether the member is sealed for a move to another serverless
+    /// cluster: its holder takes no write and lands no commit until the
+    /// seal is lifted. Kept only in the JSON encoding, as
+    /// `"serverless_sealed":true`; a manifest with a sealed member is never
+    /// written compact.
+    pub sealed: bool,
 }
 
 /// What a bucket manifest says about one index.
@@ -169,6 +178,7 @@ fn json_member(value: &[u8], index_uuid: &str) -> Result<BucketEntry, FormatErro
 pub(super) fn json_entry(json: &mut Reader<'_>) -> Result<BucketMember, FormatError> {
     json.start_object("a member must be an object")?;
     let (mut index_name, mut version, mut commit) = (None, None, None);
+    let mut sealed = None;
     while let Some(field) = json.next_field()? {
         if field == "commit" && json.next_is_object() {
             let raw = json.raw_object("a commit must be an object")?;
@@ -180,6 +190,10 @@ pub(super) fn json_entry(json: &mut Reader<'_>) -> Result<BucketMember, FormatEr
         let token = json.expect_token()?;
         match (field.as_ref(), token) {
             ("index", Token::Str(text)) => index_name = Some(text.into_owned()),
+            (SEALED_FIELD, Token::Bool(value)) if sealed.is_none() => sealed = Some(value),
+            (SEALED_FIELD, _) => {
+                return Err(corrupt(WHAT, "a member's seal is one boolean"));
+            }
             ("version", Token::Int(number)) => {
                 version = Some(
                     u64::try_from(number)
@@ -200,5 +214,6 @@ pub(super) fn json_entry(json: &mut Reader<'_>) -> Result<BucketMember, FormatEr
         index_name,
         version,
         commit,
+        sealed: sealed.unwrap_or(false),
     })
 }
