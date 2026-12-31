@@ -14,6 +14,8 @@ use super::{ActiveShards, Ask, Nodes, evaluate};
 /// `WildcardStates` bits for closed and hidden indices: with both, `*`
 /// names every index, as `_all` does.
 const CLOSED_AND_HIDDEN: u8 = 0b110;
+/// `Priority.LANGUID`'s value, the last.
+const LANGUID: u8 = 5;
 /// The `ignore_unavailable` option's bit.
 const IGNORE_UNAVAILABLE: u8 = 0b1;
 
@@ -66,6 +68,9 @@ impl Ask {
             // `NONE`; Java asserts `DEFAULT` (-2) is never on a request.
             _ => ActiveShards::None,
         };
+        if let Some(priority) = request.wait_for_events.filter(|p| *p > LANGUID) {
+            return Err(format!("can't find priority for [{priority}]"));
+        }
         let nodes = match request.wait_for_nodes.as_str() {
             "" => None,
             text => Some(Nodes::parse(text).map_err(|e| reason(&e))?),
@@ -80,6 +85,8 @@ impl Ask {
             no_initializing: request.wait_for_no_initializing_shards,
             active,
             nodes,
+            // Java checks it only for a local read, which is never
+            // forwarded; the leader always has a manager.
             weighed_in: false,
             human: false,
         })

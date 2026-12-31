@@ -360,6 +360,8 @@ impl Run {
                 view.applied_uuid = Some(state.state_uuid.clone());
                 drop(view);
                 self.committed.applied(state);
+                // After the slot holds it, so the health waits see it.
+                self.handing_on.wake.poke();
                 None
             }
             Out::Committed(_) => None,

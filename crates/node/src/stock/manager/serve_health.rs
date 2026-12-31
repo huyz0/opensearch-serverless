@@ -5,8 +5,10 @@
 //! A request whose waits already hold, or with no time to wait, is
 //! answered at once; one that waits is handed to [`super::health_waits`],
 //! which answers it when a later state meets it or its time runs out. A
-//! wait for events waits until the leader's queue is empty: Java runs a
-//! no-op task at the asked priority, so this waits at least as long.
+//! wait for events waits until the leader's queue is empty at the same
+//! moment the other waits hold: Java runs a no-op task at the asked
+//! priority and then waits for the rest, so under a steady stream of
+//! tasks this can time out where Java would answer.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -104,7 +106,7 @@ impl HealthCheck {
         }
         let Some(later) = defer.and_then(|d| d.take()) else {
             return Err(RemoteException::rejected(
-                "the Rust cluster manager holds as many health waits as it may",
+                "the Rust cluster manager has no room to hold a health wait",
             ));
         };
         self.waits.add(Wait::new(ask, star_is_all, events, later));
@@ -174,9 +176,7 @@ pub(crate) fn response(
         timed_out,
         in_flight_fetch: Load::int(load.in_flight.load(Ordering::Acquire)),
         delayed_unassigned: count(h.counts.delayed_unassigned),
-        task_max_waiting: TimeValue::millis(
-            i64::try_from(load.waited_ms.load(Ordering::Acquire)).unwrap_or(i64::MAX),
-        ),
+        task_max_waiting: waited(load.waited_ms.load(Ordering::Acquire)),
     }
 }
 
@@ -206,6 +206,18 @@ fn index(i: &compute::IndexHealth) -> IndexHealth {
                 primary_active: s.primary_active,
             })
             .collect(),
+    }
+}
+
+/// `getMaxTaskWaitTime`: zero milliseconds with nothing waiting, else
+/// nanoseconds.
+fn waited(ms: u64) -> TimeValue {
+    if ms == 0 {
+        return TimeValue::millis(0);
+    }
+    TimeValue {
+        duration: i64::try_from(ms.saturating_mul(1_000_000)).unwrap_or(i64::MAX),
+        unit: 0,
     }
 }
 

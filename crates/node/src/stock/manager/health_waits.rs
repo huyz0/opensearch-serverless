@@ -3,7 +3,7 @@
 //! a state or empties its queue, each answered once it holds or its time
 //! runs out, so no transport worker is held while one waits.
 
-use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use oss_transport::exception::RemoteException;
@@ -21,8 +21,9 @@ use super::{Answering, Unserved};
 pub(crate) const MAX_WAITS: usize = 256;
 /// The longest the thread sleeps without a change, to notice a stop.
 const IDLE: Duration = Duration::from_secs(1);
-/// The largest health answer written.
-const ANSWER_LIMIT: usize = 64 << 20;
+/// The largest health answer written: one index at the shards level
+/// takes a few dozen bytes and each of its shards a dozen.
+const ANSWER_LIMIT: usize = 16 << 20;
 
 /// A signal that the leader changed: a state applied, its queue emptied,
 /// a wait added.
@@ -84,116 +85,137 @@ impl Wait {
 /// The waiting requests and the thread that answers them.
 pub(crate) struct Waits {
     held: Mutex<Vec<Wait>>,
+    max: usize,
     mode: Arc<Answering>,
     committed: Arc<Committed>,
-    thread: OnceLock<()>,
+    /// Whether the thread started, once the first wait came.
+    thread: OnceLock<bool>,
 }
 
 impl Waits {
     /// No request waiting yet; the thread starts with the first.
     pub(crate) fn new(mode: Arc<Answering>, committed: Arc<Committed>) -> Arc<Self> {
+        Self::holding(MAX_WAITS, mode, committed)
+    }
+
+    /// As [`Waits::new`], holding at most `max` at once.
+    pub(crate) fn holding(
+        max: usize,
+        mode: Arc<Answering>,
+        committed: Arc<Committed>,
+    ) -> Arc<Self> {
         Arc::new(Self {
-            // ALLOC: at most MAX_WAITS waits, grown as they come.
+            // ALLOC: at most `max` waits, grown as they come.
             held: Mutex::new(Vec::new()),
+            max,
             mode,
             committed,
             thread: OnceLock::new(),
         })
     }
 
-    /// Holds `wait` until it is met or runs out; refuses it past
-    /// [`MAX_WAITS`].
+    /// Holds `wait` until it is met or runs out; refuses it past the
+    /// bound, once the node stops, or with no thread to answer it.
     pub(crate) fn add(self: &Arc<Self>, wait: Wait) {
-        {
-            let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-            if held.len() >= MAX_WAITS {
-                drop(held);
-                wait.later.fail(RemoteException::rejected(
-                    "the Rust cluster manager holds as many health waits as it may",
-                ));
-                return;
-            }
-            held.push(wait);
-        }
-        self.thread.get_or_init(|| {
-            let waits = Arc::clone(self);
+        let started = *self.thread.get_or_init(|| {
+            let waits = Arc::downgrade(self);
             let started = std::thread::Builder::new()
                 .name("stock-health-waits".to_owned())
-                .spawn(move || waits.run());
-            if let Err(error) = started {
+                .spawn(move || run(&waits));
+            if let Err(error) = &started {
                 oss_obs::error!(
                     "stock cluster-manager could not start its health waits",
                     error = &error.to_string()
                 );
-                let held =
-                    std::mem::take(&mut *self.held.lock().unwrap_or_else(PoisonError::into_inner));
-                for wait in held {
-                    wait.later.fail(RemoteException::rejected(
-                        "the Rust cluster manager could not start its health waits",
-                    ));
-                }
             }
+            started.is_ok()
         });
-        self.mode.wake.poke();
-    }
-
-    fn run(&self) {
-        let mut seen = 0;
-        loop {
-            let closed = self.committed.wait_change(u64::MAX, Instant::now()).closed;
-            let next = self.check(closed);
-            if closed {
+        if !started || self.committed.wait_change(u64::MAX, Instant::now()).closed {
+            wait.later.fail(super::serve_health::not_leading());
+            return;
+        }
+        {
+            let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+            if held.len() < self.max {
+                held.push(wait);
+                drop(held);
+                self.mode.wake.poke();
                 return;
             }
-            let idle = deadline(IDLE);
-            let until = next.map_or(idle, |at| at.min(idle));
-            seen = self.mode.wake.wait(seen, until);
         }
+        wait.later.fail(RemoteException::rejected(
+            "the Rust cluster manager holds as many health waits as it may",
+        ));
     }
 
-    /// Answers every wait met or out of time (or all of them once
-    /// `closing`); returns the next deadline.
+    /// Answers every wait met or out of time, or every one with the
+    /// refusal Java retries once `closing`; returns the next deadline.
+    ///
+    /// The waits are taken out of the list to check them, so a request
+    /// added meanwhile never waits on the check; each answer is written
+    /// and sent before the next is, so one answer's bytes are held at a
+    /// time. A peer that does not read holds this thread up to the
+    /// server's write timeout.
     pub(crate) fn check(&self, closing: bool) -> Option<Instant> {
         let now = Instant::now();
         let state = match self.mode.get() {
-            Unserved::Leading => self.committed.get(),
-            Unserved::HandingOn | Unserved::NotFound => None,
+            Unserved::Leading if !closing => self.committed.get(),
+            Unserved::Leading | Unserved::HandingOn | Unserved::NotFound => None,
         };
         let settled = self.mode.load.pending() == 0;
-        // ALLOC: at most MAX_WAITS answers, sent once the list is let go.
-        let mut answers = Vec::new();
-        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        let taken = std::mem::take(&mut *self.held.lock().unwrap_or_else(PoisonError::into_inner));
+        // ALLOC: at most `max` waits, moved back once checked.
+        let mut kept = Vec::with_capacity(taken.len());
         let mut next: Option<Instant> = None;
-        let mut index = 0;
-        while index < held.len() {
-            let wait = &held[index];
-            let out_of_time = closing || now >= wait.deadline;
-            let answer = match &state {
-                None => Some(Err(super::serve_health::not_leading())),
-                Some(state) => match wait.ask.check(state, wait.star_is_all) {
-                    Err(message) => Some(Err(super::serve_health::illegal(message))),
-                    Ok(checked) => {
-                        let done = checked.done && (!wait.events || settled);
-                        (done || out_of_time).then(|| encode(state, &checked, !done, &self.mode))
-                    }
-                },
+        for wait in taken {
+            let Some(state) = &state else {
+                wait.later.fail(super::serve_health::not_leading());
+                continue;
             };
-            match answer {
-                Some(answer) => answers.push((held.swap_remove(index).later, answer)),
-                None => {
-                    next = Some(next.map_or(wait.deadline, |n| n.min(wait.deadline)));
-                    index = index.saturating_add(1);
+            match wait.ask.check(state, wait.star_is_all) {
+                Err(message) => wait.later.fail(super::serve_health::illegal(message)),
+                Ok(checked) => {
+                    let done = checked.done && (!wait.events || settled);
+                    if done || now >= wait.deadline {
+                        match encode(state, &checked, !done, &self.mode) {
+                            Ok(bytes) => wait.later.answer(&bytes),
+                            Err(failure) => wait.later.fail(failure),
+                        }
+                    } else {
+                        next = Some(next.map_or(wait.deadline, |n| n.min(wait.deadline)));
+                        kept.push(wait);
+                    }
                 }
             }
         }
-        drop(held);
-        for (later, answer) in answers {
-            match answer {
-                Ok(bytes) => later.answer(&bytes),
-                Err(failure) => later.fail(failure),
-            }
+        if !kept.is_empty() {
+            self.held
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .append(&mut kept);
         }
         next
+    }
+}
+
+/// Checks the waits whenever the leader changes, until the node stops or
+/// the waits are dropped.
+fn run(waits: &Weak<Waits>) {
+    let mut seen = 0;
+    loop {
+        let Some(this) = waits.upgrade() else {
+            return;
+        };
+        let closed = this.committed.wait_change(u64::MAX, Instant::now()).closed;
+        let next = this.check(closed);
+        if closed {
+            return;
+        }
+        let idle = deadline(IDLE);
+        let until = next.map_or(idle, |at| at.min(idle));
+        let mode = Arc::clone(&this.mode);
+        drop(this);
+        seen = mode.wake.wait(seen, until);
     }
 }
 
@@ -203,6 +225,7 @@ fn encode(
     timed_out: bool,
     mode: &Answering,
 ) -> Result<Vec<u8>, RemoteException> {
+    // ALLOC: one answer at a time, at most ANSWER_LIMIT bytes.
     let mut bytes = Vec::new();
     write(
         state,

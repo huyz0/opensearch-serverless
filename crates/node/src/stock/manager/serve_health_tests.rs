@@ -51,7 +51,14 @@ fn a_leader_answers_the_health_of_its_applied_state() {
     assert_eq!(answer.state.nodes, 3);
     assert!(answer.state.has_cluster_manager);
     assert_eq!((answer.pending_tasks, answer.in_flight_fetch), (3, 1));
-    assert_eq!(answer.task_max_waiting, TimeValue::millis(250));
+    assert_eq!(
+        answer.task_max_waiting,
+        TimeValue {
+            duration: 250_000_000,
+            unit: 0
+        },
+        "nanoseconds, as Java"
+    );
     let ro = answer
         .state
         .indices

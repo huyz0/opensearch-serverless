@@ -39,6 +39,10 @@ struct Rig {
 
 impl Rig {
     fn start(state: ClusterState) -> Self {
+        Self::holding(MAX_WAITS, state)
+    }
+
+    fn holding(max: usize, state: ClusterState) -> Self {
         let mode = Arc::new(Answering::default());
         mode.set(Unserved::Leading);
         let committed = Arc::new(Committed::default());
@@ -46,7 +50,7 @@ impl Rig {
         let health = HealthCheck {
             mode: Arc::clone(&mode),
             committed: Arc::clone(&committed),
-            waits: Waits::new(Arc::clone(&mode), Arc::clone(&committed)),
+            waits: Waits::holding(max, Arc::clone(&mode), Arc::clone(&committed)),
         };
         let mut handlers = Handlers::new();
         handlers.insert(HEALTH.to_owned(), Arc::new(health) as Arc<dyn Handler>);
@@ -107,9 +111,17 @@ fn a_wait_is_answered_when_a_later_state_meets_it() {
         });
         std::thread::sleep(Duration::from_millis(200));
         assert!(!asked.is_finished(), "yellow: it waits");
-        rig.committed.applied(Arc::new(recorded(9)));
+        // As the driver does: the slot, then the wake.
         note(&rig.mode, &Out::Apply(Arc::new(recorded(9))));
+        rig.committed.applied(Arc::new(recorded(9)));
+        let woken = Instant::now();
+        rig.mode.wake.poke();
         let answer = asked.join().unwrap().unwrap();
+        assert!(
+            woken.elapsed() < IDLE / 2,
+            "answered on the wake, not the idle check: {:?}",
+            woken.elapsed()
+        );
         assert!(!answer.timed_out);
         assert_eq!(answer.status, 0, "green");
     });
@@ -150,7 +162,14 @@ fn a_wait_for_events_ends_once_the_queue_empties() {
     rig.mode.set_load((2, 1_500, 0));
     let answer = rig.ask(&request()).unwrap();
     assert_eq!(answer.pending_tasks, 2);
-    assert_eq!(answer.task_max_waiting, TimeValue::millis(1_500));
+    assert_eq!(
+        answer.task_max_waiting,
+        TimeValue {
+            duration: 1_500_000_000,
+            unit: 0
+        },
+        "nanoseconds, as Java"
+    );
 }
 
 #[test]
@@ -180,8 +199,12 @@ fn a_wait_is_refused_for_a_retry_once_this_node_stops_leading() {
 }
 
 #[test]
-fn waits_are_answered_when_the_node_stops() {
+fn waits_are_refused_for_a_retry_when_the_node_stops_and_after() {
     let rig = Rig::start(recorded(16));
+    let not_leading = |answer: Result<ClusterHealthResponse, CallError>| match answer {
+        Err(CallError::Remote(e)) => e.root().kind == Some(ExceptionKind::OpenSearch(9)),
+        other => panic!("{other:?}"),
+    };
     std::thread::scope(|scope| {
         let asked = scope.spawn(|| {
             rig.ask(&green_wait(TimeValue {
@@ -191,7 +214,46 @@ fn waits_are_answered_when_the_node_stops() {
         });
         std::thread::sleep(Duration::from_millis(200));
         rig.committed.close();
-        let answer = asked.join().unwrap().unwrap();
-        assert!(answer.timed_out, "answered as it stands");
+        assert!(
+            not_leading(asked.join().unwrap()),
+            "NodeClosedException, as Java's observer"
+        );
+    });
+    assert!(
+        not_leading(rig.ask(&green_wait(TimeValue {
+            duration: 20,
+            unit: 3
+        }))),
+        "no thread left to answer a later wait"
+    );
+}
+
+#[test]
+fn a_wait_past_the_bound_is_rejected_and_the_held_one_still_answered() {
+    let rig = Rig::holding(1, recorded(16));
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| {
+            rig.ask(&green_wait(TimeValue {
+                duration: 20,
+                unit: 3,
+            }))
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        match rig.ask(&green_wait(TimeValue {
+            duration: 20,
+            unit: 3,
+        })) {
+            Err(CallError::Remote(e)) => {
+                assert_eq!(
+                    e.root().kind,
+                    Some(ExceptionKind::Jdk(18)),
+                    "rejected: {e:?}"
+                );
+            }
+            other => panic!("past the bound: {other:?}"),
+        }
+        rig.committed.applied(Arc::new(recorded(9)));
+        rig.mode.wake.poke();
+        assert!(!first.join().unwrap().unwrap().timed_out);
     });
 }

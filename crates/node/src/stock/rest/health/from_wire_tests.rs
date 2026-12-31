@@ -132,6 +132,9 @@ fn what_this_node_does_not_answer_is_refused_by_name() {
     r.wait_for_status = Some(9);
     assert!(Ask::from_wire(&r).unwrap_err().contains("[9]"));
     r = request();
+    r.wait_for_events = Some(6);
+    assert!(Ask::from_wire(&r).unwrap_err().contains("priority for [6]"));
+    r = request();
     r.wait_for_nodes = ">=x".to_owned();
     assert!(Ask::from_wire(&r).unwrap_err().contains("For input string"));
 }
