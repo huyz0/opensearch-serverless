@@ -18,6 +18,7 @@ pub mod error;
 pub mod map;
 pub mod metadata;
 pub mod nodes;
+pub mod resolve;
 pub mod routing;
 pub mod state;
 pub mod wire;
