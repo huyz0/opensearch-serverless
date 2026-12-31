@@ -16,6 +16,7 @@ mod allocation;
 mod files;
 mod handing_on;
 mod leader_settings;
+mod serve_term;
 mod stand;
 
 pub(crate) use handing_on::{Answering, Unserved, handing_on};

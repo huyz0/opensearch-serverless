@@ -106,3 +106,9 @@ A code review (subagent) found no blocking issue and confirmed the 43 examples m
 
 - AC-27: `docs/specs/stock-leader/rig_lead.py` PASS: `rust-2` led after the Java manager was killed and the indices stayed green; the data node holding the index kept's replicas stopped and started again within the 40 s delay and held the same copies after; with a data node stopped for good, the index moved's replicas were allocated to the other two data nodes 40 s after it left. The first run found a rig gap, not a node one: a Java data node started again found no manager, since a data node keeps no node list on disk and its seeds named only the stopped Java nodes; the rig now seeds data nodes with the members too.
 
+## The leader answers the term check
+
+2026-12-31, on the branch of its PR. `cargo test -p oss-node --all-features --lib stock::`: 752 passed. Clippy with `-D warnings` clean. Rig: `docs/specs/stock-leader/rig_lead.py` PASS against stock 3.10.0.
+
+- AC-28: `a_leader_answers_the_term_and_version_of_the_state_it_applied`, `a_member_that_does_not_lead_tells_the_sender_to_retry`, `a_term_answer_past_the_frame_is_refused` in crates/node/src/stock/manager/serve_term_tests.rs; `a_leader_refuses_an_unserved_action_by_name`, `only_an_eligible_member_answers_unknown_actions_itself`, `the_handler_answers_by_the_mode_the_driver_set` in handing_on_tests.rs. Rig: with a member leading, a Java data node answered `_cluster/state` (naming the member as manager), `_cat/shards` and get mapping, and a create was refused naming `indices:admin/create`. The first run showed `_cat/indices` also needs `indices:monitor/settings/get`, which a Java node forwards to the manager; it is listed with the actions still refused.
+

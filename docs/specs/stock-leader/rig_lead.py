@@ -16,6 +16,9 @@ Java data nodes to the rig and stops its Java manager-eligible nodes, so run
   members; the manager is killed: a member stands, wins, finds no Java node
   to hand to and leads;
 - the data nodes follow the member, the indices stay green;
+- a Java node answers `_cluster/state`, `_cat/shards` and get mapping from
+  its own state, the leader answering the term check; a create is refused
+  by name;
 - a data node holding a copy stops: the leader removes it and its copy waits
   out the delay; it starts again within the delay and takes its copy back;
 - a data node stops for good: its copies are given to the other data node
@@ -31,6 +34,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -138,6 +142,34 @@ def local_manager(port):
     return found and found["name"]
 
 
+def read(port, path):
+    try:
+        return get(port, path)
+    except urllib.error.HTTPError as e:
+        fail(f"GET {path}: {e.code} {e.read().decode()[:600]}")
+
+
+def reads(port, leader):
+    """The term check is served, so a Java node answers these reads itself;
+    an action the leader does not serve is refused by name."""
+    state = read(port, "/_cluster/state/nodes,metadata,master_node")
+    if state["nodes"][state["master_node"]]["name"] != leader:
+        fail(f"_cluster/state names another manager: {state['master_node']}")
+    names = [i["index"] for i in read(port, "/_cat/shards?format=json&h=index")]
+    if not {"kept", "moved"} <= set(names):
+        fail(f"_cat/shards: {names}")
+    if "kept" not in read(port, "/kept/_mapping"):
+        fail("GET kept/_mapping")
+    try:
+        put(port, "/made-under-rust", {"settings": {"number_of_shards": 1}})
+        fail("an index was made while Rust leads")
+    except urllib.error.HTTPError as e:
+        body = e.read().decode()
+        if "does not serve [indices:admin/create] yet" not in body:
+            fail(f"create refused without the name: {e.code} {body[:300]}")
+    print("   _cluster/state, _cat/shards and GET _mapping answered; create refused by name")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", default=str(ROOT / "target" / "debug" / "oss-node"))
@@ -188,6 +220,9 @@ def main():
                  seconds=120)
         print(f"   {leader} leads after term {term}; the indices are green")
 
+        step("Java nodes answer cluster-manager reads from their own state")
+        reads(watch, leader)
+
         step("a data node stops and starts again within the delay")
         holder = next(n for _, primary, n in copies(watch, "kept") if not primary)
         holder_index = int(holder.split("-")[1])
@@ -221,7 +256,7 @@ def main():
         print(f"   moved: {copies(watch, 'moved')}, {took:.0f} s after the node left (delay {DELAY_S} s)")
         if local_manager(watch) != leader:
             fail(f"{leader} no longer leads: {local_manager(watch)}")
-        for text in ("stepped down", "could not lead", "does not serve an action"):
+        for text in ("stepped down", "could not lead"):
             if any(logged(log, text) for log in logs):
                 fail(f"a member logged that it {text}")
         print("PASS")
