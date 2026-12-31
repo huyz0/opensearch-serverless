@@ -91,7 +91,13 @@ public final class ResolveRecordings {
             { "metrics", "*", "-logs-1" },
             { "" },
             { ".*" },
-            { "*", "-.ds-*" } };
+            { "*", "-.ds-*" },
+            { "nope", "logs-2" },
+            { "x*", "logs-*" },
+            { "logs-2", "logs" },
+            { "*", "-_all" },
+            { "<foo" },
+            { "*", "-logs" } };
         List<IndicesOptions> options = new ArrayList<>();
         options.add(IndicesOptions.strictExpandOpen());
         options.add(IndicesOptions.lenientExpandOpen());
@@ -101,6 +107,14 @@ public final class ResolveRecordings {
         options.add(IndicesOptions.strictExpandOpenAndForbidClosedIgnoreThrottled());
         options.add(IndicesOptions.strictSingleIndexNoExpandForbidClosed());
         options.add(IndicesOptions.lenientExpandHidden());
+        options.add(IndicesOptions.lenientExpandOpenHidden());
+        options.add(new IndicesOptions(EnumSet.noneOf(Option.class), EnumSet.of(WildcardStates.CLOSED, WildcardStates.HIDDEN)));
+        options.add(
+            new IndicesOptions(
+                EnumSet.of(Option.FORBID_ALIASES_TO_MULTIPLE_INDICES, Option.FORBID_CLOSED_INDICES),
+                EnumSet.of(WildcardStates.OPEN)
+            )
+        );
         options.add(new IndicesOptions(EnumSet.of(Option.IGNORE_ALIASES), EnumSet.of(WildcardStates.OPEN)));
         options.add(new IndicesOptions(EnumSet.of(Option.ALLOW_NO_INDICES), EnumSet.of(WildcardStates.CLOSED)));
         options.add(new IndicesOptions(EnumSet.of(Option.FORBID_CLOSED_INDICES), EnumSet.of(WildcardStates.CLOSED)));

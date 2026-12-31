@@ -12,13 +12,19 @@
 - `*` patterns match indices, aliases and data streams by name; an alias or data stream stands for its indices; a hidden index or alias is matched only when hidden ones are expanded, or by a pattern that starts with a dot as the name does;
 - a `-` expression after a pattern takes its matches out; before any pattern it is a name;
 - missing names, aliases where aliases are ignored, aliases to several indices where that is forbidden, closed indices where they are forbidden, frozen indices where throttled ones are ignored, and names starting with `_` follow the Java's options and fail with its first resolution error, its class and message given by `ResolveError::java`;
-- date math is refused by name (`ResolveError::Unsupported`), not resolved.
+- date math (`<` ... `>`) is refused by name (`ResolveError::Unsupported`), not resolved;
+- of several resolution errors the first is reported, and a closed index refused with `IllegalArgumentException` wins at once, as the Java throws it.
 
-The names come back sorted; the Java returns them in hash-set order, which no answer depends on.
+Known limits:
+
+- Once a pattern or a missing name is in the list, the Java walks the expanded names in `HashSet` order, and when several of them fail differently, which error it reports follows that order. This port walks them sorted, so in that case it can report another of the same errors. Names that all exist keep the request's order, as in the Java.
+- The names come back sorted, not in hash-set order; no answer depends on their order.
+- `concreteIndexNames` only: no write-index resolution (`resolveToWriteIndex`), no preserved aliases or data streams, no list of accepted expressions, no system-index deprecation warning. Rollover, aliases and index-by-alias callers need those added before they use it.
+- The name lookup is built on each call, where the Java caches it per metadata; a caller on a large state should build it once per applied state.
 
 ## Acceptance criteria
 
-- AC-1: for every pairing of 26 expression lists (names, patterns, exclusions, aliases, a hidden alias, a data stream, missing, closed, frozen, invalid and empty names) with 14 `IndicesOptions` (the Java's named ones and edge sets), with and without data streams, and of 5 of them over a state with no index, the resolution is the names or the exception class and message that 3.10.0's own resolver gives over the same state.
+- AC-1: for every pairing of 32 expression lists (names, patterns, exclusions of names, aliases and `_all`, aliases, a hidden alias, a data stream, missing, closed, frozen, invalid and empty names, a `<` without a `>`, and pairs whose errors compete) with 17 `IndicesOptions` (the Java's named ones and edge sets), with and without data streams, and of 5 of them over a state with no index, the resolution is the names or the exception class and message that 3.10.0's own resolver gives over the same state.
 - AC-2: `simple_match` is `Glob.globMatch`; date math is refused by name.
 - AC-3: the crate stays at its layer (`scripts/check-layering.py`) and every module under 500 lines.
 

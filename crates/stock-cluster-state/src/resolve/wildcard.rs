@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use super::lookup::{Abstraction, CLOSED, Lookup};
-use super::{ALL, Options, ResolveError, aliases_not_supported, not_found, simple_match};
+use super::{ALL, Options, ResolveError, aliases_not_supported, plain_not_found, simple_match};
 
 /// `IndexMetadata.State.OPEN`'s id.
 const OPEN: u8 = 0;
@@ -73,7 +73,7 @@ fn inner(
     let mut wildcard_seen = false;
     for (i, expression) in expressions.iter().enumerate() {
         if expression.is_empty() {
-            errors.push(not_found(expression));
+            errors.push(plain_not_found(expression));
             continue;
         }
         if expression.starts_with('_') {
@@ -83,9 +83,13 @@ fn inner(
                 reason: "must not start with '_'.",
             });
         }
-        // The Java adds a name that exists before it looks at a leading
-        // dash; no index, alias or data stream name starts with one, so the
-        // steps below add it the same way.
+        if exists(options, lookup.get(expression.as_str())) {
+            if let Some(result) = result.as_mut() {
+                // ALLOC: one name per expression, once per resolution.
+                result.insert(expression.clone());
+            }
+            continue;
+        }
         let (add, expression) = match expression.strip_prefix('-') {
             Some(rest) if wildcard_seen => (false, rest),
             _ => (true, expression.as_str()),
@@ -96,9 +100,9 @@ fn inner(
             if !options.ignore_unavailable && !exists(options, lookup.get(expression)) {
                 match lookup.get(expression) {
                     Some(Abstraction::Alias { .. }) => {
-                        errors.push(aliases_not_supported(expression))
+                        errors.push(aliases_not_supported(expression));
                     }
-                    _ => errors.push(not_found(expression)),
+                    _ => errors.push(plain_not_found(expression)),
                 }
             }
             if add {
@@ -119,7 +123,7 @@ fn inner(
             }
         }
         if !options.allow_no_indices && empty {
-            errors.push(not_found(expression));
+            errors.push(plain_not_found(expression));
         }
         wildcard_seen = true;
     }

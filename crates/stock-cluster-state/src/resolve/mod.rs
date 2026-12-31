@@ -117,7 +117,10 @@ pub fn concrete_index_names(
     } else {
         expressions
     };
-    if let Some(math) = expressions.iter().find(|e| e.starts_with('<')) {
+    if let Some(math) = expressions
+        .iter()
+        .find(|e| e.starts_with('<') && e.ends_with('>'))
+    {
         // ALLOC: one message per refused request.
         return Err(ResolveError::Unsupported(format!(
             "date math [{math}] is not resolved by this node"
@@ -179,7 +182,10 @@ pub fn concrete_index_names(
                     concrete.insert(index.name.clone());
                 }
                 Ok(false) => {}
-                Err(e) => errors.push(e),
+                // The Java catches only `IndexClosedException` here; what
+                // else it throws wins over the errors before it.
+                Err(e @ ResolveError::IndexClosed(_)) => errors.push(e),
+                Err(e) => return Err(e),
             }
         }
     }
@@ -232,6 +238,15 @@ fn not_found(expression: &str) -> ResolveError {
         } else {
             NO_SUCH_INDEX
         },
+    }
+}
+
+/// The wildcard step's `indexNotFoundException`: never "no indices exist".
+fn plain_not_found(expression: &str) -> ResolveError {
+    ResolveError::IndexNotFound {
+        // ALLOC: the name, once per refused request.
+        index: Some(expression.to_owned()),
+        reason: NO_SUCH_INDEX,
     }
 }
 

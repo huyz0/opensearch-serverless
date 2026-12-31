@@ -170,5 +170,5 @@ fn every_recorded_resolution_is_the_javas() {
         assert_eq!(got, expected, "{line}");
         checked += 1;
     }
-    assert_eq!(checked, 798);
+    assert_eq!(checked, 1173);
 }
