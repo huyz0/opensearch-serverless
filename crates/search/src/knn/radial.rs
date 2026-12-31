@@ -83,14 +83,16 @@ pub(crate) fn radial(knn: &Knn, cx: &QueryContext<'_>) -> Result<Clause, Failure
     if knn.script_space.is_none() {
         stats::record(knn.mode, knn.filter.is_some());
     }
+    let beam = super::native_params::faiss_ef_search(knn, field);
     let leaf = KnnLeafQuery::new(
         knn.field.clone(),
         byte::target_of(knn, cx),
         KnnLeafKind::Radial { min_score },
     )
-    .map_err(engine)?;
-    // ALLOC: one key a radial query, from the field and the vector.
-    let key = format!("knn:{}:{:?}:{:?}", knn.field, walk, knn.vector);
+    .map_err(engine)?
+    .with_native_ef_search(beam);
+    // ALLOC: one key a radial query, from the field, the walk and the vector.
+    let key = format!("knn:{}:{:?}:{beam:?}:{:?}", knn.field, walk, knn.vector);
     // ALLOC: one box a radial query.
     let mut clause = DocumentClause::new(key, Arc::new(leaf));
     if let Some(filter) = &knn.filter {
