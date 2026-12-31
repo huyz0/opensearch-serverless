@@ -70,7 +70,7 @@ fn swap(uuid: &str, version: u64, term: u64) -> BTreeMap<String, Swap> {
 
 // AC-30
 #[test]
-fn a_seal_is_one_read_and_one_swap_and_a_second_asks_nothing() {
+fn a_seal_is_one_read_and_one_swap_and_a_second_only_reads() {
     let (e, store) = setup();
     let commits = commits(&store);
     let (gets, puts) = (e.meter().count(S3Op::Get), e.meter().count(S3Op::Put));
@@ -82,7 +82,11 @@ fn a_seal_is_one_read_and_one_swap_and_a_second_asks_nothing() {
     assert_eq!(m1.version, 1, "a seal lands no commit");
     let (gets, puts) = (e.meter().count(S3Op::Get), e.meter().count(S3Op::Put));
     commits.seal(BUCKET, "m1", true).unwrap();
-    assert_eq!(e.meter().count(S3Op::Get), gets);
+    assert_eq!(
+        e.meter().count(S3Op::Get) - gets,
+        1,
+        "a seal always reads afresh"
+    );
     assert_eq!(e.meter().count(S3Op::Put), puts);
     assert!(stored(&store).starts_with(b"{"), "a sealed bucket is JSON");
 }
@@ -148,4 +152,20 @@ fn a_seal_names_a_missing_bucket_or_member() {
         commits.seal(BUCKET, "ghost", true),
         Err(BucketError::NotAMember { .. })
     ));
+}
+
+// AC-30
+#[test]
+fn a_seal_never_trusts_the_manifest_this_node_last_wrote() {
+    let (_e, store) = setup();
+    let ours = commits(&store);
+    let theirs = commits(&store);
+    // Ours seals, then another holder lifts: ours still caches it sealed.
+    ours.seal(BUCKET, "m1", true).unwrap();
+    theirs.seal(BUCKET, "m1", false).unwrap();
+    ours.seal(BUCKET, "m1", true).unwrap();
+    assert!(
+        member(&store, "m1").sealed,
+        "the seal was asked of the store"
+    );
 }

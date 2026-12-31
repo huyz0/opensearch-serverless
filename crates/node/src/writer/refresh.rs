@@ -227,7 +227,7 @@ impl WriterRole {
                 committer,
             )
         };
-        let mut lost = false;
+        let (mut lost, mut sealed) = (false, false);
         let done = publishing.with_publisher(key, index, |publisher, node, now| {
             publisher.set_digest(digest);
             publisher.set_docs(docs);
@@ -237,6 +237,12 @@ impl WriterRole {
                 publisher.publish(&snapshot, snapshot.names(), term, node, -1, now)
             };
             lost = done.is_err() && publisher.adoption_lost();
+            sealed = matches!(
+                &done,
+                Err(PublishError::Bucket(
+                    oss_writer::bucket::BucketError::Sealed { .. }
+                ))
+            );
             Ok((done.map_err(|e| e.to_string())?, publisher.staged_age()))
         });
         let (done, age) = match done {
@@ -244,6 +250,11 @@ impl WriterRole {
             Err(reason) => {
                 if lost {
                     self.release_lost(key, slot);
+                }
+                if sealed {
+                    // A seal landed in the bucket's manifest after this
+                    // process opened the member: it takes no write after.
+                    lock(slot).set_sealed(true);
                 }
                 return Err(reason);
             }

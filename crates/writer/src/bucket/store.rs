@@ -19,7 +19,7 @@ const READ_FIRST: usize = 256 << 10;
 
 /// The most a register read keeps: a manifest is at most about 2 MiB when
 /// members are admitted, and a little more as they checkpoint.
-const READ_BYTES: usize = 8 << 20;
+pub(super) const READ_BYTES: usize = 8 << 20;
 
 /// What an open-bucket register read has room for: a generation in decimal.
 const OPEN_READ_BYTES: usize = 64;

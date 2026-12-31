@@ -78,8 +78,8 @@ impl super::super::WriterRole {
     /// # Errors
     ///
     /// The shard not opening here, a split of it under way, a publish
-    /// failing, the head no longer this process's, a bucket's member
-    /// (sealed in its bucket's entry, not here), or writes landing through
+    /// failing, the head (a member's bucket head) no longer this process's,
+    /// writes a bucket seal kept from landing, or writes landing through
     /// every try.
     pub(crate) fn seal_for_move(
         &self,
@@ -113,7 +113,21 @@ impl super::super::WriterRole {
                 // ALLOC: error path; one message.
                 return Err(format!("[{}][{shard}] was let go meanwhile", index.name).into());
             }
-            if held.sealed() == sealed {
+            // A lift asks the head (or the member's entry) whatever the slot
+            // says: a seal can land after the slot opened.
+            if sealed && held.sealed() {
+                // QUIESCED: `quiet_slot` above holds the shard's groups back.
+                if publishing.unpublished(&key, held.max_seq_no()) {
+                    // A bucket's seal landed after this process opened the
+                    // member and took writes: they cannot land while sealed.
+                    // ALLOC: error path; one message.
+                    return Err(format!(
+                        "[{}][{shard}] took writes the seal keeps from landing: lift the seal \
+                         and seal again",
+                        index.name
+                    )
+                    .into());
+                }
                 return Ok(());
             }
             // QUIESCED: `quiet_slot` above holds the shard's groups back.
