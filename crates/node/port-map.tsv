@@ -1856,6 +1856,8 @@ src/replication_route/stop.rs	new		a follow's stop: record stopped, each followe
 src/replication_route/settings.rs	new		the replication stream worker's persisted cluster settings
 src/replication_route/stream/held.rs	new		the follows a bucket server holds, each shard's schedule, and the poll budget
 src/replication_route/stream/held_tests.rs	new		tests of held.rs
+src/replication_route/stream/leader.rs	new		a follow's leader check: one descriptor read says deleted, replaced, moved or the same, and what the follow does
+src/replication_route/stream/leader_tests.rs	new		tests of leader.rs
 src/replication_route/stream/mod.rs	new		the replication stream worker: its thread, rounds and remote resolution
 src/replication_route/stream/registry.rs	new		which registry buckets a node serves, their reads and the follow nudges
 src/replication_route/stream/poller.rs	new		the leader poller: one cached read of a leader bucket an interval answers every follower node's pull

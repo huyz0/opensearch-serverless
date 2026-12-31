@@ -49,6 +49,7 @@ impl ReplicationService {
         tuning: &Tuning,
     ) {
         let now = crate::clock::now_millis();
+        let outcome = self.leader_checked(follow, outcome, tuning, now);
         let landed = outcome == Outcome::Came(Came::Landed);
         let then = {
             let mut inner = self.stream.lock();
@@ -253,6 +254,15 @@ pub(super) fn settle_held(
         Outcome::Came(came) => {
             s.reason = None;
             came
+        }
+        // A step the leader check left as it was.
+        Outcome::NoCommit => {
+            s.reason = None;
+            Came::Idle
+        }
+        Outcome::NotAMember(text) => {
+            drop_same(inner, follow);
+            return Then::Failed(generation, Why::StepFailed, text);
         }
         Outcome::Passing(kind) => {
             s.reason = Some(kind);
