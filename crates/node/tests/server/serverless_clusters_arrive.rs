@@ -151,7 +151,7 @@ fn a_target_lands_a_sealed_index_and_serves_it_after_the_flip() {
     assert_eq!(json(&r)["count"], 1, "{}", r.text());
 }
 
-// AC-34
+// AC-26, AC-34, AC-36
 #[test]
 fn a_move_called_off_drops_the_targets_copy_and_lifts_the_seal() {
     let (dir_a, dir_b) = (TempDir::new("drop-a"), TempDir::new("drop-b"));
@@ -186,9 +186,26 @@ fn a_move_called_off_drops_the_targets_copy_and_lifts_the_seal() {
     let r = post(&b, drop);
     assert_eq!(r.status, 409, "{}", r.text());
     maps([&a, &b], &origins, "2;_;0-5000=a>b;5001-16383=a");
-    // No follow made a copy yet.
+    // No follow made a copy yet: nothing of the move's to drop.
     let r = post(&b, drop);
-    assert_eq!(r.status, 409, "{}", r.text());
+    assert_eq!(r.status, 404, "{}", r.text());
+    // The source keeps a moving index: a delete would leave the target a
+    // copy of an index gone here.
+    let r = call(&a, "DELETE", "/tenant-42_x", None);
+    assert_eq!(r.status, 503, "{}", r.text());
+    // The listing keeps to the slots asked about: tenant-42 is slot 3554.
+    let names = "/_serverless/slot_moves/_names?target=b";
+    let r = call(&a, "GET", &format!("{names}&lo=3554&hi=3554"), None);
+    assert_eq!(
+        json(&r)["names"],
+        serde_json::json!(["tenant-42_x"]),
+        "{}",
+        r.text()
+    );
+    let r = call(&a, "GET", &format!("{names}&lo=0&hi=3553"), None);
+    assert_eq!(json(&r)["names"], serde_json::json!([]), "{}", r.text());
+    let r = call(&a, "GET", &format!("{names}&lo=9&hi=8"), None);
+    assert_eq!(r.status, 400, "{}", r.text());
     let r = post(
         &b,
         "/_serverless/slot_moves/_follow?index=tenant-42_x&remote=src",

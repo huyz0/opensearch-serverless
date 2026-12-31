@@ -165,10 +165,16 @@ def abort_step(where):
     return "done" if where[0] == "owned" else "drop"
 
 
+def origin_ids(text):
+    """The cluster ids `serverless.clusters.origins` names (`id=origin,...`)."""
+    return {part.partition("=")[0] for part in text.split(",") if part}
+
+
 def kind_of(name, settings_answer):
     """What a listed name is, from the source's `GET /<name>/_settings`
-    answer (None for 404): "index", "gone", or "other" for an alias or a
-    data stream, which resolve to other names."""
+    answer (None for 404): "index", "other" when it names other indices,
+    or "gone"; the caller asks whether a gone name is an alias or a data
+    stream."""
     if settings_answer is None:
         return "gone"
     return "index" if list(settings_answer) == [name] else "other"

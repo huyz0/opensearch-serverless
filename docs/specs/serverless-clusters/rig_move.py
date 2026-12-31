@@ -2,8 +2,10 @@
 """AC-35: scripts/slot-move/move.py over two serverless clusters, each one
 oss-node on its own fs root. A move of slots 0-5000 from a to b carries
 tenant-42's index with every document a acknowledged, stopped before
-its flip and resumed by a second run; then a move of tenant-7's slots is called off after its
-freeze and a, the owner, takes writes again with b holding no copy.
+its flip and resumed by a second run, writes acknowledged by the source
+while it follows reaching the target; then a move of tenant-7's slots is called off after its
+land and a, the owner, takes writes again with b holding no copy; and a
+move of a span holding an alias is refused and called off.
 
   rig_move.py [--bin target/debug/oss-node]
 
@@ -18,6 +20,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -84,6 +87,7 @@ def count(url, index):
 
 
 def tool(*args):
+    args = (*args, "--settle-seconds", "0.5")
     done = subprocess.run([sys.executable, str(TOOL), *args], capture_output=True, text=True)
     print(done.stdout, end="")
     return done.returncode, done.stderr
@@ -119,20 +123,47 @@ def main():
         # tenant-42 is slot 3554: move 0-5000 up to its flip, then resume
         # the move in a second run.
         bulk(a, "tenant-42_x", 50, 60)
-        rc, err = tool(*clusters, "--slots", "0-5000", "--to", "b", "--remote", "src",
-                       "--stop-before-flip", "--wait-seconds", "120")
+        # Writes go on through the source while the move follows; what it
+        # acknowledges must reach the target.
+        acked, stop = set(), threading.Event()
+
+        def writer():
+            n = 0
+            while not stop.is_set():
+                body = "".join(f'{{"index":{{"_id":"w{n + i}"}}}}\n{{"n":{n + i}}}\n'
+                               for i in range(5))
+                status, answer = call(a, "POST", "/tenant-42_x/_bulk", body)
+                if status == 200:
+                    acked.update(item["index"]["_id"] for item in answer["items"]
+                                 if item["index"]["status"] in (200, 201))
+                n += 5
+                time.sleep(0.05)
+        thread = threading.Thread(target=writer)
+        thread.start()
+        try:
+            rc, err = tool(*clusters, "--slots", "0-5000", "--to", "b", "--remote", "src",
+                           "--stop-before-flip", "--wait-seconds", "120")
+        finally:
+            stop.set()
+            thread.join()
         if rc != 0:
             raise SystemExit(f"FAIL: move up to its flip: {err}")
+        held = must(a, "GET", "/_cluster/settings?flat_settings=true")["persistent"]
+        if held["serverless.clusters.slots"].split(";")[2] != "0-5000=a>b!":
+            raise SystemExit(f"FAIL: stopped before the flip, the map reads {held}")
+        print(f"writes acknowledged while moving: {len(acked)}")
         rc, err = tool(*clusters, "--slots", "0-5000", "--to", "b", "--remote", "src",
                        "--wait-seconds", "120")
         if rc != 0:
             raise SystemExit(f"FAIL: move: {err}")
+        must(b, "POST", "/tenant-42_x/_refresh")
+        want = 60 + len(acked)
         for url in (a, b):
-            if count(url, "tenant-42_x") != 60:
-                raise SystemExit(f"FAIL: {url} counts {count(url, 'tenant-42_x')} of 60")
+            if count(url, "tenant-42_x") != want:
+                raise SystemExit(f"FAIL: {url} counts {count(url, 'tenant-42_x')} of {want}")
         # A request naming the index in its path, sent to a, goes to b.
         must(a, "PUT", "/tenant-42_x/_doc/late?refresh=true", {"n": 60})
-        if count(b, "tenant-42_x") != 61:
+        if count(b, "tenant-42_x") != want + 1:
             raise SystemExit("FAIL: a write after the flip did not reach b")
         rc, _ = tool(*clusters, "--slots", "0-5000", "--to", "b", "--remote", "src")
         if rc != 0:
@@ -142,7 +173,7 @@ def main():
         # is called off.
         slot = must(a, "GET", "/_cluster/settings?flat_settings=true")
         print("map:", slot["persistent"]["serverless.clusters.slots"])
-        span = "5001-16383"
+        span = "15000-16383"
         rc, err = tool(*clusters, "--slots", span, "--to", "b", "--remote", "src",
                        "--stop-before-flip", "--wait-seconds", "120")
         if rc != 0:
@@ -158,6 +189,21 @@ def main():
         listed = must(b, "GET", "/_cat/indices?format=json")
         if any(i["index"] == "tenant-7_y" for i in listed):
             raise SystemExit(f"FAIL: b keeps a copy after the abort: {listed}")
+        # tenant-8 is slot 8512, with an alias: the move refuses it at its
+        # follow, and is called off.
+        must(a, "PUT", "/tenant-8_z", {"settings": {"number_of_shards": 1},
+                                       "aliases": {"tenant-8_all": {}}})
+        rc, err = tool(*clusters, "--slots", "8000-9000", "--to", "b", "--remote", "src",
+                       "--wait-seconds", "120")
+        if rc == 0 or "aliases or data streams" not in err:
+            raise SystemExit(f"FAIL: a move with an alias went on: {rc} {err}")
+        rc, err = tool(*clusters, "--slots", "8000-9000", "--to", "b", "--abort",
+                       "--wait-seconds", "120")
+        if rc != 0:
+            raise SystemExit(f"FAIL: abort with an alias: {err}")
+        must(a, "PUT", "/tenant-8_z/_doc/1?refresh=true", {"n": 1})
+        print("map:", must(a, "GET", "/_cluster/settings?flat_settings=true")
+              ["persistent"]["serverless.clusters.slots"])
         print("PASS")
     finally:
         for proc in procs:

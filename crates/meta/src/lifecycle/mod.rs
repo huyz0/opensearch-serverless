@@ -204,7 +204,7 @@ impl<'a> IndexLifecycle<'a> {
         }
         // Before the heads are read and the intent filed: a sealed or
         // frozen index costs a refused delete nothing.
-        self.descriptors.check_held(name, read.held)?;
+        self.descriptors.check_delete_held(name, read.held)?;
         let conditional = self.descriptors.deletes == DeleteMode::Conditional;
         let owned = if conditional {
             self.heads.read_all_of(name, read.shards, &read.uuid)?

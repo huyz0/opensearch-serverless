@@ -69,6 +69,21 @@ impl DescriptorStore {
         }
     }
 
+    /// [`Self::check_held`] for a delete: the change check's delete rule.
+    ///
+    /// # Errors
+    ///
+    /// The check's refusal, or 503 [`SLOT_SEALED`].
+    pub fn check_delete_held(&self, name: &str, held: HeldAt) -> Result<(), MetaError> {
+        if held.sealed {
+            return self.check_held(name, held);
+        }
+        match &self.change_check {
+            Some(check) => check.check_delete(name),
+            None => Ok(()),
+        }
+    }
+
     /// Whether a change may meet a sealed record: the change check says
     /// slots can move.
     #[must_use]

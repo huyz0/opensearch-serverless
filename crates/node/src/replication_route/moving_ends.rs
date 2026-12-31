@@ -11,11 +11,13 @@
 //!   follow into `<name>` as `_stop` does and deletes the copy, so a move
 //!   called off leaves nothing on its target. Only the incarnation the
 //!   move's follow made is deleted: a name with no such follow, or held by
-//!   another incarnation, is refused 409 and kept.
+//!   another incarnation, answers 404, nothing of this move's to drop, and
+//!   is kept. A follow whose copy is gone already is ended all the same.
 //!
-//! Cost: the read, one GET of the record. A drop: the record's GET, the
-//! stop's (unless the follow was stopped already: then one descriptor
-//! read more), and the delete's.
+//! Cost: the read, one GET of the record. A drop: the record's GET and a
+//! descriptor read; unless the follow was stopped, the stop's (`_stop`'s
+//! hand-over included, a record GET and a descriptor read more); and the
+//! delete's.
 
 use oss_rest::{JSON, Request, Response, RestError};
 
@@ -62,13 +64,19 @@ impl ReplicationService {
             return Err(not_moved_here(&index));
         }
         let held = self.indices.held_uuid(req.body(), &index)?;
-        match held.as_deref() {
-            None => return resp.send(200, JSON, br#"{"dropped":false}"#),
-            Some(uuid) if uuid != record.follower_uuid => return Err(not_moved_here(&index)),
-            Some(_) => {}
+        if held
+            .as_deref()
+            .is_some_and(|uuid| uuid != record.follower_uuid)
+        {
+            return Err(not_moved_here(&index));
         }
+        // A follow whose copy is gone is ended too, so it stops reading
+        // the source.
         if record.state != State::Stopped {
             self.end(req, &index)?;
+        }
+        if held.is_none() {
+            return resp.send(200, JSON, br#"{"dropped":false}"#);
         }
         req.body().reserve(self.deletes.remove_bytes())?;
         let removed = self.deletes.remove(&index, &record.follower_uuid);
@@ -86,8 +94,8 @@ impl ReplicationService {
 /// The refusal of a drop of `index`, which no follow of a move made here.
 fn not_moved_here(index: &str) -> RestError {
     refuse(
-        409,
-        "illegal_state_exception",
+        404,
+        "resource_not_found_exception",
         // ALLOC: error path; one message.
         format!(
             "[{index}] here was not made by a move's follow; a drop deletes only the copy a move made"

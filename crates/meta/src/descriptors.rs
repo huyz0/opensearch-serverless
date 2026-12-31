@@ -409,7 +409,7 @@ impl DescriptorStore {
         held: HeldAt,
         now_millis: i64,
     ) -> Result<bool, MetaError> {
-        self.check_held(name, held)?;
+        self.check_delete_held(name, held)?;
         let expected = held.generation;
         let key = self.existing_key(name)?;
         self.about_to_delete(name)?;

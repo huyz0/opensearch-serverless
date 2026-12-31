@@ -6,34 +6,52 @@ decisions, this file the calls.
   move.py --cluster a=http://a:9200 --cluster b=http://b:9200 [--cluster ...]
           --slots LO-HI --to B --remote ALIAS [--user USER:PASS]
           [--stop-before-flip] [--abort] [--wait-seconds 600]
+          [--settle-seconds 15]
 
-Every cluster that follows the map is named with `--cluster id=url`, its
-id as its `serverless.clusters.self`. `--remote` is the alias under which
-the target reads the source's store (`cluster.remote.<alias>.store.*`).
-The move reads every cluster's map first and goes on from the newest:
-a cluster left behind by an earlier run is brought to it before any new
-epoch is written. Each new epoch is written to the target, the source,
-then the rest. So a run stopped anywhere is resumed by running it again.
+Every cluster with an origin is named with `--cluster id=url`, its id as
+its `serverless.clusters.self`; a set that differs from the clusters'
+`serverless.clusters.origins` is refused. `--remote` is the alias under
+which the target reads the source's store (`cluster.remote.<alias>.store.*`).
+The move reads every cluster's map first and goes on from the newest: a
+cluster one step behind, left so by a run stopped between two writes, is
+brought to it before any new epoch is written (one further behind is
+refused by its judge, and named). Each new epoch is written to the target,
+the source, then the rest. So a run stopped anywhere is resumed by running
+it again. One run at a time: two runs over the same clusters may each
+write a different map at one epoch, which no run can then repair.
+
+After each epoch it writes, and before its first listing of a resumed
+move, the run waits `--settle-seconds` (a settings poll and a margin), so
+every node has read the epoch before names are listed: a node still
+behind could otherwise create a name after the listing.
 
 Steps, each printed as it ends:
 
 1. start: the span moves to the target (`owner>target`); no cluster
-   creates a name in it from then on;
+   creates a name in it, and the source deletes none, from then on;
 2. follow: pages through the names the source holds in the span; each must
-   be an index (an alias or a data stream is refused: call the move off);
+   be an index (`GET <name>/_settings` answers it), not an alias
+   (`GET _alias/<name>`) or a data stream (`GET _data_stream/<name>`),
+   which are refused: call the move off;
    the target follows each and the move waits until every follow syncs;
 3. freeze (`owner>target!`): writes in the span are answered 503 retry;
    the names are listed again, each index sealed on the source, then
    landed on the target (a land asked again checks it, so a land whose
    answer was lost is checked before the flip);
-4. flip (`target@<gained>`): the target owns the span. The source's
-   copies stay until retired. `--stop-before-flip` ends the run after the
-   land, writes still answered 503 in the span, for the run to be
-   resumed or called off.
+4. flip (`target@<gained>`): the target owns the span, gained at the
+   freeze this run wrote, or now for a resumed run; creates in the span
+   wait out `serverless.clusters.gain_pause_seconds` from then. The
+   source's copies stay until retired. `--stop-before-flip` ends the run
+   after the land, writes still answered 503 in the span, for the run to
+   be resumed or called off.
 
-`--abort` calls the move off from wherever it stands, before the flip:
-each copy the target's follows made is dropped, each sealed index on the
-source is unsealed, and the span thaws and goes back to its owner.
+Calls answering 409 or 503, and calls that reach no node, are asked again
+every 2 s for up to `--wait-seconds`; any other refusal ends the run.
+
+`--abort` calls the move off from wherever it stands, before the flip: a
+frozen span is thawed first (so no flip can follow), then each copy the
+target's follows made is dropped, each index on the source is unsealed,
+and the span goes back to its owner.
 """
 
 import argparse
@@ -49,7 +67,10 @@ import plan
 
 SLOTS_KEY = "serverless.clusters.slots"
 SELF_KEY = "serverless.clusters.self"
+ORIGINS_KEY = "serverless.clusters.origins"
 POLL = 2.0
+RETRIED = (0, 409, 503)
+LONG = 900
 
 
 class Cluster:
@@ -61,7 +82,7 @@ class Cluster:
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def call(self, method, path, body=None, timeout=120):
-        """(status, parsed answer or None)."""
+        """(status, parsed answer or None); status 0 when no node answered."""
         data = None if body is None else json.dumps(body).encode()
         req = urllib.request.Request(self.url + path, data=data, method=method,
                                      headers=self.headers)
@@ -70,6 +91,8 @@ class Cluster:
                 status, raw = resp.status, resp.read()
         except urllib.error.HTTPError as e:
             status, raw = e.code, e.read()
+        except (urllib.error.URLError, OSError) as e:
+            return 0, {"unreached": str(e)}
         try:
             return status, json.loads(raw) if raw else None
         except ValueError:
@@ -98,11 +121,13 @@ def say(text):
 
 
 class Move:
-    def __init__(self, clusters, lo, hi, to, remote, wait, stop_before_flip=False):
+    def __init__(self, clusters, lo, hi, to, remote, wait, stop_before_flip=False, settle=15.0):
         self.clusters = clusters
         self.stop_before_flip = stop_before_flip
         self.lo, self.hi, self.to, self.remote, self.wait = lo, hi, to, remote, wait
+        self.settle = settle
         self.frozen_at = None
+        self.settled = False
 
     def read(self):
         """The newest map, every cluster brought to it."""
@@ -111,6 +136,10 @@ class Move:
             held = c.settings()
             if held.get(SELF_KEY) != c.id:
                 raise plan.Refused(f"[{c.url}] is cluster [{held.get(SELF_KEY)}], not [{c.id}]")
+            ids = plan.origin_ids(held.get(ORIGINS_KEY) or "")
+            if ids != set(self.clusters):
+                raise plan.Refused(f"[{c.id}] names clusters {sorted(ids)} in its origins; "
+                                   f"--cluster names {sorted(self.clusters)}")
             texts[c.id] = held.get(SLOTS_KEY)
         current, behind = plan.current(texts)
         for cid in behind:
@@ -122,44 +151,76 @@ class Move:
         for cid in plan.write_order(self.clusters, source, self.to):
             self.clusters[cid].write_map(next_map.text())
         say(f"epoch {next_map.epoch}: {next_map.text()}")
+        time.sleep(self.settle)
+        self.settled = True
+
+    def settle_once(self):
+        """Waits a settle for a move this run did not write yet."""
+        if not self.settled:
+            time.sleep(self.settle)
+            self.settled = True
 
     def retry(self, what, attempt):
-        """Calls `attempt` until it answers True, for --wait-seconds."""
+        """Calls `attempt` until it answers (value, None); an answer of
+        (None, (status, why)) is asked again for a status in RETRIED, for
+        --wait-seconds, and ends the run for any other."""
         deadline = time.monotonic() + self.wait
         while True:
             done, why = attempt()
-            if done:
-                return
+            if why is None:
+                return done
+            status, answer = why
+            if status not in RETRIED:
+                raise plan.Refused(f"{what}: {status} {answer}")
             if time.monotonic() > deadline:
-                raise plan.Refused(f"{what}: gave up after {self.wait} s: {why}")
+                raise plan.Refused(f"{what}: gave up after {self.wait} s: {status} {answer}")
             time.sleep(POLL)
 
-    def names(self, source):
-        """The indices the source holds in the moving span."""
+    def ask(self, cluster, method, path, ok=(200,), timeout=120):
+        """`retry` over one call: its answer once its status is in `ok`."""
+        def attempt():
+            status, answer = cluster.call(method, path, timeout=timeout)
+            if status in ok:
+                return (answer if answer is not None else {}), None
+            return None, (status, answer)
+        return self.retry(f"[{cluster.id}] {method} {path}", attempt)
+
+    def names(self, source, epoch):
+        """[(name, kind)] the source holds in the span, from a listing at
+        `epoch` or later."""
         src = self.clusters[source]
         found, after = [], None
         while True:
-            path = f"/_serverless/slot_moves/_names?target={q(self.to)}"
+            path = (f"/_serverless/slot_moves/_names?target={q(self.to)}"
+                    f"&lo={self.lo}&hi={self.hi}")
             if after is not None:
                 path += f"&after={q(after)}"
-            page = src.must("GET", path)
+            page = self.ask(src, "GET", path)
+            if page["epoch"] < epoch:
+                raise plan.Refused(f"[{source}] listed at epoch {page['epoch']}, before "
+                                   f"{epoch}: run again")
             found += page["names"]
             after = page["next"]
             if after is None:
                 break
-        indices = []
+        out = []
         for name in found:
-            status, answer = src.call("GET", f"/{q(name)}/_settings?flat_settings=true")
-            if status not in (200, 404):
-                raise plan.Refused(f"[{source}] _settings of [{name}] answered {status}: {answer}")
-            kind = plan.kind_of(name, answer if status == 200 else None)
-            if kind == "other":
-                raise plan.Refused(
-                    f"[{name}] is an alias or a data stream, which a move does not carry yet: "
-                    "run again with --abort")
-            if kind == "index":
-                indices.append(name)
-        return indices
+            def found_at(path):
+                def read():
+                    status, answer = src.call("GET", path)
+                    if status == 200:
+                        return answer, None
+                    return (None, None) if status == 404 else (None, (status, answer))
+                return self.retry(f"[{source}] GET {path}", read)
+            kind = plan.kind_of(name, found_at(f"/{q(name)}/_settings?flat_settings=true"))
+            if kind == "gone" and (found_at(f"/_alias/{q(name)}") is not None
+                                   or found_at(f"/_data_stream/{q(name)}") is not None):
+                kind = "other"
+            out.append((name, kind))
+        return out
+
+    def indices(self, source, epoch):
+        return [name for name, kind in self.names(source, epoch) if kind == "index"]
 
     def run(self):
         while True:
@@ -172,56 +233,57 @@ class Move:
             source = where[1]
             if todo == "start":
                 self.write(plan.with_span(current, self.lo, self.hi, source, self.to), source)
-            elif todo == "follow":
-                self.follow(source)
+                continue
+            self.settle_once()
+            if todo == "follow":
+                self.follow(source, current.epoch)
                 self.frozen_at = int(time.time() * 1000)
                 self.write(plan.with_span(current, self.lo, self.hi, source, self.to, True), source)
             else:
-                self.land(source)
+                self.land(source, current.epoch)
                 if self.stop_before_flip:
                     say("landed; stopped before the flip")
                     return
                 gained = max(self.frozen_at or int(time.time() * 1000), plan.latest_gained(current))
                 self.write(plan.with_span(current, self.lo, self.hi, self.to, gained=gained), source)
 
-    def follow(self, source):
+    def follow(self, source, epoch):
         tgt = self.clusters[self.to]
-        indices = self.names(source)
+        names = self.names(source, epoch)
+        other = [name for name, kind in names if kind == "other"]
+        if other:
+            raise plan.Refused(f"{other} are aliases or data streams, which a move does not "
+                               "carry yet: run again with --abort")
+        indices = [name for name, kind in names if kind == "index"]
         for name in indices:
-            def started(name=name):
-                status, answer = tgt.call(
-                    "GET", f"/_serverless/slot_moves/_follow?index={q(name)}")
-                if status == 200 and answer.get("status") != "REPLICATION NOT IN PROGRESS":
-                    return True, None
-                status, answer = tgt.call(
-                    "POST", f"/_serverless/slot_moves/_follow?index={q(name)}&remote={q(self.remote)}")
-                return status == 200, f"{status} {answer}"
-            self.retry(f"follow [{name}]", started)
+            status = self.ask(tgt, "GET", f"/_serverless/slot_moves/_follow?index={q(name)}")
+            if status.get("status") == "REPLICATION NOT IN PROGRESS":
+                self.ask(tgt, "POST", f"/_serverless/slot_moves/_follow?index={q(name)}"
+                                      f"&remote={q(self.remote)}", timeout=LONG)
+            elif (status.get("leader_alias"), status.get("leader_index")) != (self.remote, name):
+                raise plan.Refused(f"[{self.to}] follows {status} into [{name}], not this move's")
         for name in indices:
             def synced(name=name):
                 status, answer = tgt.call(
                     "GET", f"/_serverless/slot_moves/_follow?index={q(name)}")
                 state = (answer or {}).get("status")
-                if state in ("FAILED", "PAUSED"):
+                if state in ("FAILED", "PAUSED", "REPLICATION NOT IN PROGRESS"):
                     raise plan.Refused(f"the follow into [{name}] is {state}: {answer}; "
                                        "resume it, or run again with --abort")
-                return state == "SYNCING", f"{status} {answer}"
+                if state == "SYNCING":
+                    return True, None
+                # Still bootstrapping: asked again.
+                return None, (409 if status == 200 else status, answer)
             self.retry(f"sync [{name}]", synced)
         say(f"followed {len(indices)} indices")
 
-    def land(self, source):
+    def land(self, source, epoch):
         src, tgt = self.clusters[source], self.clusters[self.to]
-        indices = self.names(source)
+        indices = self.indices(source, epoch)
         for name in indices:
-            def sealed(name=name):
-                status, answer = src.call("POST", f"/_serverless/slot_moves/_seal?index={q(name)}")
-                return status == 200, f"{status} {answer}"
-            self.retry(f"seal [{name}]", sealed)
+            self.ask(src, "POST", f"/_serverless/slot_moves/_seal?index={q(name)}", timeout=LONG)
         for name in indices:
-            def landed(name=name):
-                status, answer = tgt.call("POST", f"/_serverless/slot_moves/_land?index={q(name)}")
-                return status == 200, f"{status} {answer}"
-            self.retry(f"land [{name}]", landed)
+            self.ask(tgt, "POST", f"/_serverless/slot_moves/_land?index={q(name)}", timeout=LONG)
         say(f"sealed and landed {len(indices)} indices")
 
     def abort(self):
@@ -234,33 +296,29 @@ class Move:
             source, target = where[1], where[2]
             if target != self.to:
                 raise plan.Refused(f"the slots move to [{target}], not [{self.to}]")
-            self.drop(source)
             if where[0] == "frozen":
-                self.unseal(source)
+                # Thawed first: no run can flip the span while copies go.
                 self.write(plan.with_span(current, self.lo, self.hi, source, self.to), source)
-            else:
-                self.write(plan.with_span(current, self.lo, self.hi, source), source)
+                continue
+            self.settle_once()
+            indices = self.indices(source, current.epoch)
+            self.drop(indices)
+            self.unseal(source, indices)
+            self.write(plan.with_span(current, self.lo, self.hi, source), source)
 
-    def drop(self, source):
+    def drop(self, indices):
         tgt = self.clusters[self.to]
-        for name in self.names(source):
-            def dropped(name=name):
-                status, answer = tgt.call("POST", f"/_serverless/slot_moves/_drop?index={q(name)}")
-                # 409 with no follow of this move into the name: nothing to drop.
-                if status == 409 and "not made by a move" in json.dumps(answer):
-                    return True, None
-                return status == 200, f"{status} {answer}"
-            self.retry(f"drop [{name}]", dropped)
+        for name in indices:
+            # 404: no copy of this move's under the name.
+            self.ask(tgt, "POST", f"/_serverless/slot_moves/_drop?index={q(name)}",
+                     ok=(200, 404), timeout=LONG)
         say("dropped the target's copies")
 
-    def unseal(self, source):
+    def unseal(self, source, indices):
         src = self.clusters[source]
-        for name in self.names(source):
-            def lifted(name=name):
-                status, answer = src.call(
-                    "POST", f"/_serverless/slot_moves/_seal?index={q(name)}&lift=true")
-                return status == 200, f"{status} {answer}"
-            self.retry(f"unseal [{name}]", lifted)
+        for name in indices:
+            self.ask(src, "POST", f"/_serverless/slot_moves/_seal?index={q(name)}&lift=true",
+                     timeout=LONG)
         say("unsealed the source's indices")
 
 
@@ -274,6 +332,7 @@ def main(argv=None):
     p.add_argument("--abort", action="store_true")
     p.add_argument("--stop-before-flip", action="store_true")
     p.add_argument("--wait-seconds", type=float, default=600)
+    p.add_argument("--settle-seconds", type=float, default=15)
     args = p.parse_args(argv)
     clusters = {}
     for spec in args.cluster:
@@ -288,7 +347,7 @@ def main(argv=None):
     try:
         lo, hi = plan.span(args.slots)
         move = Move(clusters, lo, hi, args.to, args.remote, args.wait_seconds,
-                    args.stop_before_flip)
+                    args.stop_before_flip, args.settle_seconds)
         move.abort() if args.abort else move.run()
     except plan.Refused as e:
         print(f"refused: {e}", file=sys.stderr)

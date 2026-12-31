@@ -62,6 +62,8 @@ def main():
     assert plan.kind_of("x", {"x": {}}) == "index"
     assert plan.kind_of("x", {"y": {}}) == "other"
     assert plan.kind_of("x", None) == "gone"
+    assert plan.origin_ids("a=http://h:1,b=https://g") == {"a", "b"}
+    assert plan.origin_ids("") == set()
     print("selftest: ok")
 
 

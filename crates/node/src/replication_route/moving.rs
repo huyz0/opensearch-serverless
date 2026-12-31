@@ -93,6 +93,7 @@ impl ReplicationService {
         else {
             return Err(not_following(&index));
         };
+        self.copy_held(req, &record)?;
         match record.state {
             State::Syncing | State::Stopped => self.land_shards(req, &record)?,
             State::Bootstrapping => {
@@ -127,7 +128,27 @@ impl ReplicationService {
             }
         }
         self.end(req, &index)?;
+        // A drop between the check and the stop leaves no copy to flip to.
+        self.copy_held(req, &record)?;
         resp.send(200, JSON, br#"{"acknowledged":true}"#)
+    }
+
+    /// Refuses 409 unless the follower `record` made is still the index of
+    /// its name here: a copy a drop deleted is never landed.
+    fn copy_held(&self, req: &mut Request<'_>, record: &Follow) -> Result<(), RestError> {
+        let held = self.indices.held_uuid(req.body(), &record.follower)?;
+        if held.as_deref() == Some(record.follower_uuid.as_str()) {
+            return Ok(());
+        }
+        Err(refuse(
+            409,
+            "illegal_state_exception",
+            // ALLOC: error path; one message.
+            format!(
+                "the copy the follow made of [{}] is gone; call the move off",
+                record.follower
+            ),
+        ))
     }
 
     /// Lands each shard of `record`'s follower at its leader's last

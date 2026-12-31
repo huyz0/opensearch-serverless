@@ -6,7 +6,9 @@
 //! aliases, data streams, and names deleted but not yet swept alike, so
 //! the caller reads each one's kind. A moving slot takes no creates, so the
 //! list is final once every node of this cluster has read the moving
-//! epoch; a move lists again after its seal.
+//! epoch; a move lists again after its seal. `lo` and `hi` keep the page to
+//! the names whose slot is within them, so one move's tool sees only its
+//! own span's names when several spans move to one target.
 
 use std::io::Write as _;
 use std::sync::Arc;
@@ -20,7 +22,7 @@ use oss_rest::{
 use crate::settings::clusters_live::{LiveClusters, Mapped, is_local};
 
 /// The query parameters a page takes.
-const PARAMS: &[&str] = &["target", "after"];
+const PARAMS: &[&str] = &["target", "after", "lo", "hi"];
 
 /// What a page holds at most: the raw names one LIST answers and the same
 /// names escaped into the answer, at most six bytes a byte, with room for
@@ -40,6 +42,7 @@ impl Names {
         })?;
         oss_format::check_cluster_id(&target)
             .map_err(|e| RestError::illegal_argument(format!("[target]: {e}")))?;
+        let span = span(req)?;
         let after = req.param("after");
         if after.as_ref().is_some_and(|a| a.len() > MAX_NAME_BYTES) {
             return Err(RestError::illegal_argument(format!(
@@ -66,7 +69,7 @@ impl Names {
             })?;
         let moving = names
             .iter()
-            .filter(|name| moving_to(&mapped, name, &target));
+            .filter(|name| moving_to(&mapped, name, &target) && in_span(&mapped, name, span));
         // ALLOC: the answer, within ANSWER_BYTES reserved above.
         let mut out: Vec<u8> = Vec::with_capacity(64);
         write!(out, "{{\"epoch\":{},\"names\":[", mapped.map().epoch())?;
@@ -94,6 +97,37 @@ fn moves_to(mapped: &Mapped, target: &str) -> bool {
             .place(slot)
             .is_some_and(|at| at.owner == mapped.this() && at.target == Some(target))
     })
+}
+
+/// The slots `lo` to `hi` the caller asks about, every slot unless given.
+fn span(req: &Request<'_>) -> Result<(u16, u16), RestError> {
+    let slot = |key: &str, default: u16| -> Result<u16, RestError> {
+        match req.param(key) {
+            None => Ok(default),
+            Some(text) => text
+                .parse::<u16>()
+                .ok()
+                .filter(|slot| *slot < oss_format::SLOTS)
+                .ok_or_else(|| {
+                    RestError::illegal_argument(format!(
+                        "[{key}] is a slot below {}",
+                        oss_format::SLOTS
+                    ))
+                }),
+        }
+    };
+    let (lo, hi) = (slot("lo", 0)?, slot("hi", oss_format::SLOTS - 1)?);
+    if lo > hi {
+        return Err(RestError::illegal_argument("[lo] is at most [hi]"));
+    }
+    Ok((lo, hi))
+}
+
+/// Whether `name`'s slot is within `span`.
+fn in_span(mapped: &Mapped, name: &str, (lo, hi): (u16, u16)) -> bool {
+    let map = mapped.map();
+    let slot = oss_format::slot_of(oss_format::tenant_key(name, map.separator()));
+    (lo..=hi).contains(&slot)
 }
 
 /// Whether `name` is this cluster's and its slot moves to `target`.
