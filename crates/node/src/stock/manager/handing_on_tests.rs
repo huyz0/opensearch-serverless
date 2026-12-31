@@ -24,11 +24,15 @@ fn only_an_eligible_member_answers_unknown_actions_itself() {
     let dir = super::super::tests::Scratch::new("handing-on");
     let member = super::super::tests::member(&dir);
     let mut config = ServerConfig::new(member.local(member.bind), "c", 1);
-    let mode = handing_on(false, &mut config);
+    let mut handlers = Handlers::new();
+    let committed = Arc::new(Committed::default());
+    let mode = handing_on(false, (&mut config, &mut handlers), &committed);
     assert!(config.unknown.is_none(), "not found, as the server answers");
+    assert!(handlers.is_empty(), "nor the term check");
     assert_eq!(mode.get(), Unserved::NotFound);
-    let mode = handing_on(true, &mut config);
+    let mode = handing_on(true, (&mut config, &mut handlers), &committed);
     assert!(config.unknown.is_some());
+    assert!(handlers.contains_key(TERM));
     assert_eq!(mode.get(), Unserved::NotFound, "not until it leads");
     for each in [Unserved::HandingOn, Unserved::Leading, Unserved::NotFound] {
         mode.set(each);
@@ -37,17 +41,28 @@ fn only_an_eligible_member_answers_unknown_actions_itself() {
 }
 
 #[test]
-fn an_unknown_action_is_not_found_unless_handing_on() {
-    for mode in [Unserved::NotFound, Unserved::Leading] {
-        for action in ["internal:cluster/shard/started", "cluster:monitor/health"] {
-            let e = answer(action, mode);
-            assert_eq!(
-                e.kind,
-                Some(ExceptionKind::OpenSearch(ids::ACTION_NOT_FOUND)),
-                "{action} {mode:?}"
-            );
-        }
+fn an_unknown_action_is_not_found_unless_this_node_leads_or_hands_on() {
+    for action in ["internal:cluster/shard/started", "cluster:monitor/health"] {
+        let e = answer(action, Unserved::NotFound);
+        assert_eq!(
+            e.kind,
+            Some(ExceptionKind::OpenSearch(ids::ACTION_NOT_FOUND)),
+            "{action}"
+        );
     }
+}
+
+#[test]
+fn a_leader_refuses_an_unserved_action_by_name() {
+    let e = answer("indices:admin/create", Unserved::Leading);
+    assert_eq!(e.kind, Some(ExceptionKind::OpenSearch(68)));
+    assert!(e.complete);
+    assert_eq!(
+        e.message.as_deref(),
+        Some(
+            "the Rust cluster manager does not serve [indices:admin/create] yet; give a Java node the cluster_manager role"
+        )
+    );
 }
 
 #[test]
@@ -101,8 +116,9 @@ fn the_handler_answers_by_the_mode_the_driver_set() {
         Some(ExceptionKind::OpenSearch(9))
     );
     mode.set(Unserved::Leading);
-    assert_eq!(kind(handler.handle(&request, &mut out)), not_found);
-    assert_eq!(kind(handler.handle(&request, &mut out)), not_found);
+    let refused = Some(ExceptionKind::OpenSearch(68));
+    assert_eq!(kind(handler.handle(&request, &mut out)), refused);
+    assert_eq!(kind(handler.handle(&request, &mut out)), refused);
     assert!(
         !handler.first_sight("indices:admin/mapping/auto_put"),
         "noted once while leading"

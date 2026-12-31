@@ -12,20 +12,29 @@
 //! reports have handlers of their own on an eligible member.
 //!
 //! While a full leader leads (ADR 0227) no hand-over is pending, so an
-//! action it does not serve is not found, as at any other time; each one
-//! is logged the first time it is seen, from a bounded table, so the
-//! actions a Rust manager is still asked for show in the log.
+//! action it does not serve is refused by name, an `OpenSearchException`
+//! telling the operator to give a Java node the role, rather than Java's
+//! bare "no handler for action"; each one is logged the first time it is
+//! seen, from a bounded table, so the actions a Rust manager is still
+//! asked for show in the log. At other times an unserved action is not
+//! found. A leading member serves the term check
+//! ([`super::serve_term`]).
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use oss_transport::exception::{ExceptionKind, RemoteException};
-use oss_transport::server::{Handler, Request, ServerConfig, Unknown};
+use oss_transport::server::{Handler, Handlers, Request, ServerConfig, Unknown};
 use oss_transport::stream::Output;
+
+use super::super::committed::Committed;
+use super::serve_term::{TERM, TermCheck};
 
 /// `NodeClosedException`'s registry id.
 const NODE_CLOSED: i32 = 9;
+/// `OpenSearchException`'s registry id.
+const OPENSEARCH: i32 = 68;
 /// The most distinct unserved actions remembered; past it the table
 /// starts again and each is logged once more.
 const MAX_SEEN: usize = 256;
@@ -39,7 +48,7 @@ pub(crate) enum Unserved {
     /// A caretaker leads, or this node hands the role on: the sender is
     /// told to retry.
     HandingOn = 1,
-    /// A full leader leads: not found, and logged.
+    /// A full leader leads: refused by name, and logged.
     Leading = 2,
 }
 
@@ -110,22 +119,45 @@ impl Handler for HandingOn {
 }
 
 /// The mode the driver sets; on an `eligible` member, `server` answers
-/// the actions no handler serves by it.
-pub(crate) fn handing_on(eligible: bool, server: &mut ServerConfig) -> Arc<Answering> {
+/// the actions no handler serves by it, and `handlers` gain the term
+/// check, answered from `committed` while this node leads.
+pub(crate) fn handing_on(
+    eligible: bool,
+    (server, handlers): (&mut ServerConfig, &mut Handlers),
+    committed: &Arc<Committed>,
+) -> Arc<Answering> {
     let mode = Arc::new(Answering::default());
     if eligible {
         server.unknown = Some(Unknown(Arc::new(HandingOn {
             mode: Arc::clone(&mode),
             seen: Mutex::new(HashSet::new()),
         })));
+        let check = TermCheck {
+            mode: Arc::clone(&mode),
+            committed: Arc::clone(committed),
+        };
+        // ALLOC: one handler entry per node.
+        handlers.insert(TERM.to_owned(), Arc::new(check));
     }
     mode
 }
 
 /// The exception `action` gets in `mode`.
 fn answer(action: &str, mode: Unserved) -> RemoteException {
-    if mode != Unserved::HandingOn {
-        return RemoteException::action_not_found(action);
+    match mode {
+        Unserved::NotFound => return RemoteException::action_not_found(action),
+        Unserved::Leading => {
+            return RemoteException {
+                kind: Some(ExceptionKind::OpenSearch(OPENSEARCH)),
+                // ALLOC: one message per refused request.
+                message: Some(format!(
+                    "the Rust cluster manager does not serve [{action}] yet; give a Java node the cluster_manager role"
+                )),
+                complete: true,
+                ..RemoteException::default()
+            };
+        }
+        Unserved::HandingOn => {}
     }
     RemoteException {
         kind: Some(ExceptionKind::OpenSearch(NODE_CLOSED)),
