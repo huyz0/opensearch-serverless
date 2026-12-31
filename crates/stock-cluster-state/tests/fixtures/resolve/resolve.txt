@@ -1,0 +1,798 @@
+ALLOW_NO_INDICES	OPEN	true	(none)	.ds-events-1,cold,logs-1,metrics
+ALLOW_NO_INDICES	OPEN	true	_all	.ds-events-1,cold,logs-1,metrics
+ALLOW_NO_INDICES	OPEN	true	*	.ds-events-1,cold,logs-1,metrics
+ALLOW_NO_INDICES	OPEN	true	logs-*	logs-1
+ALLOW_NO_INDICES	OPEN	true	*|-metrics	.ds-events-1,cold,logs-1
+ALLOW_NO_INDICES	OPEN	true	l*|-logs-*	
+ALLOW_NO_INDICES	OPEN	true	-metrics|logs-1	!IndexNotFoundException:no such index [-metrics]
+ALLOW_NO_INDICES	OPEN	true	.hid*	.hidden-1
+ALLOW_NO_INDICES	OPEN	true	*hid*	
+ALLOW_NO_INDICES	OPEN	true	logs	logs-1,logs-2
+ALLOW_NO_INDICES	OPEN	true	secret	metrics
+ALLOW_NO_INDICES	OPEN	true	sec*	
+ALLOW_NO_INDICES	OPEN	true	events	.ds-events-1
+ALLOW_NO_INDICES	OPEN	true	ev*	.ds-events-1
+ALLOW_NO_INDICES	OPEN	true	nope	!IndexNotFoundException:no such index [nope]
+ALLOW_NO_INDICES	OPEN	true	nope|metrics	!IndexNotFoundException:no such index [nope]
+ALLOW_NO_INDICES	OPEN	true	x*	
+ALLOW_NO_INDICES	OPEN	true	logs-2	logs-2
+ALLOW_NO_INDICES	OPEN	true	logs-2|metrics	logs-2,metrics
+ALLOW_NO_INDICES	OPEN	true	_bad	!InvalidIndexNameException:Invalid index name [_bad], must not start with '_'.
+ALLOW_NO_INDICES	OPEN	true	cold	cold
+ALLOW_NO_INDICES	OPEN	true	logs|metrics	logs-1,logs-2,metrics
+ALLOW_NO_INDICES	OPEN	true	metrics|*|-logs-1	.ds-events-1,cold,metrics
+ALLOW_NO_INDICES	OPEN	true		!IndexNotFoundException:no such index []
+ALLOW_NO_INDICES	OPEN	true	.*	.ds-events-1,.hidden-1
+ALLOW_NO_INDICES	OPEN	true	*|-.ds-*	cold,logs-1,metrics
+ALLOW_NO_INDICES	OPEN	false	(none)	cold,logs-1,metrics
+ALLOW_NO_INDICES	OPEN	false	_all	cold,logs-1,metrics
+ALLOW_NO_INDICES	OPEN	false	*	cold,logs-1,metrics
+ALLOW_NO_INDICES	OPEN	false	logs-*	logs-1
+ALLOW_NO_INDICES	OPEN	false	*|-metrics	cold,logs-1
+ALLOW_NO_INDICES	OPEN	false	l*|-logs-*	
+ALLOW_NO_INDICES	OPEN	false	-metrics|logs-1	!IndexNotFoundException:no such index [-metrics]
+ALLOW_NO_INDICES	OPEN	false	.hid*	.hidden-1
+ALLOW_NO_INDICES	OPEN	false	*hid*	
+ALLOW_NO_INDICES	OPEN	false	logs	logs-1,logs-2
+ALLOW_NO_INDICES	OPEN	false	secret	metrics
+ALLOW_NO_INDICES	OPEN	false	sec*	
+ALLOW_NO_INDICES	OPEN	false	events	!IndexNotFoundException:no such index [events]
+ALLOW_NO_INDICES	OPEN	false	ev*	
+ALLOW_NO_INDICES	OPEN	false	nope	!IndexNotFoundException:no such index [nope]
+ALLOW_NO_INDICES	OPEN	false	nope|metrics	!IndexNotFoundException:no such index [nope]
+ALLOW_NO_INDICES	OPEN	false	x*	
+ALLOW_NO_INDICES	OPEN	false	logs-2	logs-2
+ALLOW_NO_INDICES	OPEN	false	logs-2|metrics	logs-2,metrics
+ALLOW_NO_INDICES	OPEN	false	_bad	!InvalidIndexNameException:Invalid index name [_bad], must not start with '_'.
+ALLOW_NO_INDICES	OPEN	false	cold	cold
+ALLOW_NO_INDICES	OPEN	false	logs|metrics	logs-1,logs-2,metrics
+ALLOW_NO_INDICES	OPEN	false	metrics|*|-logs-1	cold,metrics
+ALLOW_NO_INDICES	OPEN	false		!IndexNotFoundException:no such index []
+ALLOW_NO_INDICES	OPEN	false	.*	.ds-events-1,.hidden-1
+ALLOW_NO_INDICES	OPEN	false	*|-.ds-*	cold,logs-1,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	(none)	.ds-events-1,cold,logs-1,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	_all	.ds-events-1,cold,logs-1,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	*	.ds-events-1,cold,logs-1,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	logs-*	logs-1
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	*|-metrics	.ds-events-1,cold,logs-1
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	l*|-logs-*	
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	-metrics|logs-1	logs-1
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	.hid*	.hidden-1
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	*hid*	
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	logs	logs-1,logs-2
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	secret	metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	sec*	
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	events	.ds-events-1
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	ev*	.ds-events-1
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	nope	
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	nope|metrics	metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	x*	
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	logs-2	logs-2
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	logs-2|metrics	logs-2,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	_bad	!InvalidIndexNameException:Invalid index name [_bad], must not start with '_'.
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	cold	cold
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	logs|metrics	logs-1,logs-2,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	metrics|*|-logs-1	.ds-events-1,cold,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true		!IndexNotFoundException:no such index []
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	.*	.ds-events-1,.hidden-1
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	*|-.ds-*	cold,logs-1,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	false	(none)	cold,logs-1,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	false	_all	cold,logs-1,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	false	*	cold,logs-1,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	false	logs-*	logs-1
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	false	*|-metrics	cold,logs-1
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	false	l*|-logs-*	
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	false	-metrics|logs-1	logs-1
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	false	.hid*	.hidden-1
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	false	*hid*	
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	false	logs	logs-1,logs-2
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	false	secret	metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	false	sec*	
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	false	events	
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	false	ev*	
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	false	nope	
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	false	nope|metrics	metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	false	x*	
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	false	logs-2	logs-2
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	false	logs-2|metrics	logs-2,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	false	_bad	!InvalidIndexNameException:Invalid index name [_bad], must not start with '_'.
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	false	cold	cold
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	false	logs|metrics	logs-1,logs-2,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	false	metrics|*|-logs-1	cold,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	false		!IndexNotFoundException:no such index []
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	false	.*	.ds-events-1,.hidden-1
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	false	*|-.ds-*	cold,logs-1,metrics
+ALLOW_NO_INDICES	CLOSED,OPEN	true	(none)	.ds-events-1,cold,logs-1,logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,OPEN	true	_all	.ds-events-1,cold,logs-1,logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,OPEN	true	*	.ds-events-1,cold,logs-1,logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,OPEN	true	logs-*	logs-1,logs-2
+ALLOW_NO_INDICES	CLOSED,OPEN	true	*|-metrics	.ds-events-1,cold,logs-1,logs-2
+ALLOW_NO_INDICES	CLOSED,OPEN	true	l*|-logs-*	
+ALLOW_NO_INDICES	CLOSED,OPEN	true	-metrics|logs-1	!IndexNotFoundException:no such index [-metrics]
+ALLOW_NO_INDICES	CLOSED,OPEN	true	.hid*	.hidden-1
+ALLOW_NO_INDICES	CLOSED,OPEN	true	*hid*	
+ALLOW_NO_INDICES	CLOSED,OPEN	true	logs	logs-1,logs-2
+ALLOW_NO_INDICES	CLOSED,OPEN	true	secret	metrics
+ALLOW_NO_INDICES	CLOSED,OPEN	true	sec*	
+ALLOW_NO_INDICES	CLOSED,OPEN	true	events	.ds-events-1
+ALLOW_NO_INDICES	CLOSED,OPEN	true	ev*	.ds-events-1
+ALLOW_NO_INDICES	CLOSED,OPEN	true	nope	!IndexNotFoundException:no such index [nope]
+ALLOW_NO_INDICES	CLOSED,OPEN	true	nope|metrics	!IndexNotFoundException:no such index [nope]
+ALLOW_NO_INDICES	CLOSED,OPEN	true	x*	
+ALLOW_NO_INDICES	CLOSED,OPEN	true	logs-2	logs-2
+ALLOW_NO_INDICES	CLOSED,OPEN	true	logs-2|metrics	logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,OPEN	true	_bad	!InvalidIndexNameException:Invalid index name [_bad], must not start with '_'.
+ALLOW_NO_INDICES	CLOSED,OPEN	true	cold	cold
+ALLOW_NO_INDICES	CLOSED,OPEN	true	logs|metrics	logs-1,logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,OPEN	true	metrics|*|-logs-1	.ds-events-1,cold,logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,OPEN	true		!IndexNotFoundException:no such index []
+ALLOW_NO_INDICES	CLOSED,OPEN	true	.*	.ds-events-1,.hidden-1
+ALLOW_NO_INDICES	CLOSED,OPEN	true	*|-.ds-*	cold,logs-1,logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,OPEN	false	(none)	cold,logs-1,logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,OPEN	false	_all	cold,logs-1,logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,OPEN	false	*	cold,logs-1,logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,OPEN	false	logs-*	logs-1,logs-2
+ALLOW_NO_INDICES	CLOSED,OPEN	false	*|-metrics	cold,logs-1,logs-2
+ALLOW_NO_INDICES	CLOSED,OPEN	false	l*|-logs-*	
+ALLOW_NO_INDICES	CLOSED,OPEN	false	-metrics|logs-1	!IndexNotFoundException:no such index [-metrics]
+ALLOW_NO_INDICES	CLOSED,OPEN	false	.hid*	.hidden-1
+ALLOW_NO_INDICES	CLOSED,OPEN	false	*hid*	
+ALLOW_NO_INDICES	CLOSED,OPEN	false	logs	logs-1,logs-2
+ALLOW_NO_INDICES	CLOSED,OPEN	false	secret	metrics
+ALLOW_NO_INDICES	CLOSED,OPEN	false	sec*	
+ALLOW_NO_INDICES	CLOSED,OPEN	false	events	!IndexNotFoundException:no such index [events]
+ALLOW_NO_INDICES	CLOSED,OPEN	false	ev*	
+ALLOW_NO_INDICES	CLOSED,OPEN	false	nope	!IndexNotFoundException:no such index [nope]
+ALLOW_NO_INDICES	CLOSED,OPEN	false	nope|metrics	!IndexNotFoundException:no such index [nope]
+ALLOW_NO_INDICES	CLOSED,OPEN	false	x*	
+ALLOW_NO_INDICES	CLOSED,OPEN	false	logs-2	logs-2
+ALLOW_NO_INDICES	CLOSED,OPEN	false	logs-2|metrics	logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,OPEN	false	_bad	!InvalidIndexNameException:Invalid index name [_bad], must not start with '_'.
+ALLOW_NO_INDICES	CLOSED,OPEN	false	cold	cold
+ALLOW_NO_INDICES	CLOSED,OPEN	false	logs|metrics	logs-1,logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,OPEN	false	metrics|*|-logs-1	cold,logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,OPEN	false		!IndexNotFoundException:no such index []
+ALLOW_NO_INDICES	CLOSED,OPEN	false	.*	.ds-events-1,.hidden-1
+ALLOW_NO_INDICES	CLOSED,OPEN	false	*|-.ds-*	cold,logs-1,logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	(none)	.ds-events-1,.hidden-1,cold,logs-1,logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	_all	.ds-events-1,.hidden-1,cold,logs-1,logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	*	.ds-events-1,.hidden-1,cold,logs-1,logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	logs-*	logs-1,logs-2
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	*|-metrics	.ds-events-1,.hidden-1,cold,logs-1,logs-2
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	l*|-logs-*	
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	-metrics|logs-1	!IndexNotFoundException:no such index [-metrics]
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	.hid*	.hidden-1
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	*hid*	.hidden-1
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	logs	logs-1,logs-2
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	secret	metrics
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	sec*	metrics
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	events	.ds-events-1
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	ev*	.ds-events-1
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	nope	!IndexNotFoundException:no such index [nope]
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	nope|metrics	!IndexNotFoundException:no such index [nope]
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	x*	
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	logs-2	logs-2
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	logs-2|metrics	logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	_bad	!InvalidIndexNameException:Invalid index name [_bad], must not start with '_'.
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	cold	cold
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	logs|metrics	logs-1,logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	metrics|*|-logs-1	.ds-events-1,.hidden-1,cold,logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true		!IndexNotFoundException:no such index []
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	.*	.ds-events-1,.hidden-1
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	*|-.ds-*	.hidden-1,cold,logs-1,logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	(none)	.ds-events-1,.hidden-1,cold,logs-1,logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	_all	.ds-events-1,.hidden-1,cold,logs-1,logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	*	.ds-events-1,.hidden-1,cold,logs-1,logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	logs-*	logs-1,logs-2
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	*|-metrics	.ds-events-1,.hidden-1,cold,logs-1,logs-2
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	l*|-logs-*	
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	-metrics|logs-1	!IndexNotFoundException:no such index [-metrics]
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	.hid*	.hidden-1
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	*hid*	.hidden-1
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	logs	logs-1,logs-2
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	secret	metrics
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	sec*	metrics
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	events	!IndexNotFoundException:no such index [events]
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	ev*	
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	nope	!IndexNotFoundException:no such index [nope]
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	nope|metrics	!IndexNotFoundException:no such index [nope]
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	x*	
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	logs-2	logs-2
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	logs-2|metrics	logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	_bad	!InvalidIndexNameException:Invalid index name [_bad], must not start with '_'.
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	cold	cold
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	logs|metrics	logs-1,logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	metrics|*|-logs-1	.ds-events-1,.hidden-1,cold,logs-2,metrics
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false		!IndexNotFoundException:no such index []
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	.*	.ds-events-1,.hidden-1
+ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	*|-.ds-*	.hidden-1,cold,logs-1,logs-2,metrics
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	(none)	.ds-events-1,cold,logs-1,metrics
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	_all	.ds-events-1,cold,logs-1,metrics
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	*	.ds-events-1,cold,logs-1,metrics
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	logs-*	logs-1
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	*|-metrics	.ds-events-1,cold,logs-1
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	l*|-logs-*	
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	-metrics|logs-1	!IndexNotFoundException:no such index [-metrics]
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	.hid*	.hidden-1
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	*hid*	
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	logs	!IndexClosedException:closed
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	secret	metrics
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	sec*	
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	events	.ds-events-1
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	ev*	.ds-events-1
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	nope	!IndexNotFoundException:no such index [nope]
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	nope|metrics	!IndexNotFoundException:no such index [nope]
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	x*	
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	logs-2	!IndexClosedException:closed
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	logs-2|metrics	!IndexClosedException:closed
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	_bad	!InvalidIndexNameException:Invalid index name [_bad], must not start with '_'.
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	cold	cold
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	logs|metrics	!IndexClosedException:closed
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	metrics|*|-logs-1	.ds-events-1,cold,metrics
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true		!IndexNotFoundException:no such index []
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	.*	.ds-events-1,.hidden-1
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	*|-.ds-*	cold,logs-1,metrics
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	false	(none)	cold,logs-1,metrics
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	false	_all	cold,logs-1,metrics
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	false	*	cold,logs-1,metrics
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	false	logs-*	logs-1
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	false	*|-metrics	cold,logs-1
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	false	l*|-logs-*	
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	false	-metrics|logs-1	!IndexNotFoundException:no such index [-metrics]
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	false	.hid*	.hidden-1
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	false	*hid*	
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	false	logs	!IndexClosedException:closed
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	false	secret	metrics
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	false	sec*	
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	false	events	!IndexNotFoundException:no such index [events]
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	false	ev*	
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	false	nope	!IndexNotFoundException:no such index [nope]
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	false	nope|metrics	!IndexNotFoundException:no such index [nope]
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	false	x*	
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	false	logs-2	!IndexClosedException:closed
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	false	logs-2|metrics	!IndexClosedException:closed
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	false	_bad	!InvalidIndexNameException:Invalid index name [_bad], must not start with '_'.
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	false	cold	cold
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	false	logs|metrics	!IndexClosedException:closed
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	false	metrics|*|-logs-1	cold,metrics
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	false		!IndexNotFoundException:no such index []
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	false	.*	.ds-events-1,.hidden-1
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	false	*|-.ds-*	cold,logs-1,metrics
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	(none)	.ds-events-1,logs-1,metrics
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	_all	.ds-events-1,logs-1,metrics
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	*	.ds-events-1,logs-1,metrics
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	logs-*	logs-1
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	*|-metrics	.ds-events-1,logs-1
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	l*|-logs-*	
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	-metrics|logs-1	!IndexNotFoundException:no such index [-metrics]
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	.hid*	.hidden-1
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	*hid*	
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	logs	!IndexClosedException:closed
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	secret	metrics
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	sec*	
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	events	.ds-events-1
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	ev*	.ds-events-1
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	nope	!IndexNotFoundException:no such index [nope]
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	nope|metrics	!IndexNotFoundException:no such index [nope]
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	x*	
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	logs-2	!IndexClosedException:closed
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	logs-2|metrics	!IndexClosedException:closed
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	_bad	!InvalidIndexNameException:Invalid index name [_bad], must not start with '_'.
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	cold	
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	logs|metrics	!IndexClosedException:closed
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	metrics|*|-logs-1	.ds-events-1,metrics
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true		!IndexNotFoundException:no such index []
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	.*	.ds-events-1,.hidden-1
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	*|-.ds-*	logs-1,metrics
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	false	(none)	logs-1,metrics
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	false	_all	logs-1,metrics
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	false	*	logs-1,metrics
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	false	logs-*	logs-1
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	false	*|-metrics	logs-1
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	false	l*|-logs-*	
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	false	-metrics|logs-1	!IndexNotFoundException:no such index [-metrics]
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	false	.hid*	.hidden-1
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	false	*hid*	
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	false	logs	!IndexClosedException:closed
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	false	secret	metrics
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	false	sec*	
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	false	events	!IndexNotFoundException:no such index [events]
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	false	ev*	
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	false	nope	!IndexNotFoundException:no such index [nope]
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	false	nope|metrics	!IndexNotFoundException:no such index [nope]
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	false	x*	
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	false	logs-2	!IndexClosedException:closed
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	false	logs-2|metrics	!IndexClosedException:closed
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	false	_bad	!InvalidIndexNameException:Invalid index name [_bad], must not start with '_'.
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	false	cold	
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	false	logs|metrics	!IndexClosedException:closed
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	false	metrics|*|-logs-1	metrics
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	false		!IndexNotFoundException:no such index []
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	false	.*	.ds-events-1,.hidden-1
+ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	false	*|-.ds-*	logs-1,metrics
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	(none)	!IndexNotFoundException:no such index [_all] and no indices exist
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	_all	!IndexNotFoundException:no such index [_all] and no indices exist
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	*	!IndexNotFoundException:no such index [*]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	logs-*	!IndexNotFoundException:no such index [logs-*]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	*|-metrics	!IndexNotFoundException:no such index [*]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	l*|-logs-*	!IndexNotFoundException:no such index [l*]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	-metrics|logs-1	!IndexNotFoundException:no such index [-metrics]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	.hid*	!IndexNotFoundException:no such index [.hid*]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	*hid*	!IndexNotFoundException:no such index [*hid*]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	logs	!IllegalArgumentException:alias [logs] has more than one index associated with it [logs-1, logs-2], can't execute a single index op
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	secret	metrics
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	sec*	!IndexNotFoundException:no such index [sec*]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	events	.ds-events-1
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	ev*	!IndexNotFoundException:no such index [ev*]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	nope	!IndexNotFoundException:no such index [nope]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	nope|metrics	!IndexNotFoundException:no such index [nope]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	x*	!IndexNotFoundException:no such index [x*]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	logs-2	!IndexClosedException:closed
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	logs-2|metrics	!IndexClosedException:closed
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	_bad	!IndexNotFoundException:no such index [_bad]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	cold	cold
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	logs|metrics	!IllegalArgumentException:alias [logs] has more than one index associated with it [logs-1, logs-2], can't execute a single index op
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	metrics|*|-logs-1	!IndexNotFoundException:no such index [*]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true		!IndexNotFoundException:no such index []
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	.*	!IndexNotFoundException:no such index [.*]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	*|-.ds-*	!IndexNotFoundException:no such index [*]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		false	(none)	!IndexNotFoundException:no such index [_all] and no indices exist
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		false	_all	!IndexNotFoundException:no such index [_all] and no indices exist
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		false	*	!IndexNotFoundException:no such index [*]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		false	logs-*	!IndexNotFoundException:no such index [logs-*]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		false	*|-metrics	!IndexNotFoundException:no such index [*]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		false	l*|-logs-*	!IndexNotFoundException:no such index [l*]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		false	-metrics|logs-1	!IndexNotFoundException:no such index [-metrics]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		false	.hid*	!IndexNotFoundException:no such index [.hid*]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		false	*hid*	!IndexNotFoundException:no such index [*hid*]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		false	logs	!IllegalArgumentException:alias [logs] has more than one index associated with it [logs-1, logs-2], can't execute a single index op
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		false	secret	metrics
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		false	sec*	!IndexNotFoundException:no such index [sec*]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		false	events	!IndexNotFoundException:no such index [null]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		false	ev*	!IndexNotFoundException:no such index [ev*]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		false	nope	!IndexNotFoundException:no such index [nope]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		false	nope|metrics	!IndexNotFoundException:no such index [nope]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		false	x*	!IndexNotFoundException:no such index [x*]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		false	logs-2	!IndexClosedException:closed
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		false	logs-2|metrics	!IndexClosedException:closed
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		false	_bad	!IndexNotFoundException:no such index [_bad]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		false	cold	cold
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		false	logs|metrics	!IllegalArgumentException:alias [logs] has more than one index associated with it [logs-1, logs-2], can't execute a single index op
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		false	metrics|*|-logs-1	!IndexNotFoundException:no such index [*]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		false		!IndexNotFoundException:no such index []
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		false	.*	!IndexNotFoundException:no such index [.*]
+FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		false	*|-.ds-*	!IndexNotFoundException:no such index [*]
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	(none)	.ds-events-1,.hidden-1,cold,logs-1,logs-2,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	_all	.ds-events-1,.hidden-1,cold,logs-1,logs-2,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	*	.ds-events-1,.hidden-1,cold,logs-1,logs-2,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	logs-*	logs-1,logs-2
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	*|-metrics	.ds-events-1,.hidden-1,cold,logs-1,logs-2
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	l*|-logs-*	
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	-metrics|logs-1	logs-1
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	.hid*	.hidden-1
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	*hid*	.hidden-1
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	logs	logs-1,logs-2
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	secret	metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	sec*	metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	events	.ds-events-1
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	ev*	.ds-events-1
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	nope	
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	nope|metrics	metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	x*	
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	logs-2	logs-2
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	logs-2|metrics	logs-2,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	_bad	!InvalidIndexNameException:Invalid index name [_bad], must not start with '_'.
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	cold	cold
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	logs|metrics	logs-1,logs-2,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	metrics|*|-logs-1	.ds-events-1,.hidden-1,cold,logs-2,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true		!IndexNotFoundException:no such index []
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	.*	.ds-events-1,.hidden-1
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	*|-.ds-*	.hidden-1,cold,logs-1,logs-2,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	(none)	.ds-events-1,.hidden-1,cold,logs-1,logs-2,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	_all	.ds-events-1,.hidden-1,cold,logs-1,logs-2,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	*	.ds-events-1,.hidden-1,cold,logs-1,logs-2,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	logs-*	logs-1,logs-2
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	*|-metrics	.ds-events-1,.hidden-1,cold,logs-1,logs-2
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	l*|-logs-*	
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	-metrics|logs-1	logs-1
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	.hid*	.hidden-1
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	*hid*	.hidden-1
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	logs	logs-1,logs-2
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	secret	metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	sec*	metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	events	
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	ev*	
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	nope	
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	nope|metrics	metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	x*	
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	logs-2	logs-2
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	logs-2|metrics	logs-2,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	_bad	!InvalidIndexNameException:Invalid index name [_bad], must not start with '_'.
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	cold	cold
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	logs|metrics	logs-1,logs-2,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	metrics|*|-logs-1	.ds-events-1,.hidden-1,cold,logs-2,metrics
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false		!IndexNotFoundException:no such index []
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	.*	.ds-events-1,.hidden-1
+IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	false	*|-.ds-*	.hidden-1,cold,logs-1,logs-2,metrics
+IGNORE_ALIASES	OPEN	true	(none)	.ds-events-1,cold,logs-1,metrics
+IGNORE_ALIASES	OPEN	true	_all	.ds-events-1,cold,logs-1,metrics
+IGNORE_ALIASES	OPEN	true	*	.ds-events-1,cold,logs-1,metrics
+IGNORE_ALIASES	OPEN	true	logs-*	logs-1
+IGNORE_ALIASES	OPEN	true	*|-metrics	.ds-events-1,cold,logs-1
+IGNORE_ALIASES	OPEN	true	l*|-logs-*	!IndexNotFoundException:no such index [null]
+IGNORE_ALIASES	OPEN	true	-metrics|logs-1	!IndexNotFoundException:no such index [-metrics]
+IGNORE_ALIASES	OPEN	true	.hid*	.hidden-1
+IGNORE_ALIASES	OPEN	true	*hid*	!IndexNotFoundException:no such index [null]
+IGNORE_ALIASES	OPEN	true	logs	!IllegalArgumentException:The provided expression [logs] matches an alias, specify the corresponding concrete indices instead.
+IGNORE_ALIASES	OPEN	true	secret	!IllegalArgumentException:The provided expression [secret] matches an alias, specify the corresponding concrete indices instead.
+IGNORE_ALIASES	OPEN	true	sec*	!IndexNotFoundException:no such index [sec*]
+IGNORE_ALIASES	OPEN	true	events	.ds-events-1
+IGNORE_ALIASES	OPEN	true	ev*	.ds-events-1
+IGNORE_ALIASES	OPEN	true	nope	!IndexNotFoundException:no such index [nope]
+IGNORE_ALIASES	OPEN	true	nope|metrics	!IndexNotFoundException:no such index [nope]
+IGNORE_ALIASES	OPEN	true	x*	!IndexNotFoundException:no such index [x*]
+IGNORE_ALIASES	OPEN	true	logs-2	logs-2
+IGNORE_ALIASES	OPEN	true	logs-2|metrics	logs-2,metrics
+IGNORE_ALIASES	OPEN	true	_bad	!InvalidIndexNameException:Invalid index name [_bad], must not start with '_'.
+IGNORE_ALIASES	OPEN	true	cold	cold
+IGNORE_ALIASES	OPEN	true	logs|metrics	!IllegalArgumentException:The provided expression [logs] matches an alias, specify the corresponding concrete indices instead.
+IGNORE_ALIASES	OPEN	true	metrics|*|-logs-1	.ds-events-1,cold,metrics
+IGNORE_ALIASES	OPEN	true		!IndexNotFoundException:no such index []
+IGNORE_ALIASES	OPEN	true	.*	.ds-events-1,.hidden-1
+IGNORE_ALIASES	OPEN	true	*|-.ds-*	cold,logs-1,metrics
+IGNORE_ALIASES	OPEN	false	(none)	cold,logs-1,metrics
+IGNORE_ALIASES	OPEN	false	_all	cold,logs-1,metrics
+IGNORE_ALIASES	OPEN	false	*	cold,logs-1,metrics
+IGNORE_ALIASES	OPEN	false	logs-*	logs-1
+IGNORE_ALIASES	OPEN	false	*|-metrics	cold,logs-1
+IGNORE_ALIASES	OPEN	false	l*|-logs-*	!IndexNotFoundException:no such index [null]
+IGNORE_ALIASES	OPEN	false	-metrics|logs-1	!IndexNotFoundException:no such index [-metrics]
+IGNORE_ALIASES	OPEN	false	.hid*	.hidden-1
+IGNORE_ALIASES	OPEN	false	*hid*	!IndexNotFoundException:no such index [null]
+IGNORE_ALIASES	OPEN	false	logs	!IllegalArgumentException:The provided expression [logs] matches an alias, specify the corresponding concrete indices instead.
+IGNORE_ALIASES	OPEN	false	secret	!IllegalArgumentException:The provided expression [secret] matches an alias, specify the corresponding concrete indices instead.
+IGNORE_ALIASES	OPEN	false	sec*	!IndexNotFoundException:no such index [sec*]
+IGNORE_ALIASES	OPEN	false	events	!IndexNotFoundException:no such index [events]
+IGNORE_ALIASES	OPEN	false	ev*	!IndexNotFoundException:no such index [ev*]
+IGNORE_ALIASES	OPEN	false	nope	!IndexNotFoundException:no such index [nope]
+IGNORE_ALIASES	OPEN	false	nope|metrics	!IndexNotFoundException:no such index [nope]
+IGNORE_ALIASES	OPEN	false	x*	!IndexNotFoundException:no such index [x*]
+IGNORE_ALIASES	OPEN	false	logs-2	logs-2
+IGNORE_ALIASES	OPEN	false	logs-2|metrics	logs-2,metrics
+IGNORE_ALIASES	OPEN	false	_bad	!InvalidIndexNameException:Invalid index name [_bad], must not start with '_'.
+IGNORE_ALIASES	OPEN	false	cold	cold
+IGNORE_ALIASES	OPEN	false	logs|metrics	!IllegalArgumentException:The provided expression [logs] matches an alias, specify the corresponding concrete indices instead.
+IGNORE_ALIASES	OPEN	false	metrics|*|-logs-1	cold,metrics
+IGNORE_ALIASES	OPEN	false		!IndexNotFoundException:no such index []
+IGNORE_ALIASES	OPEN	false	.*	.ds-events-1,.hidden-1
+IGNORE_ALIASES	OPEN	false	*|-.ds-*	cold,logs-1,metrics
+ALLOW_NO_INDICES	CLOSED	true	(none)	logs-2
+ALLOW_NO_INDICES	CLOSED	true	_all	logs-2
+ALLOW_NO_INDICES	CLOSED	true	*	logs-2
+ALLOW_NO_INDICES	CLOSED	true	logs-*	logs-2
+ALLOW_NO_INDICES	CLOSED	true	*|-metrics	logs-2
+ALLOW_NO_INDICES	CLOSED	true	l*|-logs-*	
+ALLOW_NO_INDICES	CLOSED	true	-metrics|logs-1	!IndexNotFoundException:no such index [-metrics]
+ALLOW_NO_INDICES	CLOSED	true	.hid*	
+ALLOW_NO_INDICES	CLOSED	true	*hid*	
+ALLOW_NO_INDICES	CLOSED	true	logs	logs-1,logs-2
+ALLOW_NO_INDICES	CLOSED	true	secret	metrics
+ALLOW_NO_INDICES	CLOSED	true	sec*	
+ALLOW_NO_INDICES	CLOSED	true	events	.ds-events-1
+ALLOW_NO_INDICES	CLOSED	true	ev*	
+ALLOW_NO_INDICES	CLOSED	true	nope	!IndexNotFoundException:no such index [nope]
+ALLOW_NO_INDICES	CLOSED	true	nope|metrics	!IndexNotFoundException:no such index [nope]
+ALLOW_NO_INDICES	CLOSED	true	x*	
+ALLOW_NO_INDICES	CLOSED	true	logs-2	logs-2
+ALLOW_NO_INDICES	CLOSED	true	logs-2|metrics	logs-2,metrics
+ALLOW_NO_INDICES	CLOSED	true	_bad	!InvalidIndexNameException:Invalid index name [_bad], must not start with '_'.
+ALLOW_NO_INDICES	CLOSED	true	cold	cold
+ALLOW_NO_INDICES	CLOSED	true	logs|metrics	logs-1,logs-2,metrics
+ALLOW_NO_INDICES	CLOSED	true	metrics|*|-logs-1	logs-2,metrics
+ALLOW_NO_INDICES	CLOSED	true		!IndexNotFoundException:no such index []
+ALLOW_NO_INDICES	CLOSED	true	.*	
+ALLOW_NO_INDICES	CLOSED	true	*|-.ds-*	logs-2
+ALLOW_NO_INDICES	CLOSED	false	(none)	logs-2
+ALLOW_NO_INDICES	CLOSED	false	_all	logs-2
+ALLOW_NO_INDICES	CLOSED	false	*	logs-2
+ALLOW_NO_INDICES	CLOSED	false	logs-*	logs-2
+ALLOW_NO_INDICES	CLOSED	false	*|-metrics	logs-2
+ALLOW_NO_INDICES	CLOSED	false	l*|-logs-*	
+ALLOW_NO_INDICES	CLOSED	false	-metrics|logs-1	!IndexNotFoundException:no such index [-metrics]
+ALLOW_NO_INDICES	CLOSED	false	.hid*	
+ALLOW_NO_INDICES	CLOSED	false	*hid*	
+ALLOW_NO_INDICES	CLOSED	false	logs	logs-1,logs-2
+ALLOW_NO_INDICES	CLOSED	false	secret	metrics
+ALLOW_NO_INDICES	CLOSED	false	sec*	
+ALLOW_NO_INDICES	CLOSED	false	events	!IndexNotFoundException:no such index [events]
+ALLOW_NO_INDICES	CLOSED	false	ev*	
+ALLOW_NO_INDICES	CLOSED	false	nope	!IndexNotFoundException:no such index [nope]
+ALLOW_NO_INDICES	CLOSED	false	nope|metrics	!IndexNotFoundException:no such index [nope]
+ALLOW_NO_INDICES	CLOSED	false	x*	
+ALLOW_NO_INDICES	CLOSED	false	logs-2	logs-2
+ALLOW_NO_INDICES	CLOSED	false	logs-2|metrics	logs-2,metrics
+ALLOW_NO_INDICES	CLOSED	false	_bad	!InvalidIndexNameException:Invalid index name [_bad], must not start with '_'.
+ALLOW_NO_INDICES	CLOSED	false	cold	cold
+ALLOW_NO_INDICES	CLOSED	false	logs|metrics	logs-1,logs-2,metrics
+ALLOW_NO_INDICES	CLOSED	false	metrics|*|-logs-1	logs-2,metrics
+ALLOW_NO_INDICES	CLOSED	false		!IndexNotFoundException:no such index []
+ALLOW_NO_INDICES	CLOSED	false	.*	
+ALLOW_NO_INDICES	CLOSED	false	*|-.ds-*	logs-2
+FORBID_CLOSED_INDICES	CLOSED	true	(none)	!IllegalArgumentException:To expand [CLOSE] wildcard, please set forbid_closed_indices to `false`
+FORBID_CLOSED_INDICES	CLOSED	true	_all	!IllegalArgumentException:To expand [CLOSE] wildcard, please set forbid_closed_indices to `false`
+FORBID_CLOSED_INDICES	CLOSED	true	*	!IllegalArgumentException:To expand [CLOSE] wildcard, please set forbid_closed_indices to `false`
+FORBID_CLOSED_INDICES	CLOSED	true	logs-*	!IllegalArgumentException:To expand [CLOSE] wildcard, please set forbid_closed_indices to `false`
+FORBID_CLOSED_INDICES	CLOSED	true	*|-metrics	!IllegalArgumentException:To expand [CLOSE] wildcard, please set forbid_closed_indices to `false`
+FORBID_CLOSED_INDICES	CLOSED	true	l*|-logs-*	!IndexNotFoundException:no such index [null]
+FORBID_CLOSED_INDICES	CLOSED	true	-metrics|logs-1	!IndexNotFoundException:no such index [-metrics]
+FORBID_CLOSED_INDICES	CLOSED	true	.hid*	!IndexNotFoundException:no such index [null]
+FORBID_CLOSED_INDICES	CLOSED	true	*hid*	!IndexNotFoundException:no such index [null]
+FORBID_CLOSED_INDICES	CLOSED	true	logs	!IllegalArgumentException:To expand [CLOSE] wildcard, please set forbid_closed_indices to `false`
+FORBID_CLOSED_INDICES	CLOSED	true	secret	metrics
+FORBID_CLOSED_INDICES	CLOSED	true	sec*	!IndexNotFoundException:no such index [null]
+FORBID_CLOSED_INDICES	CLOSED	true	events	.ds-events-1
+FORBID_CLOSED_INDICES	CLOSED	true	ev*	!IndexNotFoundException:no such index [null]
+FORBID_CLOSED_INDICES	CLOSED	true	nope	!IndexNotFoundException:no such index [nope]
+FORBID_CLOSED_INDICES	CLOSED	true	nope|metrics	!IndexNotFoundException:no such index [nope]
+FORBID_CLOSED_INDICES	CLOSED	true	x*	!IndexNotFoundException:no such index [x*]
+FORBID_CLOSED_INDICES	CLOSED	true	logs-2	!IllegalArgumentException:To expand [CLOSE] wildcard, please set forbid_closed_indices to `false`
+FORBID_CLOSED_INDICES	CLOSED	true	logs-2|metrics	!IllegalArgumentException:To expand [CLOSE] wildcard, please set forbid_closed_indices to `false`
+FORBID_CLOSED_INDICES	CLOSED	true	_bad	!InvalidIndexNameException:Invalid index name [_bad], must not start with '_'.
+FORBID_CLOSED_INDICES	CLOSED	true	cold	cold
+FORBID_CLOSED_INDICES	CLOSED	true	logs|metrics	!IllegalArgumentException:To expand [CLOSE] wildcard, please set forbid_closed_indices to `false`
+FORBID_CLOSED_INDICES	CLOSED	true	metrics|*|-logs-1	!IllegalArgumentException:To expand [CLOSE] wildcard, please set forbid_closed_indices to `false`
+FORBID_CLOSED_INDICES	CLOSED	true		!IndexNotFoundException:no such index []
+FORBID_CLOSED_INDICES	CLOSED	true	.*	!IndexNotFoundException:no such index [null]
+FORBID_CLOSED_INDICES	CLOSED	true	*|-.ds-*	!IllegalArgumentException:To expand [CLOSE] wildcard, please set forbid_closed_indices to `false`
+FORBID_CLOSED_INDICES	CLOSED	false	(none)	!IllegalArgumentException:To expand [CLOSE] wildcard, please set forbid_closed_indices to `false`
+FORBID_CLOSED_INDICES	CLOSED	false	_all	!IllegalArgumentException:To expand [CLOSE] wildcard, please set forbid_closed_indices to `false`
+FORBID_CLOSED_INDICES	CLOSED	false	*	!IllegalArgumentException:To expand [CLOSE] wildcard, please set forbid_closed_indices to `false`
+FORBID_CLOSED_INDICES	CLOSED	false	logs-*	!IllegalArgumentException:To expand [CLOSE] wildcard, please set forbid_closed_indices to `false`
+FORBID_CLOSED_INDICES	CLOSED	false	*|-metrics	!IllegalArgumentException:To expand [CLOSE] wildcard, please set forbid_closed_indices to `false`
+FORBID_CLOSED_INDICES	CLOSED	false	l*|-logs-*	!IndexNotFoundException:no such index [null]
+FORBID_CLOSED_INDICES	CLOSED	false	-metrics|logs-1	!IndexNotFoundException:no such index [-metrics]
+FORBID_CLOSED_INDICES	CLOSED	false	.hid*	!IndexNotFoundException:no such index [null]
+FORBID_CLOSED_INDICES	CLOSED	false	*hid*	!IndexNotFoundException:no such index [null]
+FORBID_CLOSED_INDICES	CLOSED	false	logs	!IllegalArgumentException:To expand [CLOSE] wildcard, please set forbid_closed_indices to `false`
+FORBID_CLOSED_INDICES	CLOSED	false	secret	metrics
+FORBID_CLOSED_INDICES	CLOSED	false	sec*	!IndexNotFoundException:no such index [null]
+FORBID_CLOSED_INDICES	CLOSED	false	events	!IndexNotFoundException:no such index [events]
+FORBID_CLOSED_INDICES	CLOSED	false	ev*	!IndexNotFoundException:no such index [ev*]
+FORBID_CLOSED_INDICES	CLOSED	false	nope	!IndexNotFoundException:no such index [nope]
+FORBID_CLOSED_INDICES	CLOSED	false	nope|metrics	!IndexNotFoundException:no such index [nope]
+FORBID_CLOSED_INDICES	CLOSED	false	x*	!IndexNotFoundException:no such index [x*]
+FORBID_CLOSED_INDICES	CLOSED	false	logs-2	!IllegalArgumentException:To expand [CLOSE] wildcard, please set forbid_closed_indices to `false`
+FORBID_CLOSED_INDICES	CLOSED	false	logs-2|metrics	!IllegalArgumentException:To expand [CLOSE] wildcard, please set forbid_closed_indices to `false`
+FORBID_CLOSED_INDICES	CLOSED	false	_bad	!InvalidIndexNameException:Invalid index name [_bad], must not start with '_'.
+FORBID_CLOSED_INDICES	CLOSED	false	cold	cold
+FORBID_CLOSED_INDICES	CLOSED	false	logs|metrics	!IllegalArgumentException:To expand [CLOSE] wildcard, please set forbid_closed_indices to `false`
+FORBID_CLOSED_INDICES	CLOSED	false	metrics|*|-logs-1	!IllegalArgumentException:To expand [CLOSE] wildcard, please set forbid_closed_indices to `false`
+FORBID_CLOSED_INDICES	CLOSED	false		!IndexNotFoundException:no such index []
+FORBID_CLOSED_INDICES	CLOSED	false	.*	!IndexNotFoundException:no such index [null]
+FORBID_CLOSED_INDICES	CLOSED	false	*|-.ds-*	!IllegalArgumentException:To expand [CLOSE] wildcard, please set forbid_closed_indices to `false`
+ALLOW_NO_INDICES		true	(none)	
+ALLOW_NO_INDICES		true	_all	
+ALLOW_NO_INDICES		true	*	
+ALLOW_NO_INDICES		true	logs-*	
+ALLOW_NO_INDICES		true	*|-metrics	!IndexNotFoundException:no such index [*]
+ALLOW_NO_INDICES		true	l*|-logs-*	!IndexNotFoundException:no such index [l*]
+ALLOW_NO_INDICES		true	-metrics|logs-1	!IndexNotFoundException:no such index [-metrics]
+ALLOW_NO_INDICES		true	.hid*	
+ALLOW_NO_INDICES		true	*hid*	
+ALLOW_NO_INDICES		true	logs	logs-1,logs-2
+ALLOW_NO_INDICES		true	secret	metrics
+ALLOW_NO_INDICES		true	sec*	
+ALLOW_NO_INDICES		true	events	.ds-events-1
+ALLOW_NO_INDICES		true	ev*	
+ALLOW_NO_INDICES		true	nope	
+ALLOW_NO_INDICES		true	nope|metrics	!IndexNotFoundException:no such index [nope]
+ALLOW_NO_INDICES		true	x*	
+ALLOW_NO_INDICES		true	logs-2	logs-2
+ALLOW_NO_INDICES		true	logs-2|metrics	logs-2,metrics
+ALLOW_NO_INDICES		true	_bad	
+ALLOW_NO_INDICES		true	cold	cold
+ALLOW_NO_INDICES		true	logs|metrics	logs-1,logs-2,metrics
+ALLOW_NO_INDICES		true	metrics|*|-logs-1	!IndexNotFoundException:no such index [*]
+ALLOW_NO_INDICES		true		
+ALLOW_NO_INDICES		true	.*	
+ALLOW_NO_INDICES		true	*|-.ds-*	!IndexNotFoundException:no such index [*]
+ALLOW_NO_INDICES		false	(none)	
+ALLOW_NO_INDICES		false	_all	
+ALLOW_NO_INDICES		false	*	
+ALLOW_NO_INDICES		false	logs-*	
+ALLOW_NO_INDICES		false	*|-metrics	!IndexNotFoundException:no such index [*]
+ALLOW_NO_INDICES		false	l*|-logs-*	!IndexNotFoundException:no such index [l*]
+ALLOW_NO_INDICES		false	-metrics|logs-1	!IndexNotFoundException:no such index [-metrics]
+ALLOW_NO_INDICES		false	.hid*	
+ALLOW_NO_INDICES		false	*hid*	
+ALLOW_NO_INDICES		false	logs	logs-1,logs-2
+ALLOW_NO_INDICES		false	secret	metrics
+ALLOW_NO_INDICES		false	sec*	
+ALLOW_NO_INDICES		false	events	
+ALLOW_NO_INDICES		false	ev*	
+ALLOW_NO_INDICES		false	nope	
+ALLOW_NO_INDICES		false	nope|metrics	!IndexNotFoundException:no such index [nope]
+ALLOW_NO_INDICES		false	x*	
+ALLOW_NO_INDICES		false	logs-2	logs-2
+ALLOW_NO_INDICES		false	logs-2|metrics	logs-2,metrics
+ALLOW_NO_INDICES		false	_bad	
+ALLOW_NO_INDICES		false	cold	cold
+ALLOW_NO_INDICES		false	logs|metrics	logs-1,logs-2,metrics
+ALLOW_NO_INDICES		false	metrics|*|-logs-1	!IndexNotFoundException:no such index [*]
+ALLOW_NO_INDICES		false		
+ALLOW_NO_INDICES		false	.*	
+ALLOW_NO_INDICES		false	*|-.ds-*	!IndexNotFoundException:no such index [*]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	(none)	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	_all	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	*	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	logs-*	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	*|-metrics	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	l*|-logs-*	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	-metrics|logs-1	logs-1
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	.hid*	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	*hid*	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	logs	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	secret	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	sec*	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	events	.ds-events-1
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	ev*	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	nope	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	nope|metrics	metrics
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	x*	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	logs-2	logs-2
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	logs-2|metrics	logs-2,metrics
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	_bad	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	cold	cold
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	logs|metrics	metrics
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	metrics|*|-logs-1	metrics
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true		
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	.*	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	*|-.ds-*	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		false	(none)	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		false	_all	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		false	*	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		false	logs-*	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		false	*|-metrics	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		false	l*|-logs-*	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		false	-metrics|logs-1	logs-1
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		false	.hid*	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		false	*hid*	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		false	logs	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		false	secret	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		false	sec*	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		false	events	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		false	ev*	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		false	nope	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		false	nope|metrics	metrics
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		false	x*	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		false	logs-2	logs-2
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		false	logs-2|metrics	logs-2,metrics
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		false	_bad	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		false	cold	cold
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		false	logs|metrics	metrics
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		false	metrics|*|-logs-1	metrics
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		false		
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		false	.*	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		false	*|-.ds-*	
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	(none)	!IndexNotFoundException:no such index [_all] and no indices exist
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	_all	!IndexNotFoundException:no such index [_all] and no indices exist
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	*	!IndexNotFoundException:no such index [*]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	logs-*	!IndexNotFoundException:no such index [logs-*]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	*|-metrics	!IndexNotFoundException:no such index [null]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	l*|-logs-*	!IndexNotFoundException:no such index [null]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	-metrics|logs-1	logs-1
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	.hid*	!IndexNotFoundException:no such index [.hid*]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	*hid*	!IndexNotFoundException:no such index [*hid*]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	logs	!IllegalArgumentException:The provided expression [logs] matches an alias, specify the corresponding concrete indices instead.
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	secret	!IllegalArgumentException:The provided expression [secret] matches an alias, specify the corresponding concrete indices instead.
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	sec*	!IndexNotFoundException:no such index [sec*]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	events	.ds-events-1
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	ev*	!IndexNotFoundException:no such index [ev*]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	nope	!IndexNotFoundException:no such index [nope]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	nope|metrics	metrics
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	x*	!IndexNotFoundException:no such index [x*]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	logs-2	logs-2
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	logs-2|metrics	logs-2,metrics
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	_bad	!IndexNotFoundException:no such index [_bad]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	cold	cold
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	logs|metrics	metrics
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	metrics|*|-logs-1	metrics
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		true		!IndexNotFoundException:no such index []
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	.*	!IndexNotFoundException:no such index [.*]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	*|-.ds-*	!IndexNotFoundException:no such index [null]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		false	(none)	!IndexNotFoundException:no such index [_all] and no indices exist
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		false	_all	!IndexNotFoundException:no such index [_all] and no indices exist
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		false	*	!IndexNotFoundException:no such index [*]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		false	logs-*	!IndexNotFoundException:no such index [logs-*]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		false	*|-metrics	!IndexNotFoundException:no such index [null]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		false	l*|-logs-*	!IndexNotFoundException:no such index [null]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		false	-metrics|logs-1	logs-1
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		false	.hid*	!IndexNotFoundException:no such index [.hid*]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		false	*hid*	!IndexNotFoundException:no such index [*hid*]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		false	logs	!IllegalArgumentException:The provided expression [logs] matches an alias, specify the corresponding concrete indices instead.
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		false	secret	!IllegalArgumentException:The provided expression [secret] matches an alias, specify the corresponding concrete indices instead.
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		false	sec*	!IndexNotFoundException:no such index [sec*]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		false	events	!IndexNotFoundException:no such index [null]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		false	ev*	!IndexNotFoundException:no such index [ev*]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		false	nope	!IndexNotFoundException:no such index [nope]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		false	nope|metrics	metrics
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		false	x*	!IndexNotFoundException:no such index [x*]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		false	logs-2	logs-2
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		false	logs-2|metrics	logs-2,metrics
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		false	_bad	!IndexNotFoundException:no such index [_bad]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		false	cold	cold
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		false	logs|metrics	metrics
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		false	metrics|*|-logs-1	metrics
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		false		!IndexNotFoundException:no such index []
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		false	.*	!IndexNotFoundException:no such index [.*]
+IGNORE_UNAVAILABLE,IGNORE_ALIASES		false	*|-.ds-*	!IndexNotFoundException:no such index [null]
+empty:ALLOW_NO_INDICES	OPEN	true	(none)	
+empty:ALLOW_NO_INDICES	OPEN	true	_all	
+empty:ALLOW_NO_INDICES	OPEN	true	*	
+empty:ALLOW_NO_INDICES	OPEN	true	logs	!IndexNotFoundException:no such index [logs]
+empty:ALLOW_NO_INDICES	OPEN	true	x*	
+empty:IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	(none)	
+empty:IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	_all	
+empty:IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	*	
+empty:IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	logs	
+empty:IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	OPEN	true	x*	
+empty:ALLOW_NO_INDICES	CLOSED,OPEN	true	(none)	
+empty:ALLOW_NO_INDICES	CLOSED,OPEN	true	_all	
+empty:ALLOW_NO_INDICES	CLOSED,OPEN	true	*	
+empty:ALLOW_NO_INDICES	CLOSED,OPEN	true	logs	!IndexNotFoundException:no such index [logs]
+empty:ALLOW_NO_INDICES	CLOSED,OPEN	true	x*	
+empty:ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	(none)	
+empty:ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	_all	
+empty:ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	*	
+empty:ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	logs	!IndexNotFoundException:no such index [logs]
+empty:ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	x*	
+empty:ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	(none)	
+empty:ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	_all	
+empty:ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	*	
+empty:ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	logs	!IndexNotFoundException:no such index [logs]
+empty:ALLOW_NO_INDICES,FORBID_CLOSED_INDICES	OPEN	true	x*	
+empty:ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	(none)	
+empty:ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	_all	
+empty:ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	*	
+empty:ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	logs	!IndexNotFoundException:no such index [logs]
+empty:ALLOW_NO_INDICES,FORBID_CLOSED_INDICES,IGNORE_THROTTLED	OPEN	true	x*	
+empty:FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	(none)	!IndexNotFoundException:no such index [_all] and no indices exist
+empty:FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	_all	!IndexNotFoundException:no such index [_all] and no indices exist
+empty:FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	*	!IndexNotFoundException:no such index [*]
+empty:FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	logs	!IndexNotFoundException:no such index [logs]
+empty:FORBID_ALIASES_TO_MULTIPLE_INDICES,FORBID_CLOSED_INDICES		true	x*	!IndexNotFoundException:no such index [x*]
+empty:IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	(none)	
+empty:IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	_all	
+empty:IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	*	
+empty:IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	logs	
+empty:IGNORE_UNAVAILABLE,ALLOW_NO_INDICES	CLOSED,HIDDEN,OPEN	true	x*	
+empty:IGNORE_ALIASES	OPEN	true	(none)	!IndexNotFoundException:no such index [null] and no indices exist
+empty:IGNORE_ALIASES	OPEN	true	_all	!IndexNotFoundException:no such index [null] and no indices exist
+empty:IGNORE_ALIASES	OPEN	true	*	!IndexNotFoundException:no such index [null]
+empty:IGNORE_ALIASES	OPEN	true	logs	!IndexNotFoundException:no such index [logs]
+empty:IGNORE_ALIASES	OPEN	true	x*	!IndexNotFoundException:no such index [x*]
+empty:ALLOW_NO_INDICES	CLOSED	true	(none)	
+empty:ALLOW_NO_INDICES	CLOSED	true	_all	
+empty:ALLOW_NO_INDICES	CLOSED	true	*	
+empty:ALLOW_NO_INDICES	CLOSED	true	logs	!IndexNotFoundException:no such index [logs]
+empty:ALLOW_NO_INDICES	CLOSED	true	x*	
+empty:FORBID_CLOSED_INDICES	CLOSED	true	(none)	!IndexNotFoundException:no such index [null] and no indices exist
+empty:FORBID_CLOSED_INDICES	CLOSED	true	_all	!IndexNotFoundException:no such index [null] and no indices exist
+empty:FORBID_CLOSED_INDICES	CLOSED	true	*	!IndexNotFoundException:no such index [null]
+empty:FORBID_CLOSED_INDICES	CLOSED	true	logs	!IndexNotFoundException:no such index [logs]
+empty:FORBID_CLOSED_INDICES	CLOSED	true	x*	!IndexNotFoundException:no such index [x*]
+empty:ALLOW_NO_INDICES		true	(none)	
+empty:ALLOW_NO_INDICES		true	_all	
+empty:ALLOW_NO_INDICES		true	*	
+empty:ALLOW_NO_INDICES		true	logs	
+empty:ALLOW_NO_INDICES		true	x*	
+empty:IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	(none)	
+empty:IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	_all	
+empty:IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	*	
+empty:IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	logs	
+empty:IGNORE_UNAVAILABLE,IGNORE_ALIASES,ALLOW_NO_INDICES		true	x*	
+empty:IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	(none)	!IndexNotFoundException:no such index [_all] and no indices exist
+empty:IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	_all	!IndexNotFoundException:no such index [_all] and no indices exist
+empty:IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	*	!IndexNotFoundException:no such index [*]
+empty:IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	logs	!IndexNotFoundException:no such index [logs]
+empty:IGNORE_UNAVAILABLE,IGNORE_ALIASES		true	x*	!IndexNotFoundException:no such index [x*]

@@ -68,3 +68,13 @@ one, so it is left out.
 
 A new OpenSearch version is a new directory recorded the same way, not an edit
 of these files.
+
+`resolve/resolve.txt` is what 3.10.0's own `IndexNameExpressionResolver` resolves 26 expression lists to under 14 `IndicesOptions`, with and without data streams, over one fixed state, and 5 lists over a state with no index (rows marked `empty:`) (open and closed indices under one alias, a hidden alias, a hidden index, a frozen index, a data stream). `resolve/ResolveRecordings.java` writes it, against the 3.10.0 jars (`target/stock-rig/install/min-3.10.0/lib` after a rig run):
+
+```bash
+CP="$(ls target/stock-rig/install/min-3.10.0/lib/*.jar | tr '\n' ':')"
+javac -proc:none -nowarn -cp "$CP" -d out crates/stock-cluster-state/tests/fixtures/resolve/ResolveRecordings.java
+java -cp "$CP:out" org.opensearch.cluster.metadata.ResolveRecordings > crates/stock-cluster-state/tests/fixtures/resolve/resolve.txt
+```
+
+`tests/resolve.rs` builds the same state and checks every row.

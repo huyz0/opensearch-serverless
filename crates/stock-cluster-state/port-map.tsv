@@ -47,3 +47,7 @@ src/customs/data_streams.rs	port	server/src/main/java/org/opensearch/cluster/met
 src/customs/value_tests.rs	new		tests: decoded custom values pinned to what the stock node was given
 src/customs/replication.rs	port	cross-cluster-replication:src/main/kotlin/org/opensearch/replication/metadata/state/ReplicationStateMetadata.kt	also metadata/state/BulkReplicationTaskMetadata.kt (huyz0/cross-cluster-replication at its 3.10.0 release)
 src/customs/plugins.rs	port	opensearch-security-3.10.0.0.jar:org/opensearch/security/state/SecurityMetadata.class	also state/SecurityConfig, securityconf/impl/CType, and opensearch-knn-3.10.0.0.jar:org/opensearch/knn/indices/ModelGraveyard (bytecode of the bundle's plugin jars)
+src/resolve/mod.rs	port	server/src/main/java/org/opensearch/cluster/metadata/IndexNameExpressionResolver.java@3.10.0	concreteIndexNames, shouldTrackConcreteIndex, addIndex and the errors; Glob.globMatch as simple_match; date math refused
+src/resolve/wildcard.rs	port	server/src/main/java/org/opensearch/cluster/metadata/IndexNameExpressionResolver.java@3.10.0	WildcardExpressionResolver: trivial wildcards, innerResolve, matches and expand
+src/resolve/lookup.rs	port	server/src/main/java/org/opensearch/cluster/metadata/Metadata.java@3.10.0	buildIndicesLookup and IndexAbstraction's indices, hidden flag and display name
+src/resolve/tests.rs	new		tests of resolution cases and glob matching
