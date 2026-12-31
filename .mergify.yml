@@ -15,9 +15,6 @@ queue_rules:
     merge_conditions:
       - check-success = queue-ok
     merge_method: squash
-    # Always through a draft: queue-ok runs only there, so a pull request
-    # checked in place would wait for queue-ok until checks_timeout.
-    allow_inplace_checks: false
     # The squash commit is the pull request's title and body, as before the
     # switch; the message is passed explicitly, so GitHub adds no trailer.
     commit_message_format:
@@ -25,6 +22,8 @@ queue_rules:
       body: pr-body
     # One queue run (one ci job, up to about 35 minutes) checks up to 8 pull
     # requests; a failing batch is split until the culprit leaves the queue.
+    # Mergify checks a pull request in place (no draft, so no queue-ok) only
+    # with batch_size 1 and max_parallel_checks 1: keep either above 1.
     batch_size: 8
     batch_max_wait_time: 10 min
     checks_timeout: 2 hours
