@@ -20,6 +20,13 @@
 //! queued, 10,000 by default and none when negative. A threshold at or
 //! past the task queue's own bound never throttles, since the queue
 //! refuses first.
+//!
+//! Bounded beyond the Java: the waits, queued or published, by the task
+//! queue's bound, and the queued updates' sources by
+//! [`MAX_QUEUED_SOURCE_BYTES`]; past either an update fails to commit,
+//! which the data node retries once the state changes. A data node sends
+//! at most `indices.mapping.max_in_flight_updates` (10) at once, so a
+//! cluster reaches either bound only with a thousand data nodes busy.
 
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_cluster_state::metadata::index::IndexMetadata;
@@ -38,6 +45,10 @@ use crate::tasks::Priority;
 /// request frame's bound, so no update Java would take is refused for its
 /// size.
 pub const MAX_SOURCE_BYTES: usize = 16 << 20;
+
+/// The most bytes of the queued mapping updates' sources together: four
+/// updates of the largest size.
+pub const MAX_QUEUED_SOURCE_BYTES: usize = 4 * MAX_SOURCE_BYTES;
 
 /// `ClusterBlockLevel.METADATA_WRITE`'s ordinal.
 const METADATA_WRITE: i32 = 3;
@@ -73,10 +84,15 @@ pub(super) struct MappingOut {
     pub(super) succeeded: Vec<u64>,
     /// The merge failures, by ack id; the outcome carries a stand-in.
     pub(super) failures: Vec<(u64, Failure)>,
+    /// The ack ids of every task the batch ran.
+    pub(super) ran: Vec<u64>,
 }
 
 /// `TimeValue.millis()`; a negative one (no time-out) is `None`.
 fn millis(value: TimeValue) -> Option<u64> {
+    if value.duration < 0 {
+        return None;
+    }
     let factor: u64 = match value.unit {
         0 => return u64::try_from(value.duration / 1_000_000).ok(),
         1 => return u64::try_from(value.duration / 1_000).ok(),
@@ -154,27 +170,25 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
     /// Whether one more put-mapping task passes the threshold
     /// (`shouldThrottle`: the threshold is less than the queued and the
     /// incoming ones).
-    fn throttled(&self, now_ms: u64) -> bool {
+    fn throttled(&self) -> bool {
         let Some(threshold) = threshold(&self.applied) else {
             return false;
         };
         if usize::try_from(threshold).is_ok_and(|t| t >= self.limits.queued_tasks) {
             return false;
         }
-        let queued = self
-            .service
-            .pending(now_ms)
-            .iter()
-            .filter(|task| !task.executing && task.source.starts_with(SOURCE_PREFIX))
-            .count();
-        u64::try_from(queued).unwrap_or(u64::MAX).saturating_add(1) > threshold
+        // Every queued put-mapping task has a wait.
+        u64::try_from(self.acks.queued())
+            .unwrap_or(u64::MAX)
+            .saturating_add(1)
+            > threshold
     }
 
     /// The request's index, or why it is answered before it is queued: in
     /// the Java's order, not leading (the transport action forwards),
     /// `validate`, `doExecute`'s concrete index, `checkBlock`, then the
     /// throttler and the queue's bound at submission.
-    fn admit(&self, request: &PutMappingRequest, now_ms: u64) -> Result<Index, MappingFailure> {
+    fn admit(&self, request: &PutMappingRequest) -> Result<Index, MappingFailure> {
         if self.life != Life::Leading {
             return Err(MappingFailure::Task(TaskFailure::NotClusterManager));
         }
@@ -185,16 +199,25 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
             return Err(illegal_argument("concrete index missing".to_owned()));
         };
         checked(&self.applied, index)?;
-        if self.throttled(now_ms) {
+        if self.throttled() {
             return Err(MappingFailure::Task(TaskFailure::Exception {
                 exception: "ClusterManagerThrottlingException",
                 message: "Throttling Exception : Limit exceeded for put-mapping".to_owned(),
             }));
         }
-        if !self.service.has_room(1) {
+        if !self.service.has_room(1) || self.acks.len() >= self.limits.queued_tasks {
             return Err(MappingFailure::Task(TaskFailure::FailedToCommit(format!(
                 "the cluster-manager task queue holds at most [{}] tasks",
                 self.limits.queued_tasks
+            ))));
+        }
+        let bytes = self
+            .acks
+            .queued_bytes()
+            .saturating_add(request.source.len());
+        if bytes > MAX_QUEUED_SOURCE_BYTES {
+            return Err(MappingFailure::Task(TaskFailure::FailedToCommit(format!(
+                "the queued mapping updates hold at most [{MAX_QUEUED_SOURCE_BYTES}] bytes"
             ))));
         }
         Ok(index.clone())
@@ -224,7 +247,7 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
     /// or `FailedToCommit`, which the host answers as the Java's sender
     /// retries on.
     pub fn auto_put_mapping(&mut self, request: PutMappingRequest, call: C, now_ms: u64) {
-        let index = match self.admit(&request, now_ms) {
+        let index = match self.admit(&request) {
             Ok(index) => index,
             Err(failure) => {
                 self.effects.push_back(Effect::MappingAnswer {
@@ -236,7 +259,7 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
         };
         // A time-out with no ack timeout set is ZERO in the Java.
         let ack_timeout_ms = millis(request.timeout).unwrap_or(0);
-        let ack = self.acks.add(call, ack_timeout_ms);
+        let ack = self.acks.add(call, ack_timeout_ms, request.source.len());
         let source = source_of(&index);
         let task = LeaderTask::PutMapping {
             ack,
@@ -254,7 +277,13 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
             now_ms,
             millis(request.cluster_manager_timeout),
         );
-        debug_assert!(submitted.is_ok(), "room was checked");
+        // Room was checked; a refusal still answers the call.
+        if let Err(refused) = submitted {
+            // ALLOC: one message for a refused task.
+            let message = format!("the cluster-manager task queue refused the task: {refused}");
+            let failure = MappingFailure::Task(TaskFailure::FailedToCommit(message));
+            self.acks.fail(ack, failure, &mut self.effects);
+        }
         self.drive(now_ms);
     }
 }
@@ -289,6 +318,7 @@ pub(super) fn put_mappings<'a>(
     // ALLOC: one outcome per task of the batch.
     let mut outcomes = Vec::with_capacity(len);
     for (ack, task) in tasks {
+        out.ran.push(ack);
         let merged = merge(current.as_ref().unwrap_or(state), task);
         let outcome = match merged {
             Ok(None) => Ok(()),

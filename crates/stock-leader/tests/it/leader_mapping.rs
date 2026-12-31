@@ -15,16 +15,16 @@ use oss_transport::stream::TaskId;
 
 use crate::leader_sim::{L, Setup, leader, peer, settle};
 
-const UUID: &str = "i-uuid";
+pub(crate) const UUID: &str = "i-uuid";
 
-fn setting(settings: &mut Settings, key: &str, value: &str) {
+pub(crate) fn setting(settings: &mut Settings, key: &str, value: &str) {
     settings
         .0
         .insert(key.into(), SettingValue::String(value.into()));
 }
 
 /// Index `i`, with no mapping yet.
-fn indexed(s: &mut ClusterState) {
+pub(crate) fn indexed(s: &mut ClusterState) {
     let mut settings = Settings::default();
     setting(&mut settings, "index.uuid", UUID);
     setting(&mut settings, "index.number_of_shards", "1");
@@ -53,7 +53,7 @@ fn indexed(s: &mut ClusterState) {
     s.metadata.indices.insert("i".into(), Arc::new(metadata));
 }
 
-fn mapped(edit: fn(&mut ClusterState), limit: usize) -> L {
+pub(crate) fn mapped(edit: fn(&mut ClusterState), limit: usize) -> L {
     leader(Setup {
         nodes: vec![peer("d0", false), peer("d1", false)],
         edit,
@@ -63,7 +63,7 @@ fn mapped(edit: fn(&mut ClusterState), limit: usize) -> L {
 }
 
 /// An `auto_put` as a data node sends it, waiting `ack_ms` for acks.
-fn auto_put(source: &str, ack_ms: i64) -> PutMappingRequest {
+pub(crate) fn auto_put(source: &str, ack_ms: i64) -> PutMappingRequest {
     PutMappingRequest {
         parent: TaskId::EMPTY,
         cluster_manager_timeout: TimeValue {
@@ -86,11 +86,11 @@ fn auto_put(source: &str, ack_ms: i64) -> PutMappingRequest {
     }
 }
 
-const FIELD_A: &str = r#"{"_doc":{"properties":{"a":{"type":"keyword"}}}}"#;
-const FIELD_B: &str = r#"{"_doc":{"properties":{"b":{"type":"long"}}}}"#;
+pub(crate) const FIELD_A: &str = r#"{"_doc":{"properties":{"a":{"type":"keyword"}}}}"#;
+pub(crate) const FIELD_B: &str = r#"{"_doc":{"properties":{"b":{"type":"long"}}}}"#;
 
 /// The mapping answers among `effects`, by call.
-fn answers(effects: &[LeaderEffect<u32>]) -> Vec<(u32, Result<bool, MappingFailure>)> {
+pub(crate) fn answers(effects: &[LeaderEffect<u32>]) -> Vec<(u32, Result<bool, MappingFailure>)> {
     effects
         .iter()
         .filter_map(|e| match e {
@@ -111,7 +111,7 @@ fn index_of(l: &L) -> IndexMetadata {
     IndexMetadata::clone(l.state().metadata.indices.get("i").unwrap())
 }
 
-fn exception(failure: &MappingFailure) -> (&str, &str) {
+pub(crate) fn exception(failure: &MappingFailure) -> (&str, &str) {
     match failure {
         MappingFailure::Task(TaskFailure::Exception { exception, message }) => (exception, message),
         MappingFailure::Mapping(failure) => (failure.kind.java_name(), &failure.message),
@@ -379,6 +379,7 @@ fn stepping_down_answers_every_call_and_a_follower_refuses() {
     l.auto_put_mapping(auto_put(FIELD_B, 5_000), 2, 0);
     l.step_down("a later term");
     let got = answers(&settle(&mut l, 0, &[]));
+    assert_eq!(got.len(), 2, "each call answered once: {got:?}");
     assert!(got.contains(&(1, Ok(false))), "{got:?}");
     assert!(
         got.iter().any(|(c, r)| *c == 2

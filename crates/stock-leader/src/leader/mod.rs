@@ -85,7 +85,7 @@ pub use checks::LAGGING;
 pub use effects::{
     Effect, Handback, LeaderSettings, LeaderTask, MappingFailure, StateBudget, TaskKey, Unbounded,
 };
-pub use mapping::{MAX_SOURCE_BYTES, MappingTask};
+pub use mapping::{MAX_QUEUED_SOURCE_BYTES, MAX_SOURCE_BYTES, MappingTask};
 pub use routing::{Allocator, NODE_LEFT_SOURCE, POST_JOIN_REROUTE, REROUTE_SOURCE};
 pub use shards::{FailedCopy, SHARD_FAILED_SOURCE, STARTED_REROUTE, ShardCopy};
 
@@ -371,6 +371,7 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
             let step = self.service.run_next(&self.applied, &mut executors, now_ms);
             let post_join_reroute = executors.post_join_reroute;
             let mapping = executors.mapping;
+            self.acks.ran(&mapping.ran);
             self.mapping_failures = mapping.failures;
             if post_join_reroute {
                 self.request_reroute(POST_JOIN_REROUTE, Priority::High, now_ms);
