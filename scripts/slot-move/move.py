@@ -59,19 +59,20 @@ and the span goes back to its owner.
 
 `--retire --from A`, once the span is the target's, retires A's sealed
 copies (AC-37): it pages through the names A holds in the span, skips
-names gone already, and asks A to retire each index. A answers 409 until
-`serverless.clusters.retire_hold_seconds` passed since the span's gained
-time, naming when: the run sleeps until then and asks again. Aliases,
-data streams and indices A holds unsealed are never retired: they are
-named at the end, and the run ends refused.
+names gone already, checks the target holds an index of each name
+(`GET _cat/indices/<name>` on it), and asks A to retire each. A answers
+409 until `serverless.clusters.retire_hold_seconds` passed since the
+span's gained time, naming when: the run sleeps until then and asks
+again. Aliases, data streams, indices A holds unsealed and names the
+target does not hold are never retired: they are named at the end, and
+the run ends refused, so a span that holds them never retires cleanly.
 """
-
-import re
 
 import argparse
 import base64
 import http.client
 import json
+import re
 import sys
 import time
 import urllib.error
@@ -230,10 +231,15 @@ class Move:
                     f"&lo={self.lo}&hi={self.hi}")
             if after is not None:
                 path += f"&after={q(after)}"
-            page = self.ask(src, "GET", path)
-            if page["epoch"] < epoch:
-                raise plan.Refused(f"[{source}] listed at epoch {page['epoch']}, before "
-                                   f"{epoch}: run again")
+            def listed(path=path):
+                status, page = src.call("GET", path)
+                if status != 200:
+                    return None, (status, page)
+                # A node not yet at the epoch is asked again.
+                if page["epoch"] < epoch:
+                    return None, (409, f"listed at epoch {page['epoch']}, before {epoch}")
+                return page, None
+            page = self.retry(f"[{source}] GET {path}", listed)
             found += page["names"]
             after = page["next"]
             if after is None:
@@ -365,31 +371,56 @@ class Move:
             if kind != "index":
                 left.append(name)
                 continue
+            if not self.target_holds(name):
+                left.append(name)
+                continue
             path = f"/_serverless/slot_moves/_retire?index={q(name)}"
 
-            def retired(path=path, name=name):
-                while True:
-                    status, answer = src.call("POST", path, timeout=LONG)
-                    reason = str(((answer or {}).get("error") or {}).get("reason") or "")
-                    held = re.search(r"retired from \[(\d+)\] ms", reason)
-                    if status != 409 or not held:
-                        break
-                    # The hold is waited out apart from --wait-seconds.
-                    wait = max(int(held.group(1)) / 1000 - time.time() + 1, 0)
-                    say(f"[{name}] is retired after the hold: {wait:.0f} s")
-                    time.sleep(wait)
+            def retired(path=path):
+                status, answer = src.call("POST", path, timeout=LONG)
                 if status == 200:
-                    return True, None
-                if status == 409 and "not sealed" in reason:
-                    left.append(name)
-                    return True, None
+                    return answer, None
+                error = (answer or {}).get("error") or {}
+                kind = error.get("type")
+                if status == 409 and kind == "serverless_slot_retire_held_exception":
+                    held = re.search(r"retired from \[(\d+)\] ms", str(error.get("reason")))
+                    if held:
+                        return int(held.group(1)), None
+                if status == 409 and kind == "serverless_slot_unsealed_exception":
+                    return "unsealed", None
                 return None, (status, answer)
-            self.retry(f"[{source}] POST {path}", retired)
+            while True:
+                answer = self.retry(f"[{source}] POST {path}", retired)
+                if not isinstance(answer, int):
+                    break
+                # The hold is waited out apart from --wait-seconds.
+                wait = max(answer / 1000 - time.time() + 1, POLL)
+                say(f"[{name}] is retired after the hold: {wait:.0f} s")
+                time.sleep(wait)
+            if answer == "unsealed":
+                left.append(name)
+                continue
+            if answer.get("aliases_left"):
+                say(f"[{name}]: {answer['aliases_left']} aliases still name it on [{source}]")
             say(f"retired [{name}] on [{source}]")
         if left:
-            raise plan.Refused(f"[{source}] keeps {sorted(left)}, which no move sealed: "
+            raise plan.Refused(f"[{source}] keeps {sorted(left)}: aliases, data streams, "
+                               "indices no move sealed or the target does not hold; "
                                "an administrator decides")
         say(f"[{source}] holds no copy in slots {self.lo}-{self.hi}")
+
+    def target_holds(self, name):
+        """Whether the target's catalog holds an index `name`."""
+        path = f"/_cat/indices/{q(name)}?format=json&h=index"
+
+        def read():
+            status, answer = self.clusters[self.to].call("GET", path)
+            if status == 200:
+                return any(row.get("index") == name for row in answer or []), None
+            if status == 404:
+                return False, None
+            return None, (status, answer)
+        return self.retry(f"[{self.to}] GET {path}", read)
 
     def drop(self, indices):
         tgt = self.clusters[self.to]

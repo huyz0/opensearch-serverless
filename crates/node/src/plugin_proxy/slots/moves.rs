@@ -117,7 +117,8 @@ fn placed_at(mapped: &Mapped, name: &str, target: &str) -> bool {
     if is_local(name) || target == mapped.this() {
         return false;
     }
-    moving_to(mapped, name, target) || mapped.map().place_name(name).owner == target
+    let at = mapped.map().place_name(name);
+    moving_to(mapped, name, target) || (at.owner == target && at.target != Some(mapped.this()))
 }
 
 /// The slots `lo` to `hi` the caller asks about, every slot unless given.
@@ -251,7 +252,7 @@ mod tests {
         assert!(!placed_at(&map, "tenant-42_x", "c"));
         assert!(!placed_at(&map, "tenant-42_x", "a"));
         assert!(!placed_at(&map, ".plugins-ml-config", "b"));
-        // A slot moving here is not this cluster's to list.
-        assert!(placed_at(&map, "globex_x", "c"));
+        // A slot moving here holds the target's copy, not a leftover.
+        assert!(!placed_at(&map, "globex_x", "c"));
     }
 }

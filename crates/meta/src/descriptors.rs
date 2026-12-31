@@ -414,26 +414,6 @@ impl DescriptorStore {
         self.delete_held(name, held, now_millis)
     }
 
-    /// [`Self::delete_if_unchanged`] for a record `held` read sealed for a
-    /// move that ended elsewhere: the source's retire of its copy, the one
-    /// delete a seal and the change check let pass. The caller decides the
-    /// move ended; a record that is not sealed is refused 409.
-    ///
-    /// # Errors
-    ///
-    /// As for [`Self::delete_if_unchanged`], and 409 when not sealed.
-    pub fn delete_sealed_if_unchanged(
-        &self,
-        name: &str,
-        held: HeldAt,
-        now_millis: i64,
-    ) -> Result<bool, MetaError> {
-        if !held.sealed {
-            return Err(not_sealed(name));
-        }
-        self.delete_held(name, held, now_millis)
-    }
-
     fn delete_held(&self, name: &str, held: HeldAt, now_millis: i64) -> Result<bool, MetaError> {
         let expected = held.generation;
         let key = self.existing_key(name)?;

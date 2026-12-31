@@ -23,7 +23,7 @@ pub const UNTIL_MOVED: &str = "retry once it moved";
 pub(crate) fn not_sealed(name: &str) -> MetaError {
     MetaError::Refused {
         status: 409,
-        kind: "serverless_slot_move_exception",
+        kind: "serverless_slot_unsealed_exception",
         // ALLOC: error path; one message.
         reason: format!("[{name}] is not sealed for a move, so it is not retired"),
     }
@@ -97,6 +97,26 @@ impl DescriptorStore {
             Some(check) => check.check_delete(name),
             None => Ok(()),
         }
+    }
+
+    /// [`Self::delete_if_unchanged`] for a record `held` read sealed for a
+    /// move that ended elsewhere: the source's retire of its copy, the one
+    /// delete a seal and the change check let pass. The caller decides the
+    /// move ended; a record that is not sealed is refused 409.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::delete_if_unchanged`], and 409 when not sealed.
+    pub fn delete_sealed_if_unchanged(
+        &self,
+        name: &str,
+        held: HeldAt,
+        now_millis: i64,
+    ) -> Result<bool, MetaError> {
+        if !held.sealed {
+            return Err(not_sealed(name));
+        }
+        self.delete_held(name, held, now_millis)
     }
 
     /// Whether a change may meet a sealed record: the change check says

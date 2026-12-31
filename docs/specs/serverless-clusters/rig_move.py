@@ -207,7 +207,7 @@ def main():
         print("map:", must(a, "GET", "/_cluster/settings?flat_settings=true")
               ["persistent"]["serverless.clusters.slots"])
         # AC-37: a retires its sealed copy of tenant-42's index once the
-        # hold passed (the floor: the gain pause, 330 s, and 60 s).
+        # hold passed (the setting's minimum, 390 s).
         must(a, "PUT", "/_cluster/settings", {"persistent": {
             "serverless.clusters.retire_hold_seconds": 390}})
         began = time.monotonic()

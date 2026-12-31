@@ -410,14 +410,16 @@ impl DeleteService {
     }
 
     /// Retires `index`, sealed for a move that ended at another cluster:
-    /// the one delete its seal lets pass, asked no change check. `false`
-    /// when there is no such index or a change to it won. The caller decides
-    /// the move ended and reserves [`DeleteService::remove_bytes`].
+    /// the one delete its seal lets pass, asked no change check and no
+    /// metadata block. `None` when there is no such index or a change to it
+    /// won, else how many aliases still name it. The caller decides the
+    /// move ended and reserves [`DeleteService::remove_bytes`]. Published as
+    /// `index.deleted` by `principal`.
     ///
     /// # Errors
     ///
     /// 409 when the index is not sealed; [`MetaError`] from any step.
-    pub fn retire(&self, index: &str) -> Result<bool, MetaError> {
+    pub fn retire(&self, index: &str, principal: &str) -> Result<Option<usize>, MetaError> {
         let now = || self.now();
         let pause = |d: Duration| std::thread::sleep(d);
         let retired = self
@@ -425,10 +427,19 @@ impl DeleteService {
             .retire_index_with(index, None, self.now(), |id, shards| {
                 self.deleted(index, id, shards);
             })?;
-        if let Some(done) = &retired {
-            self.leave_bucket(done);
+        let Some(done) = retired else {
+            return Ok(None);
+        };
+        self.leave_bucket(&done);
+        if let Some(bus) = &self.events {
+            bus.publish(
+                "index.deleted",
+                principal,
+                index,
+                u64::try_from(self.now()).unwrap_or(0),
+            );
         }
-        Ok(retired.is_some())
+        Ok(Some(done.aliases_left))
     }
 
     fn deleted(&self, index: &str, uuid: &str, shards: u32) {
