@@ -52,8 +52,8 @@ pub use joins::{
 };
 pub use lag::{LagDetector, Lagging};
 pub use leader::{
-    Effect as LeaderEffect, Handback, Leader, LeaderSettings, LeaderTask, Limits, StateBudget,
-    TaskKey, Unbounded,
+    Allocator, Effect as LeaderEffect, Handback, Leader, LeaderSettings, LeaderTask, Limits,
+    NODE_LEFT_SOURCE, POST_JOIN_REROUTE, REROUTE_SOURCE, StateBudget, TaskKey, Unbounded,
 };
 pub use publication::{
     Bodies, Coordination, Effect, Finished, Form, Publication, SendFailure, TargetState,

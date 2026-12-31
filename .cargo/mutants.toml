@@ -3,6 +3,10 @@
 # Mutants listed here are equivalent: no test can tell them apart from the
 # original, so they would only ever be reported as missed. Each names why.
 exclude_re = [
+    # The leader holds a removal once per process: a second one held would
+    # run as a batch that finds the node gone and changes nothing, so the
+    # check only bounds the held list.
+    "crates/stock-leader/src/leader/mod.rs:.*replace == with != in Leader<P, S, C>::owe_removal",
     # rustls's complete_io fails a handshake the peer ended by itself, so it
     # answers no progress at all only on a write of zero bytes, which a TCP
     # socket never makes: whether that guard also wants no bytes written

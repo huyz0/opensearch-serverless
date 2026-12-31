@@ -54,6 +54,7 @@ mod effects;
 mod exec;
 mod incoming;
 mod round;
+mod routing;
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -66,11 +67,14 @@ use oss_stock_manager::{CoordinationState, ElectionStrategy, PersistedState};
 use oss_transport::node::DiscoveryNode;
 
 pub use effects::{Effect, Handback, LeaderSettings, LeaderTask, StateBudget, TaskKey, Unbounded};
+pub use routing::{Allocator, NODE_LEFT_SOURCE, POST_JOIN_REROUTE, REROUTE_SOURCE};
 
 use crate::joins::JoinIntake;
+use crate::service::TaskFailure;
 use crate::service::{ManagerService, Outcome};
-use crate::tasks::Queued;
+use crate::tasks::{PendingTask, Priority, Queued};
 use round::Round;
+use routing::Reroutes;
 
 /// Where the leader is in its life.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,6 +106,12 @@ pub struct Leader<P, S, C> {
     settings: LeaderSettings,
     limits: Limits,
     budget: Box<dyn StateBudget + Send>,
+    allocator: Box<dyn Allocator + Send>,
+    reroutes: Reroutes,
+    /// Removals and the reroute the queue had no room for, submitted
+    /// once it has: at most one removal per node of the state.
+    owed_removals: VecDeque<(DiscoveryNode, String)>,
+    owed_reroute: Option<(Priority, String)>,
     reconfiguring: bool,
     life: Life,
     effects: VecDeque<Effect<C>>,
@@ -111,7 +121,8 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
     /// The leader of what a caretaker handed over: its committed state,
     /// published in its term and applied by the host, names `local` the
     /// manager.
-    /// `new_uuid` draws each published state's UUID.
+    /// `new_uuid` draws each published state's UUID; `allocator` runs
+    /// the shard allocation rounds of joins, node removals and reroutes.
     ///
     /// # Errors
     ///
@@ -123,6 +134,7 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
         limits: Limits,
         settings: LeaderSettings,
         budget: Box<dyn StateBudget + Send>,
+        allocator: Box<dyn Allocator + Send>,
         new_uuid: Box<dyn FnMut() -> String + Send>,
     ) -> Result<Self, Box<Handover<P, S>>> {
         let state = handover.coordination.last_accepted();
@@ -155,6 +167,10 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
             settings,
             limits,
             budget,
+            allocator,
+            reroutes: Reroutes::default(),
+            owed_removals: VecDeque::new(),
+            owed_reroute: None,
             reconfiguring: false,
             life: Life::Leading,
             effects: VecDeque::new(),
@@ -182,6 +198,11 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
         &self.applied
     }
 
+    /// The tasks queued (`pendingTasks`), in the order they run.
+    pub fn pending_tasks(&self, now_ms: u64) -> Vec<PendingTask> {
+        self.service.pending(now_ms)
+    }
+
     /// The highest term seen.
     pub fn max_term_seen(&self) -> i64 {
         self.max_term_seen
@@ -206,6 +227,113 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
     /// New dynamic settings, read from the applied cluster settings.
     pub fn set_settings(&mut self, settings: LeaderSettings) {
         self.settings = settings;
+    }
+
+    /// `Coordinator.removeNode`: queues the node's removal
+    /// (`node-left`, `IMMEDIATE`). Not leading, nothing happens. The
+    /// Java's queue has no bound: past the bound, a removal of a node
+    /// still in the state is held and queued once there is room.
+    pub fn remove_node(&mut self, node: DiscoveryNode, reason: &str, now_ms: u64) {
+        if self.life != Life::Leading {
+            return;
+        }
+        // ALLOC: the removal's reason, kept with its task.
+        self.owe_removal(node, reason.to_owned());
+        self.drive(now_ms);
+    }
+
+    /// `RerouteService.reroute`: a reroute at `priority` unless one at
+    /// the same or a more urgent priority is pending. The host asks for
+    /// one when its gateway fetches are answered or a round asked for
+    /// another.
+    pub fn reroute(&mut self, reason: &str, priority: Priority, now_ms: u64) {
+        if self.life != Life::Leading {
+            return;
+        }
+        self.request_reroute(reason, priority, now_ms);
+        self.drive(now_ms);
+    }
+
+    /// Holds a removal for [`Self::submit_owed`], once per process of a
+    /// node still in the state; a removal of any other does nothing.
+    fn owe_removal(&mut self, node: DiscoveryNode, reason: String) {
+        let present = self
+            .applied
+            .nodes
+            .nodes
+            .get(&node.id)
+            .is_some_and(|n| n.ephemeral_id == node.ephemeral_id);
+        let owed = self
+            .owed_removals
+            .iter()
+            .any(|(n, _)| n.ephemeral_id == node.ephemeral_id);
+        if present && !owed {
+            // ALLOC: at most one held removal per node of the state.
+            self.owed_removals.push_back((node, reason));
+        }
+    }
+
+    /// Submits the held removals, then the held reroute, while the queue
+    /// has room.
+    fn submit_owed(&mut self, now_ms: u64) {
+        while self.service.has_room(1) {
+            let Some((node, reason)) = self.owed_removals.pop_front() else {
+                break;
+            };
+            let task = LeaderTask::NodeLeft {
+                // ALLOC: the removed node, one per task.
+                node: Box::new(node),
+                reason,
+            };
+            let submitted = self.service.submit(
+                TaskKey::NodeLeft,
+                Priority::Immediate,
+                NODE_LEFT_SOURCE,
+                vec![task],
+                now_ms,
+                None,
+            );
+            debug_assert!(submitted.is_ok(), "room was checked");
+        }
+        if let Some((priority, reason)) = self.owed_reroute.take() {
+            self.request_reroute(&reason, priority, now_ms);
+        }
+    }
+
+    /// Submits a reroute task unless the pending one covers it. With no
+    /// room, the most urgent request is held for [`Self::submit_owed`].
+    fn request_reroute(&mut self, reason: &str, priority: Priority, now_ms: u64) {
+        if self.reroutes.covers(priority) {
+            return;
+        }
+        if !self.service.has_room(1) {
+            if self
+                .owed_reroute
+                .as_ref()
+                .is_none_or(|(owed, _)| priority < *owed)
+            {
+                // ALLOC: the held reroute's reason, one at a time.
+                self.owed_reroute = Some((priority, reason.to_owned()));
+            }
+            return;
+        }
+        let generation = self.reroutes.start(priority);
+        let task = LeaderTask::Reroute {
+            generation,
+            // ALLOC: the reroute's reason, kept with its task.
+            reason: reason.to_owned(),
+        };
+        // ALLOC: the task's source, `cluster_reroute(<reason>)`.
+        let source = format!("{REROUTE_SOURCE}({reason})");
+        let submitted = self.service.submit(
+            TaskKey::Reroute,
+            priority,
+            &source,
+            vec![task],
+            now_ms,
+            None,
+        );
+        debug_assert!(submitted.is_ok(), "room was checked");
     }
 
     /// The host steps it down: a message of a later term arrived.
@@ -267,14 +395,24 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
 
     /// Runs task batches until one publishes or none is left.
     fn drive(&mut self, now_ms: u64) {
+        self.submit_owed(now_ms);
         // Stepped down, the service runs nothing: its queue was emptied.
         while self.round.is_none() {
+            self.submit_owed(now_ms);
             let mut executors = exec::Executors {
                 local: &self.local,
                 coordination: &self.coordination,
                 auto_shrink: self.settings.auto_shrink,
+                allocator: &mut *self.allocator,
+                reroutes: &mut self.reroutes,
+                now_ms,
+                post_join_reroute: false,
             };
-            match self.service.run_next(&self.applied, &mut executors, now_ms) {
+            let step = self.service.run_next(&self.applied, &mut executors, now_ms);
+            if executors.post_join_reroute {
+                self.request_reroute(POST_JOIN_REROUTE, Priority::High, now_ms);
+            }
+            match step {
                 crate::service::Step::Idle => return,
                 crate::service::Step::Done(outcomes) => self.answer(outcomes),
                 crate::service::Step::Publish { state, refused } => {
@@ -288,13 +426,22 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
     /// Tells each task how it went.
     fn answer(&mut self, outcomes: impl IntoIterator<Item = Outcome<LeaderTask<C>>>) {
         for (queued, result) in outcomes {
-            let Queued { task, .. } = queued;
+            let Queued { task, source, .. } = queued;
             match task {
                 LeaderTask::Join { call, .. } => {
                     self.effects.push_back(Effect::JoinAnswer { call, result });
                 }
                 // Run or not, a later need schedules another.
                 LeaderTask::Reconfigure => self.reconfiguring = false,
+                // The Java's removals and reroutes only log how they went;
+                // a failure of their own is the host's to log.
+                LeaderTask::NodeLeft { .. } | LeaderTask::Reroute { .. } => match result {
+                    Err(failure) if failure != TaskFailure::NotClusterManager => {
+                        self.effects
+                            .push_back(Effect::TaskFailed { source, failure });
+                    }
+                    _ => {}
+                },
             }
         }
     }
