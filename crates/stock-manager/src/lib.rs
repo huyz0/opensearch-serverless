@@ -14,6 +14,7 @@
 //! detector, the reconfigurator, cluster bootstrap and a durable
 //! persisted state.
 
+pub mod abdication;
 pub mod caretaker;
 pub mod disk;
 pub mod elected;
