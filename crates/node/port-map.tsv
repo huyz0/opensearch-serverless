@@ -1846,8 +1846,12 @@ src/stock/stop_signal.rs	new		a member waiting for SIGTERM or SIGINT before it s
 src/search_shard_action/convert_knn.rs	new		a forwarded knn and script_score query as the JSON the reader parses
 src/stock/data_plane/vector_queries_tests.rs	new		tests of the recorded k-NN queries a Java coordinator sends, as the reader runs them
 src/replication_route/mod.rs	new		the follow routes `_start`, `_status`, `_stop` over another deployment's store (ADR 0085 as amended); the stock plugin's routes, with no Java in the path
+src/replication_route/mark.rs	new		a follow's registry entry marked paused or active again, never left paused over a record that is not; the state a follow that cannot go on ends in
+src/replication_route/mark_tests.rs	new		a paused mark against a racing resume or an unread record, and which failures pause a follow
+src/replication_route/pause.rs	new		a follow's pause and resume: record moved at the next epoch by compare-and-swap, registry entry marked paused or active (stock's _pause and _resume)
 src/replication_route/start.rs	new		a follow's start: the leader read through a remote, the follower created blocked, the registry entry, then the record (ADR 0085 as amended)
 src/replication_route/bootstrap.rs	new		a follow's first copy of each leader shard on a thread, then its record moved to syncing or failed
+src/replication_route/bootstrap_tests.rs	new		a follow's first copy: which run may move its record, and a write after a conflict onto the record read again
 src/replication_route/stop.rs	new		a follow's stop: record stopped, each follower manifest moved and head raised, block lifted, registry entry final
 src/replication_route/settings.rs	new		the replication stream worker's persisted cluster settings
 src/replication_route/stream/held.rs	new		the follows a bucket server holds, each shard's schedule, and the poll budget

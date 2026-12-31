@@ -6,7 +6,7 @@ use super::super::held::Came;
 use super::super::step::{Outcome, kind};
 use super::super::{Inner, Tuning};
 use super::{Then, drop_same, next_copy, settle_held};
-use crate::writer::migrate::follow::{Follow, State};
+use crate::writer::migrate::follow::{Follow, State, Why};
 
 fn follow(started: u64, reason: Option<&str>) -> Arc<Follow> {
     Arc::new(Follow {
@@ -19,6 +19,8 @@ fn follow(started: u64, reason: Option<&str>) -> Arc<Follow> {
         shards: 2,
         state: State::Syncing,
         reason: reason.map(str::to_owned),
+        reason_kind: None,
+        epoch: 0,
         started_millis: started,
         node: None,
         ephemeral: None,
@@ -42,7 +44,7 @@ fn a_reason_is_written_once_a_change_and_cleared_when_every_shard_passes() {
     let store = Outcome::Passing(kind::STORE);
     assert_eq!(
         settle(&mut inner, &f, 0, Outcome::Passing(kind::STORE)),
-        Then::Reason(3, Some(kind::STORE.to_owned()))
+        Then::Reason(3, Some((kind::STORE.0, kind::STORE.1.to_owned())))
     );
     // The same kind again, from either shard: nothing more is written.
     assert_eq!(settle(&mut inner, &f, 0, store), Then::Nothing);
@@ -104,8 +106,8 @@ fn an_ended_or_failed_follow_is_dropped_and_its_memory_given_back() {
     for (outcome, then) in [
         (Outcome::Ended, Then::Ended),
         (
-            Outcome::Failed("gone".to_owned()),
-            Then::Failed(3, "gone".to_owned()),
+            Outcome::Failed(Why::StepFailed, "gone".to_owned()),
+            Then::Failed(3, Why::StepFailed, "gone".to_owned()),
         ),
     ] {
         let mut inner = Inner::default();
@@ -149,4 +151,15 @@ fn a_shard_to_copy_waits_for_a_place_and_one_of_another_follow_is_skipped() {
     assert!(next_copy(&mut inner, &tuning(), 0).is_none());
     assert!(inner.waiting.is_empty());
     assert_eq!(inner.table.pop_due(u64::MAX), None);
+}
+
+#[test]
+fn a_resumed_follow_is_another_follow_to_the_stream() {
+    let f = follow(7, None);
+    let resumed = Follow {
+        epoch: f.epoch + 1,
+        ..(*f).clone()
+    };
+    assert!(super::same_follow(&f, &f));
+    assert!(!super::same_follow(&f, &resumed));
 }
