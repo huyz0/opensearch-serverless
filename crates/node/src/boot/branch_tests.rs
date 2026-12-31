@@ -109,3 +109,67 @@ fn malformed_descriptors_cannot_create_a_scoped_branch() {
     source.fork("dev", None, |_| panic!()).unwrap();
     assert!(source.mount("dev").is_ok());
 }
+
+#[test]
+fn an_offline_branch_of_one_index_needs_a_standalone_index_of_that_name() {
+    use oss_blob::BlobStore;
+    let dir = oss_testkit::TempDir::new("branch-cli-offline");
+    let root = dir.path().display().to_string();
+    let run = |line: &str| {
+        command(
+            line.split_whitespace().map(str::to_owned),
+            |key| match key {
+                "OSS_STORE" => Some("fs".into()),
+                "OSS_FS_ROOT" => Some(root.clone()),
+                _ => None,
+            },
+        )
+    };
+    let store = oss_blob::FsStore::new(dir.path()).expect("store");
+    let put = |index: &str, value: &str| {
+        let key = oss_format::descriptor_key("src/", index).expect("key");
+        store
+            .create_register(&key, value.as_bytes())
+            .expect("written");
+    };
+    put("alias", r#"{"alias":true}"#);
+    put(
+        "renamed",
+        r#"{"name":"other","uuid":"u","number_of_shards":1}"#,
+    );
+    put(
+        "bucketed",
+        r#"{"name":"bucketed","uuid":"u","number_of_shards":1,"bucket":"b"}"#,
+    );
+    for (line, want) in [
+        (
+            "create dev --sealed-base src/ --index alias",
+            "a branch requires a concrete index",
+        ),
+        (
+            "create dev --sealed-base src/ --index renamed",
+            "a single-index branch requires a standalone index",
+        ),
+        (
+            "create dev --sealed-base src/ --index bucketed",
+            "a single-index branch requires a standalone index",
+        ),
+        (
+            "create dev --sealed-base src/ --index nowhere",
+            "index missing",
+        ),
+        (
+            "create dev --sealed-base src/ --shard 1",
+            "branch create NAME",
+        ),
+        (
+            "create dev --sealed-base src/ --index alias extra",
+            "branch create NAME",
+        ),
+        ("create dev --live-base src/", "branch create NAME"),
+        ("seal src/ --drained extra", "branch create NAME"),
+    ] {
+        let error = run(line).expect_err(line);
+        assert!(error.contains(want), "{line}: {error}");
+    }
+}
