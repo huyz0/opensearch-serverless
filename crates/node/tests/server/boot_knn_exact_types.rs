@@ -28,7 +28,7 @@ fn boot(endpoint: &str) -> Node {
                 "OSS_S3_REGION" => REGION,
                 "OSS_S3_ACCESS_KEY" => "a",
                 "OSS_S3_SECRET_KEY" => "s",
-                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => crate::spare_addr(),
                 "OSS_KNN" => "true",
                 _ => return None,
             }

@@ -70,8 +70,8 @@ fn config_proactive(
                 "OSS_NODE_ID" => id,
                 "OSS_STORE" => "fs",
                 "OSS_FS_ROOT" => root.as_str(),
-                "OSS_HTTP_ADDR" => "127.0.0.1:0",
-                "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_HTTP_ADDR" => crate::spare_addr(),
+                "OSS_TRANSPORT_ADDR" => crate::spare_addr(),
                 "OSS_LEASE_TTL_MS" => ttl,
                 "OSS_JANITOR_EVERY_MS" => janitor_ms,
                 "OSS_PROACTIVE_TAKEOVER" => {
@@ -116,8 +116,8 @@ pub(crate) fn config_tail(
                 "OSS_NODE_ID" => id,
                 "OSS_STORE" => "fs",
                 "OSS_FS_ROOT" => root.as_str(),
-                "OSS_HTTP_ADDR" => "127.0.0.1:0",
-                "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_HTTP_ADDR" => crate::spare_addr(),
+                "OSS_TRANSPORT_ADDR" => crate::spare_addr(),
                 // A third of it is the renewal tick.
                 "OSS_LEASE_TTL_MS" => ttl,
                 "OSS_JANITOR_EVERY_MS" => return janitor_ms.map(str::to_owned),
@@ -166,7 +166,7 @@ fn hibernation_is_off_unless_the_variable_sets_an_idle_time() {
             "OSS_NODE_ID" => Some("n1".to_owned()),
             "OSS_STORE" => Some("fs".to_owned()),
             "OSS_FS_ROOT" => Some("/x".to_owned()),
-            "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some("127.0.0.1:0".to_owned()),
+            "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some(crate::spare_addr().to_owned()),
             "OSS_HIBERNATE_AFTER_MS" => after.map(str::to_owned),
             _ => None,
         })

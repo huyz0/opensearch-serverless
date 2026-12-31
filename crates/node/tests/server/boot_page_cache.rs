@@ -15,7 +15,7 @@ fn config(root: &str, extra: &[(&str, &str)]) -> Result<NodeConfig, String> {
             "OSS_NODE_ID" => Some("n1".to_owned()),
             "OSS_STORE" => Some("fs".to_owned()),
             "OSS_FS_ROOT" => Some(root.to_owned()),
-            "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some("127.0.0.1:0".to_owned()),
+            "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some(crate::spare_addr().to_owned()),
             _ => None,
         }
     })

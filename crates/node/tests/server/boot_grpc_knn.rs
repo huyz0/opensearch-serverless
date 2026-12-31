@@ -25,7 +25,9 @@ fn boot(dir: &TempDir, secured: bool) -> Node {
         "OSS_MEMORY_BYTES" => Some("8589934592".into()),
         "OSS_SECURITY_ADMIN_USER" if secured => Some("admin".into()),
         "OSS_SECURITY_ADMIN_HASH" if secured => Some(hash.clone()),
-        "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" | "OSS_EDGE_GRPC_ADDR" => Some("127.0.0.1:0".into()),
+        "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" | "OSS_EDGE_GRPC_ADDR" => {
+            Some(crate::spare_addr().into())
+        }
         _ => None,
     })
     .expect("config");

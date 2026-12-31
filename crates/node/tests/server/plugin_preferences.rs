@@ -64,7 +64,7 @@ fn boot(endpoint: &str, admin_hash: &str, policy: &Value, id: &str) -> Node {
                 "OSS_PLUGINS" => &policy,
                 "OSS_SECURITY_ADMIN_USER" => "admin",
                 "OSS_SECURITY_ADMIN_HASH" => admin_hash,
-                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => crate::spare_addr(),
                 _ => return None,
             }
             .to_owned(),

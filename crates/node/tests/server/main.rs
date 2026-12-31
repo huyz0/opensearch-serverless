@@ -431,3 +431,14 @@ mod wildcard_rustfs;
 
 mod search_view_budget;
 mod vector_refresh_publication;
+
+/// A loopback address on a port below the ephemeral range, reserved for
+/// this test process (`oss_testkit::ports::spare_port`), for a node's
+/// listener: binding port 0 takes from the ephemeral range, which a loaded
+/// machine's outgoing connections can run dry ("Resource temporarily
+/// unavailable" on bind). Leaked so a config lookup can hand out `&str`;
+/// one short string a node started.
+pub(crate) fn spare_addr() -> &'static str {
+    let addr = format!("127.0.0.1:{}", oss_testkit::ports::spare_port());
+    Box::leak(addr.into_boxed_str())
+}

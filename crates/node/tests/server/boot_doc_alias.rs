@@ -23,7 +23,7 @@ fn boot(root: &std::path::Path) -> Node {
                 "OSS_STORE" => "fs",
                 "OSS_FS_ROOT" => root.as_str(),
                 "OSS_INDEX_TEMPLATES" => "true",
-                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => crate::spare_addr(),
                 _ => return None,
             }
             .to_owned(),
@@ -252,7 +252,7 @@ fn boot_s3(endpoint: &str) -> Node {
                 "OSS_S3_REGION" => REGION,
                 "OSS_S3_ACCESS_KEY" => "a",
                 "OSS_S3_SECRET_KEY" => "s",
-                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => crate::spare_addr(),
                 _ => return None,
             }
             .to_owned(),

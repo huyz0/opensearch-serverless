@@ -25,7 +25,7 @@ fn boot_at(root: &str, id: &str, tier: &std::path::Path, warm: bool, rate: Optio
                 "OSS_NODE_ID" => id,
                 "OSS_STORE" => "fs",
                 "OSS_FS_ROOT" => root,
-                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => crate::spare_addr(),
                 // Renewed every second: a 600 ms lease lapsed mid-bulk when a
                 // loaded runner held the renewal back 400 ms, and the node
                 // let its shards go (503).
