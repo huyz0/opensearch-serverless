@@ -312,6 +312,12 @@ pub(crate) fn assembled(
         &config.live.clusters,
         oss_rest::ServerConfig::default().max_content_length,
     );
+    let moving = config
+        .registers
+        .descriptors(Arc::clone(store), &config.base, config.delete_mode)
+        .map_err(store_error)?;
+    let router = crate::plugin_proxy::slots::moves::mount(router, &config.live.clusters, moving)
+        .map_err(crate::assemble::AssembleError::Route)?;
     let router = mount(
         router,
         upstream,

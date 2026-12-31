@@ -16,6 +16,7 @@
 mod forward;
 mod hop;
 mod items;
+pub(crate) mod moves;
 mod names;
 
 use std::sync::Arc;

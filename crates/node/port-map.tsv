@@ -1890,6 +1890,7 @@ src/plugin_proxy/slots/mod.rs	new		the slot divert: a request naming only anothe
 src/plugin_proxy/slots/names.rs	new		the concrete names a path's first segment names, for the slot divert
 src/plugin_proxy/slots/hop.rs	new		the hop marker between serverless clusters and what an owner makes of it
 src/plugin_proxy/slots/items.rs	new		the placement of the names a request's items give, refusing another serverless cluster's
+src/plugin_proxy/slots/moves.rs	new		the names a source pages through in slots its map moves to another serverless cluster
 src/plugin_proxy/slots/forward.rs	new		the forward of a request to the serverless cluster that owns its names
 src/plugin_proxy/slots/tests.rs	new		tests of the slot divert's placement and hop marker
 src/stock/data_plane/echo.rs	new		a recording engine for tests of the engines that wrap another
