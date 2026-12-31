@@ -1941,6 +1941,7 @@ src/stock/stock_shards/search_refresh_tests.rs	new		tests of how a stock copy's 
 src/replication_route/moving_ends.rs	new		the target's read of a move's follow and its drop of a move called off; no Java counterpart
 src/replication_route/retire.rs	new		the source's retire of the copy a move sealed and ended at another cluster; no Java counterpart
 src/replication_route/retire_job.rs	new		the thread that runs a retire pass on the source's designated node when a move flips, the map or the members change, or a hold ends
+src/replication_route/retire_job_tests.rs	new		the retire job's triggers, lag and failure backoff
 src/replication_route/retire_pass.rs	new		one automatic retire pass: a flipped move's copies sealed by it retired page by page past the hold, its record checkpointed; no Java counterpart
 src/replication_route/move_record.rs	new		a slot move's record on its source: the open moves in one register, which run drives each, steps that only go forward, an ended move's own record
 src/replication_route/move_record_json.rs	new		a slot move record entry as JSON, with its format version and its retire progress

@@ -371,12 +371,16 @@ fn an_automatic_retire_deletes_only_what_its_own_move_sealed() {
         );
         let q = queue(&b.store);
         let mut l = lifecycle(&d, &q, &NoHeads, &NO_PINS);
-        for kept in ["plain", "theirs", "unsealed"] {
+        for (kept, why) in [
+            ("plain", oss_meta::SEALED_BY_OTHER),
+            ("theirs", oss_meta::SEALED_BY_OTHER),
+            ("unsealed", "serverless_slot_unsealed_exception"),
+        ] {
             let (refused, sent) = counted(b.meter(), || {
                 l.retire_sealed_by(kept, "0-9-b-3-17", NOW, |_, _| {})
             });
             assert!(
-                matches!(refused, Err(MetaError::Refused { status: 409, .. })),
+                matches!(refused, Err(MetaError::Refused { status: 409, kind, .. }) if kind == why),
                 "{kept}: {refused:?}"
             );
             assert!(sent.iter().all(|(op, _)| *op != Put), "{sent:?}");

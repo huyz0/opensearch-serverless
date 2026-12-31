@@ -25,7 +25,9 @@ const MAX_RUN_BYTES: usize = 64;
 /// format is refused, not rewritten: a node would drop the fields it does
 /// not know.
 const FORMAT: u64 = 1;
-/// The most bytes of the names a retire left that an entry keeps.
+/// The most bytes the names a retire left take in an entry's JSON, each
+/// counted escaped with its quotes and comma, so 32 entries with their
+/// progress fit [`MAX_OPEN_BYTES`].
 const MAX_LEFT_NAMES_BYTES: usize = 512;
 
 /// Where a move stands, each step following the one before it.
@@ -134,20 +136,41 @@ pub(super) struct Progress {
     pub(super) retired: u64,
     /// The names left: not indices this move sealed.
     pub(super) left: u64,
-    /// The first of them, up to [`MAX_LEFT_NAMES_BYTES`].
+    /// Of them, indices sealed for a move, but not by this one: they keep
+    /// the move open, so a move back is refused until they are retired.
+    pub(super) sealed_left: u64,
+    /// The first names left, up to [`MAX_LEFT_NAMES_BYTES`].
     pub(super) left_names: Vec<String>,
+    /// Every page was walked.
+    pub(super) walked: bool,
 }
 
 impl Progress {
     /// Counts `name` as left, kept by name while there is room.
     pub(super) fn leave(&mut self, name: &str) {
         self.left = self.left.saturating_add(1);
-        let held: usize = self.left_names.iter().map(String::len).sum();
-        if held.saturating_add(name.len()) <= MAX_LEFT_NAMES_BYTES {
+        if self.left_names.iter().any(|n| n == name) {
+            return;
+        }
+        let held: usize = self.left_names.iter().map(|n| escaped_len(n)).sum();
+        if held.saturating_add(escaped_len(name)) <= MAX_LEFT_NAMES_BYTES {
             // ALLOC: one name, within MAX_LEFT_NAMES_BYTES an entry.
             self.left_names.push(name.to_owned());
         }
     }
+}
+
+/// The bytes `name` takes in a JSON list: escaped, quoted, with its comma.
+fn escaped_len(name: &str) -> usize {
+    let escaped: usize = name
+        .chars()
+        .map(|c| match c {
+            '"' | '\\' => 2,
+            c if c < ' ' => 6,
+            c => c.len_utf8(),
+        })
+        .sum();
+    escaped.saturating_add(3)
 }
 
 impl Entry {

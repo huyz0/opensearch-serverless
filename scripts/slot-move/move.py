@@ -82,6 +82,9 @@ span's gained time, naming when: the run sleeps until then and asks
 again. Aliases, data streams, indices A holds unsealed and names the
 target does not hold are never retired: they are named at the end, and
 the run ends refused, so a span that holds them never retires cleanly.
+A move the source's own retire job drives (AC-40), or takes over or ends
+meanwhile, is left to it: the run waits for its record to end and names
+what it left; `--take-from-job` takes the move from the job instead.
 """
 
 import argparse
@@ -174,6 +177,8 @@ class Move:
         self.run_id = record.new_run()
         # (source, id) of the move's record this run took.
         self.record = None
+        # --take-from-job: a retire takes the move from the source's job.
+        self.take_from_job = False
         # How far the span went in this run, so a span sent back by another
         # run ends it instead of being moved again.
         self.reached = 0
@@ -452,6 +457,7 @@ def main(argv=None):
     p.add_argument("--settle-seconds", type=float)
     p.add_argument("--retire", action="store_true")
     p.add_argument("--from", dest="source")
+    p.add_argument("--take-from-job", action="store_true")
     args = p.parse_args(argv)
     clusters = {}
     for spec in args.cluster:
@@ -470,6 +476,7 @@ def main(argv=None):
         move = Move(clusters, lo, hi, args.to, args.remote, args.wait_seconds,
                     args.stop_before_flip, args.settle_seconds)
         if args.retire:
+            move.take_from_job = args.take_from_job
             move.retire(args.source)
         else:
             move.abort() if args.abort else move.run()

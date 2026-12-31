@@ -188,11 +188,21 @@ fn a_retire_checkpoints_only_its_own_retiring_move_and_the_progress_reads_back()
 #[test]
 fn left_names_stop_at_their_bound_and_the_count_goes_on() {
     let mut progress = Progress::default();
-    let name = "n".repeat(200);
-    for _ in 0..5 {
-        progress.leave(&name);
+    for n in 0..5 {
+        progress.leave(&format!("{n}{}", "n".repeat(199)));
     }
     assert_eq!((progress.left, progress.left_names.len()), (5, 2));
+    // A name counted again on a resumed pass is kept once.
+    let again = progress.left_names[0].clone();
+    progress.leave(&again);
+    assert_eq!((progress.left, progress.left_names.len()), (6, 2));
+    // Escaped bytes count.
+    let mut quoted = Progress::default();
+    for n in 0..200 {
+        quoted.leave(&format!("{n}\""));
+    }
+    let text: usize = quoted.left_names.iter().map(|n| n.len() + 4).sum();
+    assert!(text <= MAX_LEFT_NAMES_BYTES, "{text}");
 }
 
 #[test]
@@ -212,4 +222,33 @@ fn an_entry_of_a_later_format_is_refused_not_rewritten() {
     // An entry with no format is the first one.
     let none = text.replace(r#","format":1"#, "");
     assert_eq!(Entry::parse(none.as_bytes()).unwrap(), open[0]);
+}
+
+#[test]
+fn every_open_move_with_its_worst_progress_fits_the_register() {
+    let mut open = Vec::new();
+    let (target, run) = ("t".repeat(64), "r".repeat(64));
+    let big = u64::MAX >> 11;
+    for n in 0..MAX_OPEN {
+        let lo = u16::try_from(n * 100).unwrap();
+        take(&mut open, &named(lo, lo + 99, &target, &run), big, big).unwrap();
+        let id = open[n].id();
+        for next in [Step::Frozen, Step::Flipped, Step::Retiring] {
+            step(&mut open, &id, &run, next, big, big).unwrap();
+        }
+        let mut progress = Progress {
+            cursor: Some("c".repeat(255)),
+            retired: u64::MAX,
+            sealed_left: u64::MAX,
+            walked: true,
+            ..Progress::default()
+        };
+        for m in 0..100 {
+            progress.leave(&format!("{m}{}", "\\".repeat(20)));
+        }
+        checkpoint(&mut open, &id, &run, &progress).unwrap();
+    }
+    let text = open_json(&open);
+    assert!(text.len() <= MAX_OPEN_BYTES, "{}", text.len());
+    assert_eq!(parse_open(text.as_bytes()).unwrap(), open);
 }

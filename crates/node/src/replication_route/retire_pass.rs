@@ -2,25 +2,34 @@
 //! AC-40): the open moves read once, and each move whose copies are due
 //! retired page by page, its progress checkpointed in its record.
 //!
-//! A move is due once its record says `flipped` (or `retiring`), this node's
-//! map is at the flip's epoch or later and gives every slot of the span to
-//! the target moving nowhere back here, and the hold has passed since both
-//! the latest gained time of the span and the flip's own time. The pass then
+//! A move is due once its record says `flipped` (or `retiring`, not yet
+//! walked to its end), this node's map is at the flip's epoch or later and
+//! gives every slot of the span to another cluster, moving nowhere back
+//! here, and the hold has passed since both the latest gained time of the
+//! span and the flip's own time (the flip's alone when the map no longer
+//! gives a gained time). The pass then
 //! takes the record for this node's run, marks it `retiring`, pages through
 //! the catalog's names from the record's cursor (one LIST a page), and
 //! retires each index in the span whose seal names this move; every other
-//! name in the span is counted and its first names kept as left. Every few
-//! pages, or minutes, the cursor and counts are written to the record; at
-//! the end the move is marked `retired`, its record keeping what was left.
-//! A run that takes the record over meanwhile ends this one at its next
-//! write.
+//! name in the span is counted and its first names kept as left. The cursor
+//! and counts are written to the record after each page that found a name
+//! in the span, and every few pages or minutes; the map is judged again
+//! before each page. At the end the move is marked `retired`, its record
+//! keeping what was left, unless an index sealed for another move (or none)
+//! was left: the move then stays `retiring`, walked, so a move back is
+//! still refused, until an administrator's retire ends it. A run that takes
+//! the record over meanwhile ends this one at its next write.
+//!
+//! A move whose record lags a flip the map shows (the step recorded on
+//! another node, whose wake reached only that node) is looked at again
+//! soon, so a flip recorded anywhere is retired.
 
 use std::time::{Duration, Instant};
 
 use oss_blob::MAX_LIST_KEYS;
 use oss_coordinator::indices::admin::BACKING_INDEX_PREFIX;
 use oss_mem::Pool;
-use oss_meta::{MAX_NAME_BYTES, MetaError, Target};
+use oss_meta::{MAX_NAME_BYTES, MetaError, SEALED_BY_OTHER, Target};
 use oss_rest::RestError;
 
 use super::ReplicationService;
@@ -42,6 +51,9 @@ const PAGE_BYTES: usize = MAX_LIST_KEYS * (MAX_NAME_BYTES + 64);
 pub(super) enum Ready {
     /// Not by this pass: not flipped, or the map does not show it yet.
     No,
+    /// The map gave the span away, and the record does not say `flipped`
+    /// yet: looked at again soon.
+    Lagging,
     /// Once the hold ends at this time.
     At(u64),
     /// Now.
@@ -51,17 +63,22 @@ pub(super) enum Ready {
 /// Whether `entry`'s copies may be retired at `now_ms` under `mapped` and
 /// a hold of `hold_ms`.
 pub(super) fn ready(mapped: &Mapped, entry: &Entry, now_ms: u64, hold_ms: u64) -> Ready {
-    if !matches!(entry.step, Step::Flipped | Step::Retiring) || entry.source != mapped.this() {
+    let this = mapped.this();
+    if entry.source != this {
         return Ready::No;
     }
+    let away = span_stands(mapped, entry.lo, entry.hi, |at| {
+        at.owner != this && at.target != Some(this)
+    });
+    if matches!(entry.step, Step::Moving | Step::Frozen | Step::CallingOff) {
+        return if away { Ready::Lagging } else { Ready::No };
+    }
+    let open =
+        entry.step == Step::Flipped || (entry.step == Step::Retiring && !entry.retire.walked);
     let (Some(epoch), Some(flip_ms)) = (entry.flip_epoch, entry.flip_ms) else {
         return Ready::No;
     };
-    let (this, target) = (mapped.this(), entry.target.as_str());
-    let owned = span_stands(mapped, entry.lo, entry.hi, |at| {
-        at.owner == target && at.target != Some(this)
-    });
-    if mapped.map().epoch() < epoch || !owned {
+    if !open || mapped.map().epoch() < epoch || !away {
         return Ready::No;
     }
     let gained = (entry.lo..=entry.hi)
@@ -80,27 +97,51 @@ pub(super) fn ready(mapped: &Mapped, entry: &Entry, now_ms: u64, hold_ms: u64) -
 enum Fate {
     Retired,
     Left,
+    /// An index sealed for another move, or none.
+    LeftSealed,
     Gone,
 }
 
+/// What a pass found.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Passed {
+    /// The earliest time a move's hold ends.
+    pub(super) next: Option<u64>,
+    /// A move's record lags a flip the map shows.
+    pub(super) lagging: bool,
+    /// The first move that failed, and why; the others went on.
+    pub(super) failed: Option<String>,
+}
+
 impl ReplicationService {
-    /// One pass over the open moves: the earliest time a move's hold ends,
-    /// if one waits for it.
-    pub(super) fn retire_pass(&self) -> Result<Option<u64>, String> {
+    /// One pass over the open moves.
+    ///
+    /// # Errors
+    ///
+    /// The open moves could not be read.
+    pub(super) fn retire_pass(&self) -> Result<Passed, String> {
         let Some(Ok(mapped)) = self.live.routing() else {
-            return Ok(None);
+            return Ok(Passed::default());
         };
         let (open, _) = self.read_open().map_err(|e| reason(&e))?;
         let hold = self.live.retire_hold_ms();
-        let mut next: Option<u64> = None;
+        let mut passed = Passed::default();
         for entry in &open {
             match ready(&mapped, entry, crate::clock::now_millis(), hold) {
                 Ready::No => {}
-                Ready::At(at) => next = Some(next.map_or(at, |n| n.min(at))),
-                Ready::Now => self.retire_move(&mapped, entry)?,
+                Ready::Lagging => passed.lagging = true,
+                Ready::At(at) => passed.next = Some(passed.next.map_or(at, |n| n.min(at))),
+                Ready::Now => {
+                    if let Err(why) = self.retire_move(entry)
+                        && passed.failed.is_none()
+                    {
+                        // ALLOC: one id and reason a pass.
+                        passed.failed = Some(format!("[{}]: {why}", entry.id()));
+                    }
+                }
             }
         }
-        Ok(next)
+        Ok(passed)
     }
 
     /// The run id this node's passes drive a move by.
@@ -111,9 +152,9 @@ impl ReplicationService {
     }
 
     /// Retires the copies of `entry`'s move, from where its record left off.
-    fn retire_move(&self, mapped: &Mapped, entry: &Entry) -> Result<(), String> {
+    fn retire_move(&self, entry: &Entry) -> Result<(), String> {
         let (id, run) = (entry.id(), self.retire_run());
-        let Some(entry) = self.retire_take(mapped, entry, &id, &run)? else {
+        let Some(entry) = self.retire_take(entry, &id, &run)? else {
             return Ok(());
         };
         let mut progress = entry.retire.clone();
@@ -126,18 +167,37 @@ impl ReplicationService {
             .map_err(|e| e.to_string())?;
         let (mut pages, mut saved) = (0u32, Instant::now());
         loop {
+            // The map judged again before each page, from memory.
+            let hold = self.live.retire_hold_ms();
+            let mapped = match self.live.routing() {
+                Some(Ok(mapped))
+                    if ready(&mapped, &entry, crate::clock::now_millis(), hold) == Ready::Now =>
+                {
+                    mapped
+                }
+                _ => {
+                    self.retire_save(&id, &run, &progress, false)?;
+                    return Ok(());
+                }
+            };
             // LIST: one page of the catalog's names, from the record's cursor.
             let (names, next, _) = self
                 .descriptors
                 .raw_names_after("", progress.cursor.as_deref(), MAX_LIST_KEYS)
                 .map_err(|e| e.to_string())?;
+            let mut found = false;
             for name in &names {
-                if !in_span(mapped, name, (entry.lo, entry.hi)) {
+                if !in_span(&mapped, name, (entry.lo, entry.hi)) {
                     continue;
                 }
+                found = true;
                 match self.retire_name(name, &id)? {
                     Fate::Retired => progress.retired = progress.retired.saturating_add(1),
                     Fate::Left => progress.leave(name),
+                    Fate::LeftSealed => {
+                        progress.sealed_left = progress.sealed_left.saturating_add(1);
+                        progress.leave(name);
+                    }
                     Fate::Gone => {}
                 }
             }
@@ -146,7 +206,9 @@ impl ReplicationService {
             if progress.cursor.is_none() {
                 break;
             }
-            if pages % CHECKPOINT_PAGES == 0 || saved.elapsed() >= CHECKPOINT_EVERY {
+            // A page that found names is checkpointed, so a pass that fails
+            // after it counts none of them again.
+            if found || pages % CHECKPOINT_PAGES == 0 || saved.elapsed() >= CHECKPOINT_EVERY {
                 if !self.retire_save(&id, &run, &progress, false)? {
                     return Ok(());
                 }
@@ -154,12 +216,17 @@ impl ReplicationService {
             }
         }
         drop(reserved);
-        if self.retire_save(&id, &run, &progress, true)? {
+        progress.walked = true;
+        // Copies sealed for another move keep the move open: retiring, walked.
+        let done = progress.sealed_left == 0;
+        if self.retire_save(&id, &run, &progress, done)? {
             oss_obs::info!(
-                "slot move retired",
+                "slot move retire walked",
                 id = id.as_str(),
+                ended = done,
                 retired = progress.retired,
-                left = progress.left
+                left = progress.left,
+                sealed_left = progress.sealed_left
             );
         }
         Ok(())
@@ -167,13 +234,7 @@ impl ReplicationService {
 
     /// Takes `entry`'s move for `run` and marks it `retiring`: the entry as
     /// written, or `None` when it is no longer open past its flip.
-    fn retire_take(
-        &self,
-        mapped: &Mapped,
-        entry: &Entry,
-        id: &str,
-        run: &str,
-    ) -> Result<Option<Entry>, String> {
+    fn retire_take(&self, entry: &Entry, id: &str, run: &str) -> Result<Option<Entry>, String> {
         let named = Named {
             lo: entry.lo,
             hi: entry.hi,
@@ -181,7 +242,11 @@ impl ReplicationService {
             target: &entry.target,
             run,
         };
-        let epoch = mapped.map().epoch();
+        let epoch = self
+            .live
+            .routing()
+            .and_then(Result::ok)
+            .map_or(0, |m| m.map().epoch());
         self.change_open(|open| {
             let still = open
                 .iter()
@@ -257,11 +322,15 @@ impl ReplicationService {
         }
         match self.deletes.retire(name, Some(id), PRINCIPAL) {
             Ok(Some(_)) => Ok(Fate::Retired),
+            Err(MetaError::Refused {
+                status: 409, kind, ..
+            }) if kind == SEALED_BY_OTHER => Ok(Fate::LeftSealed),
             Err(MetaError::Refused { status: 409, .. }) => Ok(Fate::Left),
             Err(e) => Err(e.to_string()),
             // No index: an alias or data stream is left, a name gone is not.
             Ok(None) => {
-                // ALLOC: one descriptor buffer, within the reservation.
+                // ALLOC: one descriptor buffer, within the reservation sized
+                // for the retire's buffers, which are given back by now.
                 let mut buf = vec![0u8; self.deletes.remove_bytes().min(64 << 10)];
                 match self.descriptors.resolve(name, &mut buf) {
                     Ok(held) => Ok(match held.target {
@@ -338,18 +407,20 @@ mod tests {
         assert_eq!(ready(&map, &entry, 3_500, 500), Ready::Now);
         let retiring = flipped(Step::Retiring, Some((4, 5_000)));
         assert_eq!(ready(&map, &retiring, 0, 500), Ready::At(5_500));
-        // Not flipped, ended, unstamped, another source, or the map behind
-        // the flip: not this pass's.
-        for step in [Step::Moving, Step::Frozen, Step::CallingOff, Step::Retired] {
-            assert_eq!(
-                ready(&map, &flipped(step, Some((4, 1))), u64::MAX, 0),
-                Ready::No
-            );
+        // Ended, unstamped, walked, another source, or the map behind the
+        // flip: not this pass's.
+        let none = |entry: &Entry| ready(&map, entry, u64::MAX, 0);
+        assert_eq!(none(&flipped(Step::Retired, Some((4, 1)))), Ready::No);
+        assert_eq!(none(&flipped(Step::Flipped, None)), Ready::No);
+        let mut walked = flipped(Step::Retiring, Some((4, 1)));
+        walked.retire.walked = true;
+        assert_eq!(none(&walked), Ready::No);
+        // A record that lags the flip the map shows is looked at again.
+        let here = mapped("4;_;0-99=a;100-199=a>b!;200-16383=a");
+        for step in [Step::Moving, Step::Frozen, Step::CallingOff] {
+            assert_eq!(none(&flipped(step, None)), Ready::Lagging);
+            assert_eq!(ready(&here, &flipped(step, None), u64::MAX, 0), Ready::No);
         }
-        assert_eq!(
-            ready(&map, &flipped(Step::Flipped, None), u64::MAX, 0),
-            Ready::No
-        );
         let behind = flipped(Step::Flipped, Some((5, 1)));
         assert_eq!(ready(&map, &behind, u64::MAX, 0), Ready::No);
         let mut theirs = flipped(Step::Flipped, Some((4, 1)));
@@ -363,18 +434,33 @@ mod tests {
         for slots in [
             "4;_;0-99=a;100-189=b@1;190-199=a;200-16383=a",
             "4;_;0-99=a;100-199=b>a@1;200-16383=a",
-            "4;_;0-99=a;100-199=c@1;200-16383=a",
         ] {
-            assert_eq!(
-                ready(&mapped(slots), &entry, u64::MAX, 0),
-                Ready::No,
-                "{slots}"
-            );
+            let map = mapped(slots);
+            assert_eq!(ready(&map, &entry, u64::MAX, 0), Ready::No, "{slots}");
         }
-        // A span the target owns moving on to a third cluster is still
-        // retired here.
-        let onwards = mapped("4;_;0-99=a;100-199=b>c@1;200-16383=a");
-        assert_eq!(ready(&onwards, &entry, u64::MAX, 0), Ready::Now);
+        // A span the target moves on, or moved on, to a third cluster is
+        // still retired here; with no gained time, the hold runs from the
+        // flip.
+        for slots in [
+            "4;_;0-99=a;100-199=b>c@1;200-16383=a",
+            "4;_;0-99=a;100-199=c;200-16383=a",
+        ] {
+            let map = mapped(slots);
+            assert_eq!(ready(&map, &entry, 501, 500), Ready::Now, "{slots}");
+            assert_eq!(ready(&map, &entry, 500, 500), Ready::At(501), "{slots}");
+        }
+        // Spans at either end of the slots.
+        for (lo, hi, slots) in [
+            (0, 0, "4;_;0-0=b@1;1-16383=a"),
+            (16_383, 16_383, "4;_;0-16382=a;16383-16383=b@1"),
+        ] {
+            let edge = Entry {
+                lo,
+                hi,
+                ..flipped(Step::Flipped, Some((4, 1)))
+            };
+            assert_eq!(ready(&mapped(slots), &edge, 2, 0), Ready::Now, "{slots}");
+        }
     }
 
     #[test]

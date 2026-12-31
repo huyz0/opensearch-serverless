@@ -18,7 +18,7 @@
 mod admission;
 mod changes;
 mod wiring;
-pub use changes::{HeldAt, SLOT_SEALED, UNTIL_MOVED};
+pub use changes::{HeldAt, SEALED_BY_OTHER, SLOT_SEALED, UNTIL_MOVED};
 pub(crate) use changes::{not_sealed, sealed_by_another};
 use std::sync::Arc;
 pub use wiring::CreateCheck;

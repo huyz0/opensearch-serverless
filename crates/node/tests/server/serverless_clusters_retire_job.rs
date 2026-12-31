@@ -140,14 +140,17 @@ fn a_flipped_moves_copies_are_retired_once_the_hold_passed() {
     let deadline = Instant::now() + Duration::from_secs(60);
     let ended = loop {
         let read = json(&ok(&a, "GET", &record, None));
-        if read["step"] == "retired" {
+        if read["retire"]["walked"] == true {
             break read;
         }
-        assert!(Instant::now() < deadline, "not retired: {read}");
+        assert!(Instant::now() < deadline, "not walked: {read}");
         std::thread::sleep(Duration::from_millis(200));
     };
+    // An index sealed for no move was left: the move stays open, retiring.
+    assert_eq!(ended["step"], "retiring", "{ended}");
     assert_eq!(ended["retire"]["retired"], 1, "{ended}");
     assert_eq!(ended["retire"]["left"], 3, "{ended}");
+    assert_eq!(ended["retire"]["sealed_left"], 1, "{ended}");
     let left = ended["retire"]["left_names"].to_string();
     for name in ["tenant-42_y", "tenant-42_z", "tenant-42_all"] {
         assert!(left.contains(name), "{name}: {ended}");
@@ -173,6 +176,18 @@ fn a_flipped_moves_copies_are_retired_once_the_hold_passed() {
         assert!(names.contains(kept), "{kept}: {names}");
     }
     ok(&a, "GET", &format!("/{elsewhere}"), None);
+    // An administrator retires what was left and ends the move.
+    let gone = ok(
+        &a,
+        "POST",
+        "/_serverless/slot_moves/_retire?index=tenant-42_y",
+        None,
+    );
+    assert_eq!(json(&gone)["retired"], true, "{gone}");
+    let taken = format!("/_serverless/slot_moves/_record?lo={slot}&hi={slot}&target=b&run=admin");
+    ok(&a, "POST", &taken, None);
+    let path = format!("/_serverless/slot_moves/_record/_step?id={id}&run=admin&step=retired");
+    ok(&a, "POST", &path, None);
     // The open moves are empty: the record ended.
     let open = json(&ok(&a, "GET", "/_serverless/slot_moves/_record", None));
     assert_eq!(open["moves"], serde_json::json!([]), "{open}");

@@ -21,7 +21,9 @@ def retire(move, source):
     try:
         retire_here(move, source)
     except plan.Refused as e:
-        if f"driven by run [{JOB_RUN}" not in str(e) or not move.record:
+        # The job took the move over, or ended it, under this run.
+        taken = f"driven by run [{JOB_RUN}" in str(e) or "is open from this cluster" in str(e)
+        if not taken or not move.record:
             raise
         wait_for_job(move, source, move.record[1])
 
@@ -34,11 +36,17 @@ def wait_for_job(move, source, record_id):
 
     def ended():
         status, answer = move.clusters[source].call("GET", path)
-        if status == 200 and (answer or {}).get("step") == "retired":
-            return answer, None
+        entry = answer or {}
+        walked = entry.get("step") == "retiring" and (entry.get("retire") or {}).get("walked")
+        if status == 200 and (entry.get("step") == "retired" or walked):
+            return entry, None
         return None, (409 if status == 200 else status, answer)
     entry = move.retry(f"[{source}] GET {path}", ended)
     done = entry.get("retire") or {}
+    if entry.get("step") == "retiring":
+        raise plan.Refused(f"[{source}] keeps {done.get('sealed_left')} indices sealed for "
+                           f"another move, among {done.get('left_names')}; the move stays "
+                           "open: run --retire again with --take-from-job to retire them")
     if done.get("left"):
         raise plan.Refused(f"[{source}] keeps {done['left']} names, among them "
                            f"{done.get('left_names')}: aliases, data streams, indices "
@@ -58,7 +66,7 @@ def retire_here(move, source):
     move.settle_once()
     # The move's record, when its source keeps one: retiring, then retired.
     held = [e for e in record.open_moves(move, source) if record.same_span(move, e)]
-    if held and str(held[0].get("run", "")).startswith(JOB_RUN):
+    if held and str(held[0].get("run", "")).startswith(JOB_RUN) and not move.take_from_job:
         wait_for_job(move, source, held[0]["id"])
         return
     if held:

@@ -5,7 +5,9 @@
 //!
 //! A pass runs when this node becomes the designated one, when its map's
 //! epoch changes, when a move is recorded `flipped` here, at the earliest
-//! hold end the last pass found, and after a failed pass with a backoff.
+//! hold end the last pass found, while a move's record lags a flip the map
+//! shows (30 s, doubling to 10 min), and after a failed pass (5 s, doubling
+//! to 10 min; after 8 failures in a row only a trigger brings the next).
 //! Between them the job reads nothing: it wakes every few seconds only to
 //! look at what this node already holds in memory, so an idle cluster's
 //! job makes no request.
@@ -21,8 +23,12 @@ pub(super) const ROLE: &str = "serverless-slot-retire";
 const LOOK_MILLIS: u64 = 5_000;
 /// The first wait after a failed pass; doubled each failure after it.
 const RETRY_MILLIS: u64 = 5_000;
-/// The longest wait after failed passes.
+/// The first wait while a record lags a flip; doubled each pass it lags.
+const LAG_MILLIS: u64 = 30_000;
+/// The longest wait after failed passes, or while a record lags.
 const MAX_RETRY_MILLIS: u64 = 600_000;
+/// Failed passes in a row after which only a trigger brings the next.
+const MAX_FAILURES: u32 = 8;
 
 /// What the job remembers between its looks.
 #[derive(Default)]
@@ -40,6 +46,74 @@ struct Inner {
     /// When a failed pass is tried again, and the failures in a row.
     retry_at: Option<u64>,
     failures: u32,
+    /// Passes in a row that found a record lagging a flip.
+    lagged: u32,
+}
+
+impl Inner {
+    /// Takes what a pass at `now` found.
+    fn passed(&mut self, now: u64, passed: Result<super::retire_pass::Passed, String>) {
+        let (next, lagging, failed) = match passed {
+            Ok(p) => (p.next, p.lagging, p.failed),
+            Err(why) => (None, false, Some(why)),
+        };
+        self.lagged = if lagging {
+            self.lagged.saturating_add(1)
+        } else {
+            0
+        };
+        let lag_at = lagging.then(|| now.saturating_add(backoff(LAG_MILLIS, self.lagged)));
+        self.due_at = [next, lag_at].into_iter().flatten().min();
+        match failed {
+            None => {
+                self.retry_at = None;
+                self.failures = 0;
+            }
+            Some(why) => {
+                oss_obs::warn!("slot retire pass failed", reason = why.as_str());
+                self.failures = self.failures.saturating_add(1);
+                self.retry_at = (self.failures < MAX_FAILURES)
+                    .then(|| now.saturating_add(backoff(RETRY_MILLIS, self.failures)));
+            }
+        }
+    }
+
+    /// Whether a pass is due at `now`, this node `designated` and its map
+    /// at `epoch`; what it saw is kept for the next look.
+    fn due(&mut self, now: u64, designated: bool, epoch: Option<u64>) -> bool {
+        let became = designated && !self.designated;
+        let moved = epoch != self.epoch;
+        self.designated = designated;
+        self.epoch = epoch;
+        let woken = std::mem::take(&mut self.woken);
+        if !designated || epoch.is_none() {
+            return false;
+        }
+        if became {
+            // A backoff from an earlier designation is not this one's.
+            self.retry_at = None;
+            self.failures = 0;
+            return true;
+        }
+        let at = |t: Option<u64>| t.is_some_and(|t| t <= now);
+        if self.failures > 0 {
+            // Failed: the backoff brings the next pass, or once it gave
+            // up, a trigger.
+            return match self.retry_at {
+                Some(_) => at(self.retry_at),
+                None => moved || woken,
+            };
+        }
+        moved || woken || at(self.due_at)
+    }
+}
+
+/// `first` doubled for each of `times` past the first, at most
+/// [`MAX_RETRY_MILLIS`].
+fn backoff(first: u64, times: u32) -> u64 {
+    first
+        .saturating_mul(1u64 << times.saturating_sub(1).min(16))
+        .min(MAX_RETRY_MILLIS)
 }
 
 /// The job's state and its wake.
@@ -103,22 +177,7 @@ fn work(service: &Weak<ReplicationService>, job: &Job) {
         let now = crate::clock::now_millis();
         if due(&service, job, now) {
             let passed = service.retire_pass();
-            let mut inner = job.lock();
-            match passed {
-                Ok(next) => {
-                    inner.due_at = next;
-                    inner.retry_at = None;
-                    inner.failures = 0;
-                }
-                Err(why) => {
-                    oss_obs::warn!("slot retire pass failed", reason = why.as_str());
-                    let wait = RETRY_MILLIS
-                        .saturating_mul(1u64 << inner.failures.min(16))
-                        .min(MAX_RETRY_MILLIS);
-                    inner.failures = inner.failures.saturating_add(1);
-                    inner.retry_at = Some(now.saturating_add(wait));
-                }
-            }
+            job.lock().passed(now, passed);
         }
         drop(service);
         let mut inner = job.lock();
@@ -150,19 +209,9 @@ fn due(service: &ReplicationService, job: &Job, now: u64) -> bool {
         .routing()
         .and_then(Result::ok)
         .map(|m| m.map().epoch());
-    let mut inner = job.lock();
-    let became = designated && !inner.designated;
-    let moved = epoch != inner.epoch;
-    inner.designated = designated;
-    inner.epoch = epoch;
-    let woken = std::mem::take(&mut inner.woken);
-    let at = |t: Option<u64>| t.is_some_and(|t| t <= now);
-    if !designated || epoch.is_none() {
-        return false;
-    }
-    if inner.retry_at.is_some() {
-        // Failed: only the backoff brings the next pass.
-        return at(inner.retry_at);
-    }
-    became || moved || woken || at(inner.due_at)
+    job.lock().due(now, designated, epoch)
 }
+
+#[cfg(test)]
+#[path = "retire_job_tests.rs"]
+mod tests;

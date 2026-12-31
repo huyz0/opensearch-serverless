@@ -48,8 +48,8 @@ impl Entry {
             }
             let _ = write!(
                 out,
-                ",\"retired\":{},\"left\":{},\"left_names\":[",
-                retire.retired, retire.left
+                ",\"retired\":{},\"left\":{},\"sealed_left\":{},\"walked\":{},\"left_names\":[",
+                retire.retired, retire.left, retire.sealed_left, retire.walked
             );
             for (i, name) in retire.left_names.iter().enumerate() {
                 if i > 0 {
@@ -138,7 +138,9 @@ fn progress_of(doc: &Json) -> Progress {
         },
         retired: count("retired"),
         left: count("left"),
+        sealed_left: count("sealed_left"),
         left_names,
+        walked: matches!(doc.get("walked"), Some(Json::Bool(true))),
     }
 }
 
