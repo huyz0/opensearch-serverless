@@ -56,7 +56,7 @@ const PUBLISH_TIMEOUT: Millis = 30_000;
 /// What the standing machine asks of the driver.
 #[derive(Debug)]
 pub(crate) enum Out {
-    /// Send a request; its answer comes back to [`Stand::answered`].
+    /// Send a request; its answer comes back to [`Stand::answered_from`].
     Send {
         call: CallId,
         to: Box<DiscoveryNode>,
@@ -378,7 +378,7 @@ impl Stand {
         self.answered_from(follower, now, call, (result, None, false));
     }
 
-    /// As [`Stand::answered`], with the node's failure as it answered it,
+    /// A call came back: its answer or failure, the node's failure as it answered it,
     /// when it did, and whether the call never left for want of room.
     pub(crate) fn answered_from(
         &mut self,
