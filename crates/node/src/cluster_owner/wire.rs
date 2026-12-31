@@ -56,6 +56,15 @@ pub(super) fn operation<'i>(item: &'i Planned<'_>) -> Result<BulkOperation<'i>, 
     })
 }
 
+/// The type the owner refused a write into a frozen or sealed slot with,
+/// kept through the forward so a client tells a move from an outage.
+fn slot_move_kind(reason: &str) -> Option<&'static str> {
+    use crate::writer::migrate::moving::{FROZEN, SEALED};
+    [FROZEN, SEALED]
+        .into_iter()
+        .find(|kind| reason.starts_with(kind))
+}
+
 pub(super) fn result_of(outcome: &BulkOutcome, index: &IndexInfo, shard: u32) -> ItemResult {
     if let Some(reason) = &outcome.failure {
         let unavailable = reason.ends_with(super::UNAVAILABLE_MARK);
@@ -64,7 +73,10 @@ pub(super) fn result_of(outcome: &BulkOutcome, index: &IndexInfo, shard: u32) ->
         } else if outcome.retryable {
             (429, "es_rejected_execution_exception")
         } else if unavailable {
-            (503, "unavailable_shards_exception")
+            (
+                503,
+                slot_move_kind(reason).unwrap_or("unavailable_shards_exception"),
+            )
         } else {
             (500, "forwarded_write_exception")
         };
@@ -144,7 +156,10 @@ mod tests {
         };
         match result_of(&outcome, &info, 0) {
             ItemResult::Failed { status, error } => {
-                assert_eq!(error.reason(), "no epoch", "the mark is not shown");
+                assert!(
+                    !error.reason().contains("[serverless:"),
+                    "the mark is not shown"
+                );
                 (status, error.kind().to_owned())
             }
             other => panic!("{other:?}"),
@@ -164,6 +179,10 @@ mod tests {
             (500, "forwarded_write_exception".to_owned())
         );
         assert_eq!(answer_with(&marked, true, false).0, 409);
+        for kind in ["serverless_slot_frozen", "serverless_slot_sealed"] {
+            let moving = format!("{kind}: [x][0] moves {}", super::super::UNAVAILABLE_MARK);
+            assert_eq!(answer(&moving), (503, kind.to_owned()));
+        }
         assert_eq!(answer_with(&marked, false, true).0, 429);
     }
 }

@@ -20,6 +20,7 @@ use oss_transport::actions::migrate::{
 use oss_transport::actions::placement::{
     HANDED_ACTION, HandedRequest, HandedResponse, PREPARE_ACTION, PrepareRequest, PrepareResponse,
 };
+use oss_transport::actions::slot_seal::{SEAL_ACTION, SealRequest, SealResponse};
 use oss_transport::actions::write::{BULK_ACTION, BULK_EXTENDED_ACTION, BulkRequest, BulkResponse};
 use oss_transport::auth::Authenticator;
 use oss_transport::client::{CallError, Client};
@@ -30,6 +31,10 @@ use crate::push_link::Leases;
 
 #[path = "forward_lapse.rs"]
 pub mod lapse;
+
+/// The buffer a seal request starts with: an index name of up to 255
+/// bytes, its uuid and a shard.
+const SEAL_HINT_BYTES: usize = 512;
 
 /// How long a forwarded bulk waits for its owner.
 pub const FORWARD_TIMEOUT: Duration = Duration::from_secs(30);
@@ -416,6 +421,31 @@ impl<L: Leases> BulkForwarder<L> {
         )?;
         LeaderPollResponse::read(&mut Input::new(answer.message()))
             .map_err(|_| ForwardError::BadAnswer)
+    }
+
+    /// Asks node `node_id` to seal a shard it holds for a slot move, or to
+    /// lift its seal, waiting at most `wait`.
+    ///
+    /// # Errors
+    ///
+    /// [`ForwardError`]: nothing sent, the node gone, or the call failed.
+    pub fn seal(
+        &self,
+        node_id: &str,
+        request: &SealRequest,
+        wait: Duration,
+    ) -> Result<SealResponse, ForwardError> {
+        let (lease, address) = owner_of(&self.leases, node_id)?;
+        let answer = signed_call(
+            &self.client,
+            &self.auth,
+            SEAL_ACTION,
+            (&lease, address),
+            self.timeout.min(wait),
+            SEAL_HINT_BYTES,
+            |out| request.write(out),
+        )?;
+        SealResponse::read(&mut Input::new(answer.message())).map_err(|_| ForwardError::BadAnswer)
     }
 }
 

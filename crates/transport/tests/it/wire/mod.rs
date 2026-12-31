@@ -32,6 +32,7 @@ mod reader;
 mod redelivery;
 mod secure;
 mod silent_peer;
+mod slot_seal;
 mod stale_socket;
 mod stock_recording;
 mod stream;
