@@ -222,7 +222,9 @@ impl TranslogSync {
     ///
     /// # Errors
     ///
-    /// As [`SyncGate::sync_through`]: the translog is closed after it.
+    /// [`TranslogError::Io`] from the disk, or [`TranslogError::Closed`]
+    /// after an earlier sync failed or the translog closed: the translog is
+    /// closed after either.
     pub fn run(self) -> Result<Vec<i64>, TranslogError> {
         if let Some(epoch) = self.epoch {
             self.gate.sync_through(epoch)?;
