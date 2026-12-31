@@ -235,6 +235,7 @@ fn member(manager: &Manager) -> Running {
         manager: None,
         stock_dir: None,
         stock_query_bytes: 0,
+        stock_merge: crate::writer::MergeConfig::off(),
     };
     start(&config).unwrap()
 }
@@ -458,6 +459,7 @@ fn a_member_serving_a_mode_enrols_its_lease_under_its_name() {
         manager: None,
         stock_dir: None,
         stock_query_bytes: 0,
+        stock_merge: crate::writer::MergeConfig::off(),
     };
     let running = start(&config).unwrap();
     let store = crate::boot::support::store_of(&crate::boot::StoreChoice::Fs {

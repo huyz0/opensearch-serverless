@@ -32,8 +32,12 @@ pub(super) fn open_bucket(
     let writers = data_plane::Writers::over(&bucket, (Arc::clone(&holding), Some(gate)), signing)
         .map_err(|e| format!("the writers: {e}"))?;
     // The stock copies search in the writers' query pool: one pool a node.
+    // Their merges too: one gate a node.
     if let Some(stock) = stock {
         stock.share_budget(writers.budget().clone());
+        if let Some(merging) = writers.role.merging_shared() {
+            stock.share_merging(merging);
+        }
     }
     let mut lease = bucket.lease(writers.releaser(), Arc::clone(&holding));
     if let Some((signed, _)) = signing {

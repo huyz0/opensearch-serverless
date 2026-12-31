@@ -58,6 +58,9 @@ pub(crate) struct MemberConfig {
     /// The query pool a search of the stock shards held here keeps its hits
     /// in: a member's query share of `serverless.node.memory_bytes`.
     pub(crate) stock_query_bytes: usize,
+    /// How the stock copies held here merge their small segments: the
+    /// node's `serverless.writer.merge.*` settings.
+    pub(crate) stock_merge: crate::writer::MergeConfig,
 }
 
 impl MemberConfig {
@@ -125,6 +128,18 @@ impl MemberConfig {
         } else {
             0
         };
+        let mut stock_merge = crate::writer::MergeConfig::read(&|key| get(key))?;
+        // Until a writer role's gate is shared, a member holding stock copies
+        // merges in a pool of its own of twice the cap: the cap is held to an
+        // eighth of its memory, so that pool is at most a quarter.
+        if placement.holds_stock() {
+            let memory_bytes =
+                crate::boot::config::memory_bytes(get("OSS_MEMORY_BYTES").as_deref())?;
+            let eighth = u64::try_from(memory_bytes / 8).unwrap_or(u64::MAX);
+            stock_merge.max_merged_segment_bytes = stock_merge
+                .max_merged_segment_bytes
+                .min(eighth.max(1 << 20));
+        }
         Ok(Self {
             cluster,
             name: get("OSS_NODE_ID").unwrap_or_else(|| id.clone()),
@@ -139,6 +154,7 @@ impl MemberConfig {
             manager,
             stock_dir,
             stock_query_bytes,
+            stock_merge,
         })
     }
 

@@ -218,6 +218,8 @@ pub(crate) struct Recoveries {
     /// What names this process's recoveries' temporary files apart from an
     /// earlier process's, whose ids started from one too.
     nonce: u64,
+    /// How a recovered copy merges its small segments; `None` never merges.
+    merging: Option<super::StockMerging>,
 }
 
 /// The copy a recovery is for.
@@ -252,7 +254,15 @@ impl Recoveries {
             peers,
             next_id: AtomicI64::new(1),
             nonce,
+            merging: None,
         }
+    }
+
+    /// These recoveries, their copies merging under `merging`.
+    #[must_use]
+    pub(crate) fn merging(mut self, merging: Option<super::StockMerging>) -> Self {
+        self.merging = merging;
+        self
     }
 
     /// Whether `state` still assigns `copy` here, initializing.
@@ -397,8 +407,11 @@ impl Recoveries {
         let Some((source, target)) = self.nodes(&state, &copy.shard) else {
             return Err(After::Retry(RETRY_STATE));
         };
-        let schema = schema_in(&state, &copy.shard.index.name, &copy.shard.index.uuid)
-            .map_err(After::Fail)?;
+        let names = (
+            copy.shard.index.name.as_str(),
+            copy.shard.index.uuid.as_str(),
+        );
+        let schema = schema_in(&state, names, self.merging.as_ref()).map_err(After::Fail)?;
         let recovery_id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let start = {
             let mut held = lock(slot);

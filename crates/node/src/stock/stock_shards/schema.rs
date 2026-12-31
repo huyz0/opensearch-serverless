@@ -15,20 +15,28 @@ use oss_stock_engine::engine::Schema;
 
 use super::super::catalog::mapping::{index_knn, stock_mapping};
 use super::super::placement::UUID;
+use super::merging::StockMerging;
 
-/// The schema `state` gives the copies of `index` of `uuid`.
+/// The schema `state` gives the copies of `index` of `uuid`, merging under
+/// `merging` when the member merges its stock copies.
 ///
 /// # Errors
 ///
 /// The index not in the state under that uuid, or its metadata not read.
-pub(super) fn schema_in(state: &ClusterState, index: &str, uuid: &str) -> Result<Schema, String> {
+pub(super) fn schema_in(
+    state: &ClusterState,
+    (index, uuid): (&str, &str),
+    merging: Option<&StockMerging>,
+) -> Result<Schema, String> {
     let metadata = state
         .metadata
         .indices
         .get(index)
         .filter(|m| m.settings.get(UUID).map(AsRef::<str>::as_ref) == Some(uuid))
         .ok_or_else(|| format!("[{index}] is not in the applied state"))?;
-    schema_of(metadata).map_err(|e| format!("[{index}]: {e}"))
+    let mut schema = schema_of(metadata).map_err(|e| format!("[{index}]: {e}"))?;
+    schema.merging = merging.map(|m| m.of_index(index, uuid));
+    Ok(schema)
 }
 
 /// The schema of `index`'s copies.
@@ -49,6 +57,7 @@ pub(super) fn schema_of(index: &IndexMetadata) -> Result<Schema, String> {
         // ALLOC: the index's analyzers, once a copy opens or recovers;
         // copies of one settings version share them.
         analysis: Defined::of(Some(&json)).map_err(|e| e.0)?.0,
+        merging: None,
     })
 }
 
