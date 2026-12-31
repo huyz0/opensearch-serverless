@@ -44,6 +44,10 @@ pub struct WriterFormat {
     pub stored_fields: StoredFieldsCodec,
     /// Whether new vector fields use an ANN graph.
     pub index_knn: bool,
+    /// `index.knn.advanced.approximate_threshold` for stock faiss fields:
+    /// fewer vectors than this in a flushed or merged segment, or any under
+    /// a negative value, write no native index and are searched exactly.
+    pub stock_faiss_build_threshold: i32,
 }
 
 impl Default for WriterFormat {
@@ -51,6 +55,7 @@ impl Default for WriterFormat {
         Self {
             stored_fields: StoredFieldsCodec::Default,
             index_knn: true,
+            stock_faiss_build_threshold: 0,
         }
     }
 }
@@ -147,6 +152,7 @@ pub fn open_writer_with_format<'d>(
     // ALLOC: the engine's writer, once a shard open; its message on a failed open.
     let mut writer =
         IndexWriter::open(dir, Vec::new(), name, VERSION).map_err(|e| e.to_string())?;
+    writer.set_stock_faiss_build_threshold(format.stock_faiss_build_threshold);
     if knn {
         // ALLOC: one codec, once a shard open.
         let delegate = delegate.unwrap_or_else(|| Arc::new(DefaultLucene104Codec));
