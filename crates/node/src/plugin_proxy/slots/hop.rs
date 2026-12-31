@@ -15,7 +15,7 @@ use crate::settings::clusters_live::Mapped;
 
 /// The exception type of an owner's answer that the slot moved; its
 /// sender answers the client `503`, never a second hop.
-pub(super) const MOVED: &str = "serverless_slot_moved_exception";
+pub(super) use crate::settings::clusters_live::MOVED;
 /// The longest marker read.
 const MAX_MARKER: usize = 128;
 

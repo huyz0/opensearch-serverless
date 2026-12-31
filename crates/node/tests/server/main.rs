@@ -165,6 +165,8 @@ mod ism_delete_action;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod ism_node_actions;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
+mod serverless_clusters_aliases;
+#[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod serverless_clusters_continue;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod serverless_clusters_forward;

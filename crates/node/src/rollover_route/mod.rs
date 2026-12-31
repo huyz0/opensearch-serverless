@@ -121,6 +121,12 @@ impl RolloverService {
         for (name, props) in &named_aliases {
             body_aliases.push(crate::alias_route::body_alias(name, props)?);
         }
+        // An alias the new index joins that another serverless cluster
+        // holds is refused before anything is made.
+        for (alias, _) in &body_aliases {
+            req.place_item(alias)
+                .map_err(|(status, e)| RestError::exception(status, e))?;
+        }
         // What the request holds, taken before anything is made so that
         // undoing the new index cannot be refused: the alias steps' three
         // buffers and the removal's. The reads before the create reuse the

@@ -9,6 +9,7 @@
 //! percent-decode. A name every cluster keeps for itself
 //! ([`crate::settings::clusters_live::is_local`]) is dropped from the list.
 
+use crate::settings::clusters_live::concrete;
 use oss_rest::decode_component;
 
 /// The most names a path is placed by.
@@ -156,14 +157,6 @@ pub(super) fn named(path: &str) -> Option<Vec<String>> {
         }
     }
     (!names.is_empty()).then_some(names)
-}
-
-/// Whether `name` names one index or alias.
-fn concrete(name: &str) -> bool {
-    !name.is_empty()
-        && name != "_all"
-        && !name.starts_with(['-', '_', '<'])
-        && !name.contains(['*', '?', ':'])
 }
 
 #[cfg(test)]
