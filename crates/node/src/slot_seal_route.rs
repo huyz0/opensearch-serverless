@@ -175,7 +175,9 @@ impl Seal {
             let mut read = vec![0u8; bytes];
             let mut write = vec![0u8; bytes];
             match self.mark_in((name, uuid, sealed), &mut read, &mut write) {
-                Err(Failed::Store(e)) if e.is_short_buffer() && bytes < self.buffer_bytes => {}
+                Err(Failed::Store(e)) if e.is_short_buffer() && bytes < self.buffer_bytes => {
+                    req.body().release(bytes.saturating_mul(2));
+                }
                 Err(Failed::Store(e)) => return Err(unavailable(&e.to_string())),
                 Err(Failed::Refused(e)) => return Err(e),
                 Ok(()) => return Ok(()),

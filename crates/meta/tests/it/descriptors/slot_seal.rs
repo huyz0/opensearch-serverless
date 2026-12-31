@@ -244,7 +244,15 @@ fn settings_past_what_the_parser_takes_still_read_sealed() {
     let sealed = format!(r#"{{"index.pad":"{pad}","index.serverless.slot_sealed" : "true"}}"#);
     let named = format!(r#"{{"index.pad":"{pad}","index.note":"slot_sealed"}}"#);
     let off = format!(r#"{{"index.pad":"{pad}","index.serverless.slot_sealed":"false"}}"#);
-    for (settings, want) in [(&sealed, true), (&named, false), (&off, false)] {
+    let other = format!(r#"{{"index.pad":"{pad}","index.x.not_slot_sealed":true}}"#);
+    let nested = format!(r#"{{"index":{{"pad":"{pad}","serverless":{{"slot_sealed":true}}}}}}"#);
+    for (settings, want) in [
+        (&sealed, true),
+        (&nested, true),
+        (&named, false),
+        (&off, false),
+        (&other, false),
+    ] {
         let mut record = IndexRecord::new("logs", "u", 1);
         record.settings = settings.as_bytes();
         assert!(oss_format::ClusterSettings::parse(record.settings).is_err());

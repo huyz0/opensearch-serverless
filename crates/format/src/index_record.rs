@@ -371,14 +371,21 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
 }
 
-/// Whether `key_end` (a key's last bytes and its closing quote) is
-/// followed anywhere by `:` and `true` or `"true"`, spaces allowed.
+/// Whether `key_end` (a key's last bytes and its closing quote), as the
+/// whole key or after `serverless.` or `index.serverless.`, is followed
+/// anywhere by `:` and `true` or `"true"`, spaces allowed.
 fn set_true(text: &[u8], key_end: &[u8]) -> bool {
+    let whole_key = |at: usize| {
+        let before = text.get(..at).unwrap_or(&[]);
+        [&b"\""[..], b"\"serverless.", b"\"index.serverless."]
+            .iter()
+            .any(|start| before.ends_with(start))
+    };
     let skip =
         |from: &[u8]| -> usize { from.iter().take_while(|b| b.is_ascii_whitespace()).count() };
     text.windows(key_end.len())
         .enumerate()
-        .filter(|(_, w)| *w == key_end)
+        .filter(|(at, w)| *w == key_end && whole_key(*at))
         .any(|(at, _)| {
             let rest = text.get(at.saturating_add(key_end.len())..).unwrap_or(&[]);
             let rest = rest.get(skip(rest)..).unwrap_or(&[]);
