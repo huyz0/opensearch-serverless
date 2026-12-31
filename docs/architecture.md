@@ -74,9 +74,11 @@ graph TD
     oss-node -.-> oss-replication
     oss-node -.-> oss-rest
     oss-node -.-> oss-state
+    oss-node -.-> oss-stock-allocation
     oss-node -.-> oss-stock-cluster-state
     oss-node -.-> oss-stock-coordination
     oss-node -.-> oss-stock-engine
+    oss-node -.-> oss-stock-leader
     oss-node -.-> oss-stock-manager
     oss-node -.-> oss-stock-tls
     oss-node -.-> oss-stock-wire

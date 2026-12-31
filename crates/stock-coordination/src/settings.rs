@@ -197,7 +197,11 @@ fn count(key: &'static str, value: &str) -> Result<u32, SettingError> {
 /// `TimeValue.parseTimeValue`, in whole milliseconds (a sub-millisecond
 /// remainder is dropped). `-1` is refused, since every setting here has a
 /// positive minimum.
-fn parse_time(value: &str) -> Result<Millis, &'static str> {
+///
+/// # Errors
+///
+/// Why the text is not a time value.
+pub fn parse_time(value: &str) -> Result<Millis, &'static str> {
     let value = value.trim().to_ascii_lowercase();
     if value == "0" {
         return Ok(0);

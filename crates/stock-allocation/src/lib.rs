@@ -50,6 +50,7 @@ pub use metadata_update::StaleShard;
 pub use nodes::{RoutingNode, RoutingNodes};
 pub use random::{Lcg, Randomness};
 pub use service::{AllocationService, CopyRef, FailedShard, Host, Outcome};
+pub use settings::cluster_settings;
 
 /// The time of a round: the monotonic clock for delays, the wall clock
 /// for unassigned infos.

@@ -32,4 +32,4 @@ pub use follower::inbound::MAX_STATE_BYTES;
 pub use follower::{
     CallFailure, CallId, Effect, Follower, Mode, RequestId, is_cluster_manager_eligible,
 };
-pub use settings::{CheckSettings, CoordinationSettings, Millis, SettingError};
+pub use settings::{CheckSettings, CoordinationSettings, Millis, SettingError, parse_time};
