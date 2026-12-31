@@ -18,6 +18,8 @@ mod render;
 mod routes;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod runner;
+#[cfg(all(feature = "reader", feature = "writer"))]
+mod tagged;
 #[cfg(test)]
 mod tests;
 
