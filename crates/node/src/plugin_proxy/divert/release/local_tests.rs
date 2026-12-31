@@ -93,6 +93,7 @@ fn released(at: &Catalog, uuid: &str) {
                 check: &check,
                 dry: false,
                 following: None,
+                arriving: false,
             },
         )
         .expect("created");

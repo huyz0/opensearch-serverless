@@ -143,6 +143,7 @@ fn a_planned_release_is_created_through_its_check_beside_a_check_refusing_java_n
                 check: &check,
                 dry: false,
                 following: None,
+                arriving: false,
             },
         )
         .expect("created");
