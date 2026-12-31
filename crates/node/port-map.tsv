@@ -722,6 +722,7 @@ src/ip2geo/load.rs	new		the two streaming passes that turn a datasource CSV into
 tests/ip2geo_load.rs	new		tests of the ip2geo CSV load
 src/ml_route/stats.rs	new		this node's predict counters and latencies for profile, and the model and connector counts for stats
 src/ml_route/stats_tests.rs	new		tests of the predict counters a node keeps; compiled only under cfg(test)
+src/ml_route/local_predict_tests.rs	new		tests of the local predict request checks and tensor shapes that need no loaded model; compiled only under cfg(test)
 src/ad_route/run/flush.rs	new		the checkpoints written when a node stops, for the models fed since their last; no Java counterpart (anomaly-detection ADR 0078)
 src/ml_route/tools.rs	new		the agent tool list and one tool, fixed by the build and read from memory
 src/boot/config/plugins/ad.rs	new		the anomaly detection checkpoint interval, skew and visibility lag read from the environment
@@ -842,6 +843,7 @@ src/writer/prepare/standby.rs	new		a prepared shard's published commit restored 
 src/writer/opener/adopt.rs	new		heads this process holds without a swap: a shard that slept here, and a shard handed here, opened from its standby or the whole commit
 src/writer/opener/locks.rs	new		the locks a shard's open takes, split from opener.rs to keep it under the module size limit
 src/writer/opener/contract.rs	new		what a role asks of its shard opener (open, give back, hand over), split from opener.rs to keep it under the module size limit
+src/writer/opener/contract_tests.rs	new		tests of what an opener implementing only open answers for the rest of its contract; compiled only under cfg(test)
 src/writer/opener/adopt/tests.rs	new		the hand-over open's plan: which files come from the standby and which are fetched
 src/search_plan.rs	new		plans a search over shards from each index's descriptor, read once for every index at once, and keeps each index's shape; the Java shell opens shard 0
 src/search_start.rs	new		starts a reader node: the search service, its routes and the server
@@ -1907,5 +1909,3 @@ src/stock/stock_shards/over_client_tests.rs	new		tests of a member's peer, recov
 src/stock/stock_shards/search_budget_tests.rs	new		tests of a stock search held to its query pool
 src/route_util/continuation.rs	new		where a point in time or scroll id tagged with a serverless cluster is served, and sending it there
 src/route_util/served.rs	new		where a request whose body names several indices and aliases is served when serverless clusters share one endpoint
-src/writer/opener/contract_tests.rs	new		tests of what an opener implementing only open answers for the rest of its contract; compiled only under cfg(test)
-src/ml_route/local_predict_tests.rs	new		tests of the local predict request checks and tensor shapes that need no loaded model; compiled only under cfg(test)
