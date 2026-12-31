@@ -153,7 +153,7 @@ impl ReplicationService {
             Ok(cached) => cached,
             Err(TryLockError::Poisoned(p)) => p.into_inner(),
             Err(TryLockError::WouldBlock) => {
-                return (read_yourself("the poller is reading the bucket"), false);
+                return (read_yourself(BUSY), false);
             }
         };
         let read = must_read(&cached, &current, now, (tuning.poll, ask.min_generation));
@@ -272,6 +272,10 @@ fn from_read(read: Option<&LeaderBucket>, ask: &LeaderPollRequest) -> LeaderPoll
     }
     answer(read, &ask.bucket, &ask.members, ANSWER_CAP_BYTES)
 }
+
+/// Why a poller tells an asker to read for itself while its own read of
+/// the bucket runs: the asker's read is the price of never waiting.
+pub(super) const BUSY: &str = "the poller is reading the bucket";
 
 fn read_yourself(why: &str) -> LeaderPollResponse {
     // ALLOC: one reason an answer.

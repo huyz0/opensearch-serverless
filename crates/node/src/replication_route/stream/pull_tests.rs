@@ -135,3 +135,12 @@ fn a_member_never_kept_as_gone_or_unreadable_would_fail_as_gone() {
         Found::Commit(Err(RestoreError::Unsupported(why))) if why == NOT_A_MEMBER
     ));
 }
+
+#[test]
+fn a_busy_poller_s_answer_is_told_from_other_noes() {
+    use oss_transport::actions::leader_poll::LeaderPollResponse;
+    let busy = LeaderPollResponse::ReadYourself(super::super::poller::BUSY.to_owned());
+    assert!(super::busy(&busy));
+    let other = LeaderPollResponse::ReadYourself("the poller holds its most buckets".to_owned());
+    assert!(!super::busy(&other));
+}
