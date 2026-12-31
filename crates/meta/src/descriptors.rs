@@ -18,7 +18,7 @@
 mod admission;
 mod changes;
 mod wiring;
-pub use changes::{HeldAt, SLOT_SEALED};
+pub use changes::{HeldAt, SLOT_SEALED, UNTIL_MOVED};
 use std::sync::Arc;
 pub use wiring::CreateCheck;
 

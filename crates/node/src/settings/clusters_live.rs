@@ -433,7 +433,8 @@ impl CreateCheck for FrozenCheck {
             kind: crate::writer::migrate::moving::FROZEN,
             // ALLOC: error path; one message.
             reason: format!(
-                "[{name}] is frozen for a move to another cluster; retry once it moved"
+                "[{name}] is frozen for a move to another cluster; {}",
+                oss_meta::UNTIL_MOVED
             ),
         })
     }
@@ -442,16 +443,21 @@ impl CreateCheck for FrozenCheck {
     // would serve an index deleted here.
     fn check_delete(&self, name: &str) -> Result<(), MetaError> {
         self.check(name)?;
-        if !self.live.moving_away(name) {
+        // Before the settings register first answers, a map may move it.
+        let unread = !self.live.answered.load(Ordering::Acquire) && !is_local(name);
+        if !unread && !self.live.moving_away(name) {
             return Ok(());
         }
+        let why = if unread {
+            "is not deleted before this node reads its slot map"
+        } else {
+            "moves to another cluster and is not deleted meanwhile"
+        };
         Err(MetaError::Refused {
             status: 503,
             kind: crate::writer::migrate::moving::FROZEN,
             // ALLOC: error path; one message.
-            reason: format!(
-                "[{name}] moves to another cluster and is not deleted meanwhile; retry once it moved"
-            ),
+            reason: format!("[{name}] {why}; {}", oss_meta::UNTIL_MOVED),
         })
     }
     fn moves(&self) -> bool {

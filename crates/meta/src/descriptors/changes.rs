@@ -14,6 +14,11 @@ use crate::MetaError;
 /// The error type a change of a sealed index answers, as a doc write does.
 pub const SLOT_SEALED: &str = "serverless_slot_sealed";
 
+/// How every refusal a slot move makes of a change ends its reason: a
+/// caller that retries on its own, such as an ISM step, waits for the move
+/// rather than counting a failure.
+pub const UNTIL_MOVED: &str = "retry once it moved";
+
 /// What a change knows of the descriptor it replaces: the generation it
 /// read and whether that record holds the slot seal.
 #[derive(Clone, Copy, Debug)]
@@ -117,9 +122,7 @@ impl DescriptorStore {
                 status: 503,
                 kind: SLOT_SEALED,
                 // ALLOC: error path; one message.
-                reason: format!(
-                    "[{name}] is sealed for a move to another cluster; retry once it moved"
-                ),
+                reason: format!("[{name}] is sealed for a move to another cluster; {UNTIL_MOVED}"),
             });
         }
         self.check_change(name)

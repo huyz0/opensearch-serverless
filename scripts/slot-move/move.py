@@ -6,7 +6,7 @@ decisions, this file the calls.
   move.py --cluster a=http://a:9200 --cluster b=http://b:9200 [--cluster ...]
           --slots LO-HI --to B --remote ALIAS [--user USER:PASS]
           [--stop-before-flip] [--abort] [--wait-seconds 600]
-          [--settle-seconds 15]
+          [--settle-seconds S]
 
 Every cluster with an origin is named with `--cluster id=url`, its id as
 its `serverless.clusters.self`; a set that differs from the clusters'
@@ -21,9 +21,11 @@ it again. One run at a time: two runs over the same clusters may each
 write a different map at one epoch, which no run can then repair.
 
 After each epoch it writes, and before its first listing of a resumed
-move, the run waits `--settle-seconds` (a settings poll and a margin), so
-every node has read the epoch before names are listed: a node still
-behind could otherwise create a name after the listing.
+move, the run waits the longest `serverless.cluster.settings_poll_millis`
+of the clusters and 5 s (or `--settle-seconds`), so a node polling on
+time has read the epoch before names are listed: a node still behind
+could otherwise create or delete a name after the listing. The wait is
+time, not proof: a node whose register reads fail for longer is not seen.
 
 Steps, each printed as it ends:
 
@@ -40,7 +42,8 @@ Steps, each printed as it ends:
    answer was lost is checked before the flip);
 4. flip (`target@<gained>`): the target owns the span, gained at the
    freeze this run wrote, or now for a resumed run; creates in the span
-   wait out `serverless.clusters.gain_pause_seconds` from then. The
+   wait out `serverless.clusters.gain_pause_seconds` from the freeze (or
+   from the resumed run). The
    source's copies stay until retired. `--stop-before-flip` ends the run
    after the land, writes still answered 503 in the span, for the run to
    be resumed or called off.
@@ -56,6 +59,7 @@ and the span goes back to its owner.
 
 import argparse
 import base64
+import http.client
 import json
 import sys
 import time
@@ -68,6 +72,9 @@ import plan
 SLOTS_KEY = "serverless.clusters.slots"
 SELF_KEY = "serverless.clusters.self"
 ORIGINS_KEY = "serverless.clusters.origins"
+POLL_KEY = "serverless.cluster.settings_poll_millis"
+POLL_DEFAULT_MILLIS = 10_000
+SETTLE_MARGIN = 5.0
 POLL = 2.0
 RETRIED = (0, 409, 503)
 LONG = 900
@@ -90,8 +97,12 @@ class Cluster:
             with self.opener.open(req, timeout=timeout) as resp:
                 status, raw = resp.status, resp.read()
         except urllib.error.HTTPError as e:
-            status, raw = e.code, e.read()
-        except (urllib.error.URLError, OSError) as e:
+            status = e.code
+            try:
+                raw = e.read()
+            except (OSError, http.client.HTTPException):
+                raw = b""
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
             return 0, {"unreached": str(e)}
         try:
             return status, json.loads(raw) if raw else None
@@ -105,8 +116,15 @@ class Cluster:
         return answer
 
     def settings(self):
-        answer = self.must("GET", "/_cluster/settings?flat_settings=true")
-        return answer.get("persistent", {})
+        """The persisted settings, and the settings poll in seconds."""
+        answer = self.must("GET", "/_cluster/settings?flat_settings=true&include_defaults=true")
+        held = answer.get("persistent", {})
+        poll = held.get(POLL_KEY) or answer.get("defaults", {}).get(POLL_KEY)
+        try:
+            millis = int(poll)
+        except (TypeError, ValueError):
+            millis = POLL_DEFAULT_MILLIS
+        return held, millis / 1000
 
     def write_map(self, text):
         self.must("PUT", "/_cluster/settings", {"persistent": {SLOTS_KEY: text}})
@@ -121,19 +139,23 @@ def say(text):
 
 
 class Move:
-    def __init__(self, clusters, lo, hi, to, remote, wait, stop_before_flip=False, settle=15.0):
+    def __init__(self, clusters, lo, hi, to, remote, wait, stop_before_flip=False, settle=None):
         self.clusters = clusters
         self.stop_before_flip = stop_before_flip
         self.lo, self.hi, self.to, self.remote, self.wait = lo, hi, to, remote, wait
-        self.settle = settle
+        # Given, or the longest settings poll of any cluster and a margin.
+        self.settle_given = settle
+        self.settle = settle if settle is not None else POLL_DEFAULT_MILLIS / 1000 + SETTLE_MARGIN
         self.frozen_at = None
         self.settled = False
+        self.followed = None
 
     def read(self):
         """The newest map, every cluster brought to it."""
-        texts = {}
+        texts, polls = {}, []
         for c in self.clusters.values():
-            held = c.settings()
+            held, poll = c.settings()
+            polls.append(poll)
             if held.get(SELF_KEY) != c.id:
                 raise plan.Refused(f"[{c.url}] is cluster [{held.get(SELF_KEY)}], not [{c.id}]")
             ids = plan.origin_ids(held.get(ORIGINS_KEY) or "")
@@ -141,6 +163,8 @@ class Move:
                 raise plan.Refused(f"[{c.id}] names clusters {sorted(ids)} in its origins; "
                                    f"--cluster names {sorted(self.clusters)}")
             texts[c.id] = held.get(SLOTS_KEY)
+        if self.settle_given is None:
+            self.settle = max(polls) + SETTLE_MARGIN
         current, behind = plan.current(texts)
         for cid in behind:
             self.clusters[cid].write_map(current.text())
@@ -275,11 +299,18 @@ class Move:
                 # Still bootstrapping: asked again.
                 return None, (409 if status == 200 else status, answer)
             self.retry(f"sync [{name}]", synced)
+        self.followed = set(indices)
         say(f"followed {len(indices)} indices")
 
     def land(self, source, epoch):
         src, tgt = self.clusters[source], self.clusters[self.to]
         indices = self.indices(source, epoch)
+        gone = sorted((self.followed or set()) - set(indices))
+        if gone:
+            # A copy of an index gone from the source would be served after
+            # the flip.
+            raise plan.Refused(f"{gone} were followed and are gone from [{source}]: "
+                               "run again with --abort")
         for name in indices:
             self.ask(src, "POST", f"/_serverless/slot_moves/_seal?index={q(name)}", timeout=LONG)
         for name in indices:
@@ -309,9 +340,16 @@ class Move:
     def drop(self, indices):
         tgt = self.clusters[self.to]
         for name in indices:
-            # 404: no copy of this move's under the name.
-            self.ask(tgt, "POST", f"/_serverless/slot_moves/_drop?index={q(name)}",
-                     ok=(200, 404), timeout=LONG)
+            path = f"/_serverless/slot_moves/_drop?index={q(name)}"
+
+            def dropped(path=path):
+                status, answer = tgt.call("POST", path, timeout=LONG)
+                kind = ((answer or {}).get("error") or {}).get("type")
+                # No copy of this move's under the name.
+                if status == 200 or (status == 404 and kind == "resource_not_found_exception"):
+                    return True, None
+                return None, (status, answer)
+            self.retry(f"[{self.to}] POST {path}", dropped)
         say("dropped the target's copies")
 
     def unseal(self, source, indices):
@@ -332,7 +370,7 @@ def main(argv=None):
     p.add_argument("--abort", action="store_true")
     p.add_argument("--stop-before-flip", action="store_true")
     p.add_argument("--wait-seconds", type=float, default=600)
-    p.add_argument("--settle-seconds", type=float, default=15)
+    p.add_argument("--settle-seconds", type=float)
     args = p.parse_args(argv)
     clusters = {}
     for spec in args.cluster:
