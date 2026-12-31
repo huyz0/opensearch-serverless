@@ -3,7 +3,7 @@ src/lib.rs	new		crate root: module list and re-exports
 src/service.rs	port	server/src/main/java/org/opensearch/cluster/metadata/MetadataMappingService.java@3.10.0	PutMappingExecutor.applyRequest: check every index, then merge, versions, unchanged state
 src/mapping.rs	port	server/src/main/java/org/opensearch/index/mapper/DocumentMapperParser.java@3.10.0	parse and extractMapping, with Mapping.java (merge, toXContent) and the internalMerge steps of MapperService.java
 src/root.rs	port	server/src/main/java/org/opensearch/index/mapper/RootObjectMapper.java@3.10.0	root options, processField, doMerge, doXContent, with DynamicTemplate.java (parse, toXContent)
-src/object.rs	port	server/src/main/java/org/opensearch/index/mapper/ObjectMapper.java@3.10.0	TypeParser (parseNested, parseObjectOrDocumentTypeProperties, parseProperties), merge, toXContent; fixRedundantIncludes from RootObjectMapper.java
+src/object.rs	port	server/src/main/java/org/opensearch/index/mapper/ObjectMapper.java@3.10.0	TypeParser (parseNested, parseObjectOrDocumentTypeProperties, parseProperties), Builder.build, merge, toXContent; fixRedundantIncludes from RootObjectMapper.java
 src/field.rs	port	server/src/main/java/org/opensearch/index/mapper/ParametrizedFieldMapper.java@3.10.0	Builder.parse, merge with conflicts, multi-fields and copy_to (TypeParsers.parseMultiField), toXContent
 src/param.rs	port	server/src/main/java/org/opensearch/index/mapper/ParametrizedFieldMapper.java@3.10.0	Parameter: defaults, merge validators, serializer checks, conflict text; TypeParsers.parseMeta
 src/metadata.rs	port	server/src/main/java/org/opensearch/index/mapper/MetadataFieldMapper.java@3.10.0	with SourceFieldMapper, RoutingFieldMapper, DataStreamFieldMapper, FieldNamesFieldMapper builders
@@ -27,3 +27,5 @@ src/mapping_tests.rs	new		unit tests of mapping.rs
 src/validate_tests.rs	new		unit tests of validate.rs
 src/service_tests.rs	new		unit tests of service.rs
 src/recorded_tests.rs	new		every case Java recorded, replayed
+src/property.rs	port	server/src/main/java/org/opensearch/index/mapper/ObjectMapper.java@3.10.0	TypeParser.parseProperties for one member: the type named or derived, the type parser, the intermediate objects of a dotted name
+src/param_tests.rs	new		unit tests of param.rs

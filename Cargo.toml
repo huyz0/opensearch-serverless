@@ -99,7 +99,6 @@ oss-cluster = { path = "crates/cluster" }
 oss-stock-coordination = { path = "crates/stock-coordination" }
 oss-stock-manager = { path = "crates/stock-manager" }
 oss-stock-allocation = { path = "crates/stock-allocation" }
-oss-stock-mapping = { path = "crates/stock-mapping" }
 oss-stock-leader = { path = "crates/stock-leader" }
 oss-transport = { path = "crates/transport" }
 oss-rest = { path = "crates/rest" }

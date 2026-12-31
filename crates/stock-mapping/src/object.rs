@@ -2,13 +2,15 @@
 //! `parseProperties`, dotted names becoming objects), its merge and its
 //! `toXContent`.
 
+use std::collections::HashMap;
+
 use oss_doc::mapping::json::{Json, java_cmp};
 
 use crate::ctx::IndexContext;
 use crate::error::{Failure, Kind, Result};
 use crate::field::{Field, join};
 use crate::node::{self, Members};
-use crate::types;
+use crate::property;
 use crate::write::Out;
 
 /// `ObjectMapper.Dynamic`.
@@ -67,6 +69,7 @@ impl Mapper {
     fn merge(&self, ctx: &IndexContext, incoming: &Mapper) -> Result<Mapper> {
         match (self, incoming) {
             (Self::Object(o), _) => o.merge(ctx, incoming).map(Mapper::Object),
+            // ALLOC: error path; one message.
             (Self::Field(_), Self::Object(other)) => Err(Failure::illegal(format!(
                 "can't merge a non object mapping [{}] with an object mapping",
                 other.full
@@ -99,16 +102,18 @@ impl Object {
     /// An object with nothing set, as an intermediate of a dotted name.
     pub(crate) fn plain(simple: &str, full: String) -> Self {
         Self {
+            // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
             simple: simple.to_owned(),
             full,
             nested: None,
             dynamic: None,
             enabled: (true, false),
+            // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
             mappers: Vec::new(),
         }
     }
 
-    /// `ObjectMapper.TypeParser.parse` then `build`: the object `simple`
+    /// `ObjectMapper.TypeParser.parse`: the object `simple`
     /// under `path`, from its members (with `type`). What it does not take
     /// is left in `members`.
     pub(crate) fn parse(
@@ -131,10 +136,15 @@ impl Object {
 
     /// `parseNested`: the type and the nested includes.
     fn parse_nested(&mut self, members: &mut Members) -> Result<()> {
-        let nested = match node::get(members, "type").map(node::text).as_deref() {
+        let nested = match node::get(members, "type")
+            .filter(|t| **t != Json::Null)
+            .map(node::text)
+            .as_deref()
+        {
             None | Some("object") => false,
             Some("nested") => true,
             Some(other) => {
+                // ALLOC: error path; one message.
                 return Err(Failure::parsing(format!(
                     "Trying to parse an object but has a different type [{other}] for [{}]",
                     self.simple
@@ -148,6 +158,7 @@ impl Object {
         {
             if let Some(v) = node::take(members, key) {
                 *slot = (
+                    // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
                     node::boolean_named(&v, &format!("{}.{key}", self.simple))?,
                     true,
                 );
@@ -171,7 +182,7 @@ impl Object {
     ) -> Result<bool> {
         match key {
             "dynamic" => {
-                let text = node::text(value);
+                let text = node::string(value, key)?;
                 self.dynamic = Some(match text.to_ascii_lowercase().as_str() {
                     "strict" => Dynamic::Strict,
                     "strict_allow_templates" => Dynamic::StrictAllowTemplates,
@@ -207,19 +218,57 @@ impl Object {
         Ok(true)
     }
 
-    /// `parseProperties`, then `Builder.build`'s merge of children of one name.
+    /// `parseProperties`: each child added, unbuilt; [`Object::build`]
+    /// merges the children of one name.
     fn parse_properties(&mut self, ctx: &IndexContext, props: &Members) -> Result<()> {
         for (name, value) in props {
             let mapper = match value {
-                Json::Obj(prop) => parse_property(ctx, name, &self.full, prop.clone())?,
+                Json::Obj(prop) => property::parse(ctx, name, &self.full, prop.clone())?,
                 Json::Arr(items) if items.is_empty() => continue,
                 _ => {
+                    // ALLOC: error path; one message.
                     return Err(Failure::parsing(format!(
                         "Expected map for property [fields] on field [{name}] but got a class java.lang.String"
                     )));
                 }
             };
-            self.merge_child(ctx, &mapper)?;
+            self.mappers.push(mapper);
+        }
+        Ok(())
+    }
+
+    /// `ObjectMapper.Builder.build`, which Java runs once the whole root
+    /// is parsed: each child built in the order it was added, then merged
+    /// into the one built before it under the same name.
+    pub(crate) fn build(&mut self, ctx: &IndexContext) -> Result<()> {
+        let parsed = std::mem::take(&mut self.mappers);
+        // ALLOC: one entry per child of a mapping the source size bounds.
+        let mut at: HashMap<String, usize> = HashMap::with_capacity(parsed.len());
+        for mut child in parsed {
+            match &mut child {
+                Mapper::Object(o) => o.build(ctx)?,
+                Mapper::Field(f) => f.build(ctx)?,
+            }
+            match at.get(child.simple()) {
+                None => {
+                    // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
+                    at.insert(child.simple().to_owned(), self.mappers.len());
+                    self.mappers.push(child);
+                }
+                Some(&i) => {
+                    let merged = match (&self.mappers[i], &child) {
+                        (Mapper::Field(f), Mapper::Object(_)) => {
+                            // ALLOC: error path; one message.
+                            return Err(Failure::illegal(format!(
+                                "mapper [{}] cannot be changed from type [{}] to [ObjectMapper]",
+                                f.full, f.ty.name
+                            )));
+                        }
+                        (existing, _) => existing.merge(ctx, &child)?,
+                    };
+                    self.mappers[i] = merged;
+                }
+            }
         }
         Ok(())
     }
@@ -227,6 +276,7 @@ impl Object {
     /// `ObjectMapper.merge` with `MAPPING_UPDATE`.
     pub(crate) fn merge(&self, ctx: &IndexContext, incoming: &Mapper) -> Result<Object> {
         let Mapper::Object(other) = incoming else {
+            // ALLOC: error path; one message.
             return Err(Failure::illegal(format!(
                 "can't merge a non object mapping [{}] with an object mapping",
                 incoming.full()
@@ -234,24 +284,32 @@ impl Object {
         };
         let mut merged = self.clone();
         merged.merge_options(other)?;
-        for child in &other.mappers {
-            merged.merge_child(ctx, child)?;
-        }
+        merged.merge_children(ctx, &other.mappers)?;
         Ok(merged)
     }
 
-    /// `doMerge` of one incoming child: added, or merged into this
+    /// `doMerge` of the incoming children: each added, or merged into this
     /// object's child of its name.
-    pub(crate) fn merge_child(&mut self, ctx: &IndexContext, child: &Mapper) -> Result<()> {
-        match self
+    pub(crate) fn merge_children(&mut self, ctx: &IndexContext, incoming: &[Mapper]) -> Result<()> {
+        // ALLOC: one entry per child of a mapping the source size bounds.
+        let mut at: HashMap<String, usize> = self
             .mappers
             .iter()
-            .position(|m| m.simple() == child.simple())
-        {
-            None => self.mappers.push(child.clone()),
-            Some(at) => {
-                let next = self.mappers[at].merge(ctx, child)?;
-                self.mappers[at] = next;
+            .enumerate()
+            // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
+            .map(|(i, m)| (m.simple().to_owned(), i))
+            .collect();
+        for child in incoming {
+            match at.get(child.simple()) {
+                None => {
+                    // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
+                    at.insert(child.simple().to_owned(), self.mappers.len());
+                    self.mappers.push(child.clone());
+                }
+                Some(&i) => {
+                    let next = self.mappers[i].merge(ctx, child)?;
+                    self.mappers[i] = next;
+                }
             }
         }
         Ok(())
@@ -297,6 +355,7 @@ impl Object {
             self.dynamic = other.dynamic;
         }
         if self.enabled.0 != other.enabled.0 {
+            // ALLOC: error path; one message.
             return Err(Failure::mapper(format!(
                 "the [enabled] parameter can't be updated for the object mapping [{}]",
                 self.name()
@@ -346,6 +405,7 @@ impl Object {
         }
         custom(out);
         if !self.mappers.is_empty() {
+            // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
             let mut sorted: Vec<&Mapper> = self.mappers.iter().collect();
             sorted.sort_by(|a, b| java_cmp(a.full(), b.full()));
             out.key("properties");
@@ -376,52 +436,6 @@ impl Object {
             }
         }
     }
-}
-
-/// One member of `properties`: its type named or derived, its parser, the
-/// objects its dotted name implies, and nothing left unread.
-fn parse_property(ctx: &IndexContext, name: &str, path: &str, mut prop: Members) -> Result<Mapper> {
-    let type_name = match node::get(&prop, "type") {
-        Some(t) => node::text(t),
-        None if node::get(&prop, "properties").is_some_and(|p| *p != Json::Null) => "object".into(),
-        None if prop.len() == 1 && node::get(&prop, "enabled").is_some() => "object".into(),
-        None => {
-            return Err(Failure::parsing(format!(
-                "No type specified for field [{name}]"
-            )));
-        }
-    };
-    // `String.split("\\.")`: trailing empty parts dropped.
-    let mut parts: Vec<&str> = name.split('.').collect();
-    while parts.last() == Some(&"") {
-        parts.pop();
-    }
-    let Some((leaf, parents)) = parts.split_last() else {
-        return Err(Failure::parsing(format!("Invalid field name {name}")));
-    };
-    let mut leaf_path = path.to_owned();
-    for p in parents {
-        leaf_path = join(&leaf_path, p);
-    }
-    let mut mapper = if type_name == "object" || type_name == "nested" {
-        let object = Object::parse(ctx, leaf, &leaf_path, &mut prop)?;
-        node::take(&mut prop, "type");
-        node::check_field_remaining(name, &prop)?;
-        Mapper::Object(object)
-    } else {
-        let ty = types::leaf(&type_name)?;
-        node::take(&mut prop, "type");
-        Mapper::Field(Field::parse(ctx, ty, &type_name, leaf, &leaf_path, prop)?)
-    };
-    for (depth, p) in parents.iter().enumerate().rev() {
-        let parent_path = parents[..depth]
-            .iter()
-            .fold(path.to_owned(), |acc, q| join(&acc, q));
-        let mut intermediate = Object::plain(p, join(&parent_path, p));
-        intermediate.mappers.push(mapper);
-        mapper = Mapper::Object(intermediate);
-    }
-    Ok(mapper)
 }
 
 #[cfg(test)]

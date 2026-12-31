@@ -74,13 +74,16 @@ impl Val {
     /// `Objects.toString`, as a conflict prints a value.
     pub(crate) fn java_string(&self) -> String {
         match self {
+            // ALLOC: a conflict or written value; one short string.
             Self::Bool(b) | Self::Explicit(b, _) => b.to_string(),
             Self::Int(i) => i.to_string(),
             Self::Float(f) => java_float(*f),
             Self::Str(s) | Self::Number(s) => s.clone().unwrap_or_else(|| "null".into()),
+            // ALLOC: error path; a conflict message.
             Self::Strs(items) => format!("[{}]", items.join(", ")),
             Self::Meta(entries) => {
                 let inner: Vec<String> = entries.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                // ALLOC: error path; a conflict message.
                 format!("{{{}}}", inner.join(", "))
             }
         }
@@ -91,6 +94,7 @@ impl Val {
         out.key(name);
         match self {
             Self::Bool(b) | Self::Explicit(b, _) => out.bool(*b),
+            // ALLOC: one integer's digits.
             Self::Int(i) => out.raw(&i.to_string()),
             Self::Float(f) => out.raw(&java_float(*f)),
             Self::Str(None) | Self::Number(None) => out.raw("null"),
@@ -273,6 +277,7 @@ pub(crate) fn parse_str(_: &IndexContext, _: &str, n: &Json) -> Result<Val> {
 pub(crate) fn parse_meta(_: &IndexContext, name: &str, n: &Json) -> Result<Val> {
     use crate::error::Failure;
     let Some(members) = crate::node::members(n) else {
+        // ALLOC: error path; one message.
         return Err(Failure::parsing(format!(
             "[meta] must be an object, got {}[{}] for field [{name}]",
             crate::node::class_name(n),
@@ -280,6 +285,7 @@ pub(crate) fn parse_meta(_: &IndexContext, name: &str, n: &Json) -> Result<Val> 
         )));
     };
     if members.len() > 100 {
+        // ALLOC: error path; one message.
         return Err(Failure::parsing(format!(
             "[meta] can't have more than 100 entries, but got {} on field [{name}]",
             members.len()
@@ -289,23 +295,27 @@ pub(crate) fn parse_meta(_: &IndexContext, name: &str, n: &Json) -> Result<Val> 
     let mut sorted = Vec::with_capacity(members.len());
     for (k, v) in members {
         if k.chars().count() > 255 {
+            // ALLOC: error path; one message.
             return Err(Failure::parsing(format!(
                 "[meta] keys can't be longer than 255 chars, but got [{k}] for field [{name}]"
             )));
         }
         match v {
             Json::Null => {
+                // ALLOC: error path; one message.
                 return Err(Failure::parsing(format!(
                     "[meta] values can't be null (field [{name}])"
                 )));
             }
             Json::Str(s) if s.chars().count() > 10_000 => {
+                // ALLOC: error path; one message.
                 return Err(Failure::parsing(format!(
                     "[meta] values can't be longer than 10000 chars, but got [{s}] for field [{name}]"
                 )));
             }
             Json::Str(s) => sorted.push((k.clone(), s.clone())),
             other => {
+                // ALLOC: error path; one message.
                 return Err(Failure::parsing(format!(
                     "[meta] values can only be strings, but got {}[{}] for field [{name}]",
                     crate::node::class_name(other),
@@ -320,6 +330,7 @@ pub(crate) fn parse_meta(_: &IndexContext, name: &str, n: &Json) -> Result<Val> 
 
 /// `Parameter.metaParam()`: updateable, empty by default.
 pub(crate) const META: Param =
+    // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
     Param::new("meta", |_, _| Val::Meta(Vec::new()), parse_meta).updateable();
 
 /// `Parameter.boostParam()`: updateable, 1.0.
@@ -341,6 +352,7 @@ pub(crate) const fn explicit(
     default: fn(&IndexContext, &[Val]) -> Val,
 ) -> Param {
     let mut p = Param::new(name, default, parse_explicit).updateable();
+    // ALLOC: error path; a conflict message.
     p.conflict = Some(|v| v.flag().to_string());
     p
 }
@@ -351,6 +363,7 @@ pub(crate) fn restricted(v: &Val, name: &str, accepted: &[&str]) -> Result<()> {
     if accepted.contains(&s) {
         return Ok(());
     }
+    // ALLOC: error path; one message.
     Err(crate::error::Failure::parsing(format!(
         "Unknown value [{s}] for field [{name}] - accepted values are [{}]",
         accepted.join(", ")
@@ -358,133 +371,5 @@ pub(crate) fn restricted(v: &Val, name: &str, accepted: &[&str]) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use oss_doc::mapping::json::parse;
-
-    fn ctx() -> IndexContext {
-        IndexContext::from_settings("i", std::iter::empty()).unwrap()
-    }
-
-    #[test]
-    fn values_print_as_java_objects_do() {
-        assert_eq!(Val::Float(1.0).java_string(), "1.0");
-        assert_eq!(Val::Str(None).java_string(), "null");
-        assert_eq!(
-            Val::Strs(vec!["a".into(), "b".into()]).java_string(),
-            "[a, b]"
-        );
-        assert_eq!(
-            Val::Meta(vec![("a".into(), "1".into()), ("b".into(), "2".into())]).java_string(),
-            "{a=1, b=2}"
-        );
-        assert_eq!(Val::Number(Some("5".into())).java_string(), "5");
-        assert_eq!(Val::Explicit(true, false).java_string(), "true");
-        assert_eq!(Val::Int(3).java_string(), "3");
-    }
-
-    #[test]
-    fn floats_compare_by_bits_and_kinds_never_match() {
-        assert_eq!(Val::Float(f32::NAN), Val::Float(f32::NAN));
-        assert_ne!(Val::Float(0.0), Val::Float(-0.0));
-        assert_ne!(Val::Bool(true), Val::Explicit(true, true));
-        assert_ne!(Val::Explicit(true, false), Val::Explicit(true, true));
-        assert!(Val::Bool(true).flag());
-        assert!(!Val::Int(1).flag());
-        assert_eq!(Val::Bool(true).str(), None);
-        assert_eq!(Val::Bool(true).int(), 0);
-    }
-
-    #[test]
-    fn values_write_as_xcontent_fields() {
-        let mut out = Out::new();
-        out.begin_object();
-        Val::Float(2.0).write("f", &mut out);
-        Val::Str(None).write("s", &mut out);
-        Val::Number(Some("7".into())).write("n", &mut out);
-        Val::Strs(vec!["x".into()]).write("l", &mut out);
-        Val::Meta(vec![("k".into(), "v".into())]).write("m", &mut out);
-        out.end_object();
-        assert_eq!(
-            out.finish(),
-            r#"{"f":2.0,"s":null,"n":7,"l":["x"],"m":{"k":"v"}}"#
-        );
-    }
-
-    #[test]
-    fn meta_is_checked_and_sorted() {
-        let c = ctx();
-        let Val::Meta(m) = parse_meta(&c, "f", &parse(br#"{"b":"2","a":"1"}"#).unwrap()).unwrap()
-        else {
-            panic!()
-        };
-        assert_eq!(m, vec![("a".into(), "1".into()), ("b".into(), "2".into())]);
-        let e = parse_meta(&c, "f", &parse(b"5").unwrap()).unwrap_err();
-        assert_eq!(
-            e.message,
-            "[meta] must be an object, got Integer[5] for field [f]"
-        );
-        let e = parse_meta(&c, "f", &parse(br#"{"a":null}"#).unwrap()).unwrap_err();
-        assert_eq!(e.message, "[meta] values can't be null (field [f])");
-        let e = parse_meta(&c, "f", &parse(br#"{"a":1}"#).unwrap()).unwrap_err();
-        assert_eq!(
-            e.message,
-            "[meta] values can only be strings, but got Integer[1] for field [f]"
-        );
-        let long_key = format!(r#"{{"{}":"v"}}"#, "k".repeat(256));
-        assert!(parse_meta(&c, "f", &parse(long_key.as_bytes()).unwrap()).is_err());
-        let long_value = format!(r#"{{"k":"{}"}}"#, "v".repeat(10_001));
-        assert!(parse_meta(&c, "f", &parse(long_value.as_bytes()).unwrap()).is_err());
-        let many: Vec<String> = (0..101).map(|i| format!(r#""k{i}":"v""#)).collect();
-        let many = format!("{{{}}}", many.join(","));
-        assert!(parse_meta(&c, "f", &parse(many.as_bytes()).unwrap()).is_err());
-    }
-
-    #[test]
-    fn restricted_strings_name_the_accepted_values() {
-        assert!(
-            restricted(
-                &Val::Str(Some("docs".into())),
-                "index_options",
-                &["docs", "freqs"]
-            )
-            .is_ok()
-        );
-        let e = restricted(
-            &Val::Str(Some("x".into())),
-            "index_options",
-            &["docs", "freqs"],
-        )
-        .unwrap_err();
-        assert_eq!(
-            e.message,
-            "Unknown value [x] for field [index_options] - accepted values are [docs, freqs]"
-        );
-    }
-
-    #[test]
-    fn a_parameter_is_written_when_its_check_says_so() {
-        let c = ctx();
-        let values = [Val::Bool(false), Val::Bool(true)];
-        let mut out = Out::new();
-        out.begin_object();
-        INDEX.write_if(&c, 0, &values, &mut out);
-        INDEX.write_if(&c, 1, &values, &mut out);
-        Param::new("always", |_, _| Val::Bool(false), parse_bool)
-            .checked(Check::Custom(|_, _, _| true))
-            .write_if(&c, 0, &values, &mut out);
-        out.end_object();
-        assert_eq!(out.finish(), r#"{"index":false,"always":false}"#);
-        assert!(INDEX.may_merge(&Val::Bool(true), &Val::Bool(true)));
-        assert!(!INDEX.may_merge(&Val::Bool(true), &Val::Bool(false)));
-        assert!(META.may_merge(
-            &Val::Meta(vec![]),
-            &Val::Meta(vec![("a".into(), "b".into())])
-        ));
-        assert_eq!(
-            explicit("x", |_, _| Val::Explicit(false, false))
-                .conflict_text(&Val::Explicit(true, true)),
-            "true"
-        );
-    }
-}
+#[path = "param_tests.rs"]
+mod tests;

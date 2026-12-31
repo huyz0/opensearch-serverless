@@ -235,3 +235,86 @@ error MapperException the [enabled] parameter can't be updated for the object ma
 error OpenSearchParseException derived must be a map type
 error MapperParsingException No handler for type [weird_object_type] declared on field [o]
 end
+case review_metadata_names
+error MapperParsingException Field [_feature] is defined more than once
+error MapperParsingException _feature is not configurable
+error MapperParsingException Root mapping definition has unsupported parameters:  [_size : {enabled=true}]
+error MapperParsingException Root mapping definition has unsupported parameters:  [_custom : 1]
+error MapperParsingException Field [p._index_phrase] is defined more than once
+error IllegalArgumentException mapper [q] cannot be changed from type [text] to [ObjectMapper]
+merged 1 {"_doc":{"properties":{"_class":{"type":"keyword"}}}}
+merged 1 {"_doc":{"properties":{"_class":{"type":"keyword"},"_size":{"type":"long"}}}}
+end
+case review_nulls
+error NullPointerException Cannot invoke "String.lastIndexOf(int)" because "field" is null
+error NullPointerException Cannot invoke "String.lastIndexOf(int)" because "field" is null
+error NullPointerException Cannot invoke "Object.toString()" because the return value of "java.util.Map$Entry.getValue()" is null
+error NullPointerException Cannot invoke "Object.toString()" because "fieldNode" is null
+error NullPointerException Cannot invoke "Object.toString()" because "node" is null
+error NullPointerException Cannot invoke "Object.toString()" because "fieldNode" is null
+error MapperParsingException No type specified for field [o]
+merged 1 {"_doc":{"properties":{"t":{"properties":{"x":{"type":"long"}}}}}}
+error MapperParsingException no type specified for property [s]
+end
+case review_meta_numbers
+merged 1 {"_doc":{"_meta":{"i":"Infinity","big":123456789012345678901234567890,"z":0,"d":-0.0,"e":100.0,"n":"-Infinity"}}}
+end
+case review_meta_hash_trees
+merged 1 {"_doc":{"_meta":{"k31":"v","k30":"v","k33":"v","k32":"v","k35":"v","k34":"v","k37":"v","k36":"v","k39":"v","k38":"v","k0":"v","k1":"v","k40":"v","k2":"v","k3":"v","k42":"v","k4":"v","k41":"v","k5":"v","k44":"v","k6":"v","k43":"v","k7":"v","k46":"v","k8":"v","k45":"v","k9":"v","k48":"v","k47":"v","k49":"v","AaAaBBBB":"v","AaAaAaAa":"v","AaAaAaBB":"v","AaAaBBAa":"v","AaBBAaAa":"v","AaBBAaBB":"v","AaBBBBAa":"v","AaBBBBBB":"v","BBAaAaAa":"v","BBAaAaBB":"v","BBAaBBAa":"v","k11":"v","k10":"v","k13":"v","k12":"v","k15":"v","k14":"v","k17":"v","k16":"v","k19":"v","k18":"v","k20":"v","k22":"v","k21":"v","k24":"v","k23":"v","k26":"v","k25":"v","k28":"v","k27":"v","k29":"v"}}}
+merged 1 {"_doc":{"_meta":{"AaAaAaAa":"v","AaAaAaBB":"v","AaAaBBAa":"v","AaAaBBBB":"v","AaBBAaAa":"v","AaBBAaBB":"v","AaBBBBAa":"v","AaBBBBBB":"v","BBAaAaAa":"v","BBAaAaBB":"v"}}}
+end
+case review_parse_then_build
+error MapperParsingException unknown parameter [bogus] on mapper [b] of type [keyword]
+error MapperParsingException unknown parameter [bogus] on mapper [b] of type [long]
+error MapperParsingException unknown parameter [bogus] on mapper [b] of type [long]
+error MapperParsingException unknown parameter [bogus] on mapper [c] of type [long]
+error IllegalArgumentException mapper [a] cannot be changed from type [keyword] to [ObjectMapper]
+error IllegalArgumentException can't merge a non object mapping [a] with an object mapping
+merged 1 {"_doc":{"properties":{"x":{"properties":{"w":{"type":"long"},"y":{"type":"long"},"z":{"type":"keyword"}}}}}}
+error MapperParsingException normalizer [nope] not found for field [n2]
+end
+case review_names
+error IllegalArgumentException name cannot be empty string
+error MapperParsingException Invalid field name .
+error IllegalArgumentException name cannot be empty string
+error IllegalArgumentException name cannot be empty string
+merged 1 {"_doc":{"properties":{"a":{"type":"long"}}}}
+end
+case review_similarity
+error IllegalArgumentException The [classic] similarity may not be used anymore. Please use the [BM25] similarity or build a custom [scripted] similarity instead.
+error IllegalArgumentException The [classic] similarity may not be used anymore. Please use the [BM25] similarity or build a custom [scripted] similarity instead.
+end
+case review_trusted_dates
+existing_out {"_doc":{"dynamic_date_formats":["yyyy-MM-dd'T'HH:mm:ss.SSSZ"],"properties":{"d":{"type":"date","format":"yyyy-MM-dd'T'HH:mm:ss.SSSZ","locale":"de_DE"},"e":{"type":"date","format":"E, dd MMM yyyy HH:mm:ss Z"},"f":{"type":"date","format":"8yyyy-MM-dd"}}}}
+merged 1 {"_doc":{"dynamic_date_formats":["yyyy-MM-dd'T'HH:mm:ss.SSSZ"],"properties":{"d":{"type":"date","format":"yyyy-MM-dd'T'HH:mm:ss.SSSZ","locale":"de_DE"},"e":{"type":"date","format":"E, dd MMM yyyy HH:mm:ss Z"},"f":{"type":"date","format":"8yyyy-MM-dd"},"n":{"type":"long"}}}}
+merged 1 {"_doc":{"dynamic_date_formats":["yyyy-MM-dd'T'HH:mm:ss.SSSZ"],"properties":{"d":{"type":"date","format":"yyyy-MM-dd'T'HH:mm:ss.SSSZ","locale":"de_DE"},"e":{"type":"date","format":"E, dd MMM yyyy HH:mm:ss Z"},"f":{"type":"date","format":"8yyyy-MM-dd"},"f2":{"type":"date","format":"yyyy-MM-dd'T'HH:mm:ss.SSSZ"},"n":{"type":"long"}}}}
+merged 1 {"_doc":{"dynamic_date_formats":["yyyy-MM-dd'T'HH:mm:ss.SSSZ"],"properties":{"d":{"type":"date","format":"yyyy-MM-dd'T'HH:mm:ss.SSSZ","locale":"de_DE"},"e":{"type":"date","format":"E, dd MMM yyyy HH:mm:ss Z"},"f":{"type":"date","format":"8yyyy-MM-dd"},"f2":{"type":"date","format":"yyyy-MM-dd'T'HH:mm:ss.SSSZ"},"g":{"type":"date","format":"E, dd MMM yyyy HH:mm:ss Z","locale":"de_DE"},"n":{"type":"long"}}}}
+merged 0 {"_doc":{"dynamic_date_formats":["yyyy-MM-dd'T'HH:mm:ss.SSSZ"],"properties":{"d":{"type":"date","format":"yyyy-MM-dd'T'HH:mm:ss.SSSZ","locale":"de_DE"},"e":{"type":"date","format":"E, dd MMM yyyy HH:mm:ss Z"},"f":{"type":"date","format":"8yyyy-MM-dd"},"f2":{"type":"date","format":"yyyy-MM-dd'T'HH:mm:ss.SSSZ"},"g":{"type":"date","format":"E, dd MMM yyyy HH:mm:ss Z","locale":"de_DE"},"n":{"type":"long"}}}}
+error IllegalArgumentException Mapper for [d] conflicts with existing mapper:\n\tCannot update parameter [format] from [yyyy-MM-dd'T'HH:mm:ss.SSSZ] to [E, dd MMM yyyy HH:mm:ss Z]\n\tCannot update parameter [locale] from [de_DE] to []
+doc_update {"_doc":{"properties":{"dd":{"type":"date","format":"yyyy-MM-dd'T'HH:mm:ss.SSSZ","print_format":"yyyy-MM-dd'T'HH:mm:ss.SSSZ"},"plain":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}}}}}
+merged 1 {"_doc":{"dynamic_date_formats":["yyyy-MM-dd'T'HH:mm:ss.SSSZ"],"properties":{"d":{"type":"date","format":"yyyy-MM-dd'T'HH:mm:ss.SSSZ","locale":"de_DE"},"dd":{"type":"date","format":"yyyy-MM-dd'T'HH:mm:ss.SSSZ","print_format":"yyyy-MM-dd'T'HH:mm:ss.SSSZ"},"e":{"type":"date","format":"E, dd MMM yyyy HH:mm:ss Z"},"f":{"type":"date","format":"8yyyy-MM-dd"},"f2":{"type":"date","format":"yyyy-MM-dd'T'HH:mm:ss.SSSZ"},"g":{"type":"date","format":"E, dd MMM yyyy HH:mm:ss Z","locale":"de_DE"},"n":{"type":"long"},"plain":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}}}}}
+merged 1 {"_doc":{"dynamic_date_formats":["yyyy-MM-dd'T'HH:mm:ss.SSSZ"],"properties":{"d":{"type":"date","format":"yyyy-MM-dd'T'HH:mm:ss.SSSZ","locale":"de_DE"},"dd":{"type":"date","format":"yyyy-MM-dd'T'HH:mm:ss.SSSZ","print_format":"yyyy-MM-dd'T'HH:mm:ss.SSSZ"},"e":{"type":"date","format":"E, dd MMM yyyy HH:mm:ss Z"},"f":{"type":"date","format":"8yyyy-MM-dd"},"f2":{"type":"date","format":"yyyy-MM-dd'T'HH:mm:ss.SSSZ"},"g":{"type":"date","format":"E, dd MMM yyyy HH:mm:ss Z","locale":"de_DE"},"h":{"type":"date","format":"yyyy-DDD"},"n":{"type":"long"},"plain":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}}}}}
+merged 1 {"_doc":{"dynamic_date_formats":["yyyy-MM-dd'T'HH:mm:ss.SSSZ"],"properties":{"d":{"type":"date","format":"yyyy-MM-dd'T'HH:mm:ss.SSSZ","locale":"de_DE"},"dd":{"type":"date","format":"yyyy-MM-dd'T'HH:mm:ss.SSSZ","print_format":"yyyy-MM-dd'T'HH:mm:ss.SSSZ"},"e":{"type":"date","format":"E, dd MMM yyyy HH:mm:ss Z"},"f":{"type":"date","format":"8yyyy-MM-dd"},"f2":{"type":"date","format":"yyyy-MM-dd'T'HH:mm:ss.SSSZ"},"g":{"type":"date","format":"E, dd MMM yyyy HH:mm:ss Z","locale":"de_DE"},"h":{"type":"date","format":"yyyy-DDD"},"i":{"type":"date","locale":"fr_FR"},"n":{"type":"long"},"plain":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}}}}}
+end
+case review_doc_shapes
+existing_out {"_doc":{"properties":{"title":{"type":"text"}}}}
+doc_update {"_doc":{"properties":{"a":{"properties":{"b":{"properties":{"c":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}}}}}},"count":{"type":"long"},"day":{"type":"date"},"flag":{"type":"boolean"},"list":{"type":"long"},"msg":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}},"obj":{"properties":{"inner":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}},"n":{"type":"long"}}},"ratio":{"type":"float"},"when":{"type":"date","format":"yyyy/MM/dd HH:mm:ss||yyyy/MM/dd||epoch_millis","print_format":"yyyy/MM/dd HH:mm:ss"}}}}
+merged 1 {"_doc":{"properties":{"a":{"properties":{"b":{"properties":{"c":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}}}}}},"count":{"type":"long"},"day":{"type":"date"},"flag":{"type":"boolean"},"list":{"type":"long"},"msg":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}},"obj":{"properties":{"inner":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}},"n":{"type":"long"}}},"ratio":{"type":"float"},"title":{"type":"text"},"when":{"type":"date","format":"yyyy/MM/dd HH:mm:ss||yyyy/MM/dd||epoch_millis","print_format":"yyyy/MM/dd HH:mm:ss"}}}}
+doc_update none
+doc_update {"_doc":{"properties":{"deep":{"properties":{"er":{"properties":{"est":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}},"neg":{"type":"float"},"num":{"type":"long"}}}}}}}}
+merged 1 {"_doc":{"properties":{"a":{"properties":{"b":{"properties":{"c":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}}}}}},"count":{"type":"long"},"day":{"type":"date"},"deep":{"properties":{"er":{"properties":{"est":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}},"neg":{"type":"float"},"num":{"type":"long"}}}}},"flag":{"type":"boolean"},"list":{"type":"long"},"msg":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}},"obj":{"properties":{"inner":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}},"n":{"type":"long"}}},"ratio":{"type":"float"},"title":{"type":"text"},"when":{"type":"date","format":"yyyy/MM/dd HH:mm:ss||yyyy/MM/dd||epoch_millis","print_format":"yyyy/MM/dd HH:mm:ss"}}}}
+doc_update {"_doc":{"properties":{"obj":{"properties":{"more":{"type":"boolean"}}},"when2":{"type":"date"}}}}
+merged 1 {"_doc":{"properties":{"a":{"properties":{"b":{"properties":{"c":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}}}}}},"count":{"type":"long"},"day":{"type":"date"},"deep":{"properties":{"er":{"properties":{"est":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}},"neg":{"type":"float"},"num":{"type":"long"}}}}},"flag":{"type":"boolean"},"list":{"type":"long"},"msg":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}},"obj":{"properties":{"inner":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}},"more":{"type":"boolean"},"n":{"type":"long"}}},"ratio":{"type":"float"},"title":{"type":"text"},"when":{"type":"date","format":"yyyy/MM/dd HH:mm:ss||yyyy/MM/dd||epoch_millis","print_format":"yyyy/MM/dd HH:mm:ss"},"when2":{"type":"date"}}}}
+end
+case review_doc_shapes_templates
+existing_out {"_doc":{"dynamic_templates":[{"strings":{"match_mapping_type":"string","mapping":{"ignore_above":100,"type":"keyword"}}},{"longs":{"match":"*_l","mapping":{"type":"long"}}}],"numeric_detection":true,"properties":{"n":{"type":"nested","properties":{"k":{"type":"keyword"}}}}}}
+doc_update {"_doc":{"properties":{"n":{"type":"nested","properties":{"v":{"type":"keyword","ignore_above":100}}},"nd":{"type":"float"},"s":{"type":"keyword","ignore_above":100},"x_l":{"type":"long"}}}}
+merged 1 {"_doc":{"dynamic_templates":[{"strings":{"match_mapping_type":"string","mapping":{"ignore_above":100,"type":"keyword"}}},{"longs":{"match":"*_l","mapping":{"type":"long"}}}],"numeric_detection":true,"properties":{"n":{"type":"nested","properties":{"k":{"type":"keyword"},"v":{"type":"keyword","ignore_above":100}}},"nd":{"type":"float"},"s":{"type":"keyword","ignore_above":100},"x_l":{"type":"long"}}}}
+doc_update {"_doc":{"properties":{"o":{"properties":{"in_l":{"type":"long"}}},"s2":{"type":"keyword","ignore_above":100}}}}
+merged 1 {"_doc":{"dynamic_templates":[{"strings":{"match_mapping_type":"string","mapping":{"ignore_above":100,"type":"keyword"}}},{"longs":{"match":"*_l","mapping":{"type":"long"}}}],"numeric_detection":true,"properties":{"n":{"type":"nested","properties":{"k":{"type":"keyword"},"v":{"type":"keyword","ignore_above":100}}},"nd":{"type":"float"},"o":{"properties":{"in_l":{"type":"long"}}},"s":{"type":"keyword","ignore_above":100},"s2":{"type":"keyword","ignore_above":100},"x_l":{"type":"long"}}}}
+end
+case review_doc_shapes_strict_object
+existing_out {"_doc":{"dynamic":"false","properties":{"open":{"type":"object","dynamic":"true"}}}}
+doc_update {"_doc":{"dynamic":"false","properties":{"open":{"dynamic":"true","properties":{"kept":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}},"sub":{"properties":{"z":{"type":"long"}}}}}}}}
+merged 1 {"_doc":{"dynamic":"false","properties":{"open":{"dynamic":"true","properties":{"kept":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}},"sub":{"properties":{"z":{"type":"long"}}}}}}}}
+end

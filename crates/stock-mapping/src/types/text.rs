@@ -159,17 +159,20 @@ fn has_positions(values: &[Val]) -> bool {
 /// `build`'s checks: a position gap and phrases need positions.
 fn build(_: &IndexContext, name: &str, values: &[Val]) -> Result<()> {
     if values[POSITION_INCREMENT_GAP].int() != -1 && !has_positions(values) {
+        // ALLOC: error path; one message.
         return Err(Failure::illegal(format!(
             "Cannot set position_increment_gap on field [{name}] without positions enabled"
         )));
     }
     if values[INDEX_PHRASES].flag() {
         if !values[0].flag() {
+            // ALLOC: error path; one message.
             return Err(Failure::illegal(format!(
                 "Cannot set index_phrases on unindexed field [{name}]"
             )));
         }
         if !has_positions(values) {
+            // ALLOC: error path; one message.
             return Err(Failure::illegal(format!(
                 "Cannot set index_phrases on field [{name}] if positions are not enabled"
             )));
@@ -179,8 +182,12 @@ fn build(_: &IndexContext, name: &str, values: &[Val]) -> Result<()> {
 }
 
 /// The phrase field `index_phrases` adds.
-fn extra(values: &[Val]) -> usize {
-    usize::from(values[INDEX_PHRASES].flag())
+fn extra(values: &[Val]) -> &'static [&'static str] {
+    if values[INDEX_PHRASES].flag() {
+        &["._index_phrase"]
+    } else {
+        &[]
+    }
 }
 
 /// `text`.

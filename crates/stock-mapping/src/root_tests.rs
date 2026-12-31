@@ -1,3 +1,7 @@
+//! Tests of the root object and its options.
+//!
+//! Compiled only under `#[cfg(test)]` from the parent module.
+
 use oss_doc::mapping::json::{self, Json};
 
 use super::*;
@@ -114,5 +118,5 @@ fn a_merge_keeps_options_the_update_does_not_give() {
         written(&merged),
         r#"{"_doc":{"dynamic_date_formats":[],"dynamic_templates":[],"date_detection":false,"numeric_detection":true}}"#
     );
-    assert!(merged.mappers().is_empty());
+    assert!(merged.object.mappers.is_empty());
 }

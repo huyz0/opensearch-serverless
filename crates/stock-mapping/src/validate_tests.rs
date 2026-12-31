@@ -1,3 +1,7 @@
+//! Tests of the type name, `MappingLookup` and `DocumentMapper.validate` checks.
+//!
+//! Compiled only under `#[cfg(test)]` from the parent module.
+
 use oss_doc::mapping::json;
 
 use super::*;

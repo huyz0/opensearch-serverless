@@ -12,10 +12,12 @@ use crate::param::{Param, Val, explicit, parse_bool};
 use crate::types::none;
 use crate::write::Out;
 
-/// Every metadata field's name, sorted as `Mapping` keeps them.
+/// Every metadata field's name in a stock distribution (the mapper-extras
+/// module adds `_feature`), sorted as `Mapping` keeps them.
 pub(crate) const NAMES: &[&str] = &[
     "_data_stream_timestamp",
     "_doc_count",
+    "_feature",
     "_field_names",
     "_id",
     "_ignored",
@@ -31,6 +33,7 @@ pub(crate) const NAMES: &[&str] = &[
 fn parse_strings(_: &IndexContext, _: &str, n: &Json) -> Result<Val> {
     match n {
         Json::Arr(items) if !items.contains(&Json::Null) => {
+            // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
             Ok(Val::Strs(items.iter().map(node::text).collect()))
         }
         _ => Err(Failure::unsupported(
@@ -40,6 +43,7 @@ fn parse_strings(_: &IndexContext, _: &str, n: &Json) -> Result<Val> {
 }
 
 const fn strings(name: &'static str) -> Param {
+    // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
     Param::new(name, |_, _| Val::Strs(Vec::new()), parse_strings)
 }
 
@@ -102,6 +106,7 @@ fn write_timestamp(name: &str, v: &Val, out: &mut Out) {
 /// `Object.toString` of a `TimestampField`: class name and `hashCode`.
 fn timestamp_text(v: &Val) -> String {
     let hash = 31i32.wrapping_add(crate::java_hash::string_hash(v.str().unwrap_or_default()));
+    // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
     format!(
         "org.opensearch.cluster.metadata.DataStream$TimestampField@{:x}",
         hash.cast_unsigned()
@@ -171,6 +176,7 @@ impl Metadata {
         for field in &incoming.fields {
             let current = match merged.fields.iter().position(|f| f.simple == field.simple) {
                 Some(at) => merged.fields.remove(at),
+                // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
                 None => Field::parse(ctx, field.ty, "null", &field.simple, "", Vec::new())?,
             };
             merged.fields.push(current.merge(ctx, field)?);
@@ -181,6 +187,7 @@ impl Metadata {
     /// `MetadataFieldMapper.toXContent` of each, sorted by name: written
     /// only when some parameter is configured.
     pub(crate) fn write(&self, ctx: &IndexContext, out: &mut Out) {
+        // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
         let mut sorted: Vec<&Field> = self.fields.iter().collect();
         sorted.sort_by(|a, b| a.simple.cmp(&b.simple));
         for field in sorted {
@@ -220,6 +227,7 @@ fn parse_one(ctx: &IndexContext, name: &str, value: &Json) -> Result<Field> {
         ));
     };
     let Some(ty) = configurable(name) else {
+        // ALLOC: error path; one message.
         return Err(Failure::parsing(format!("{name} is not configurable")));
     };
     if node::get(members, "fields").is_some() || node::get(members, "copy_to").is_some() {
@@ -230,6 +238,7 @@ fn parse_one(ctx: &IndexContext, name: &str, value: &Json) -> Result<Field> {
     let mut members = members.clone();
     let type_name = match node::take(&mut members, "type") {
         Some(Json::Str(s)) => s,
+        // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
         None => "null".to_owned(),
         Some(_) => {
             return Err(Failure::unsupported(format_args!(

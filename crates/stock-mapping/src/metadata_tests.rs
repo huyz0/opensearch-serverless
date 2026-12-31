@@ -1,3 +1,7 @@
+//! Tests of metadata fields.
+//!
+//! Compiled only under `#[cfg(test)]` from the parent module.
+
 use oss_doc::mapping::json::{self, Json};
 
 use super::*;

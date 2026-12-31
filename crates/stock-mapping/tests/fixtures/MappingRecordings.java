@@ -13,6 +13,8 @@ import org.opensearch.cluster.metadata.IndexMetadata;
 import org.opensearch.cluster.metadata.MappingMetadata;
 import org.opensearch.common.compress.CompressedXContent;
 import org.opensearch.common.settings.Settings;
+import org.opensearch.core.common.bytes.BytesArray;
+import org.opensearch.core.xcontent.MediaTypeRegistry;
 import org.opensearch.core.xcontent.NamedXContentRegistry;
 import org.opensearch.env.Environment;
 import org.opensearch.index.IndexSettings;
@@ -64,6 +66,7 @@ public class MappingRecordings {
                     case "settings" -> settings = rest;
                     case "existing" -> existing = rest;
                     case "update", "update!" -> updates.add(rest);
+                    case "doc" -> updates.add("doc " + rest);
                     case "end" -> {
                         out.write("case " + name + "\n");
                         run(out, analysis, indices, settings, existing, updates);
@@ -116,7 +119,28 @@ public class MappingRecordings {
         if (mapperService.documentMapper() != null) {
             out.write("existing_out " + mapperService.documentMapper().mappingSource().string() + "\n");
         }
-        for (String update : updates) {
+        for (String line : updates) {
+            String update = line;
+            if (line.startsWith("doc ")) {
+                // What a data node sends after indexing the document: the
+                // dynamic mapping update, as MappingUpdatedAction writes it.
+                DocumentMapper mapper = mapperService.documentMapperWithAutoCreate().getDocumentMapper();
+                ParsedDocument doc;
+                try {
+                    doc = mapper.parse(
+                        new SourceToParse("idx", "1", new BytesArray(line.substring(4)), MediaTypeRegistry.JSON)
+                    );
+                } catch (Exception e) {
+                    out.write("doc_error " + describe(e) + "\n");
+                    continue;
+                }
+                if (doc.dynamicMappingsUpdate() == null) {
+                    out.write("doc_update none\n");
+                    continue;
+                }
+                update = doc.dynamicMappingsUpdate().toString();
+                out.write("doc_update " + update + "\n");
+            }
             CompressedXContent source = new CompressedXContent(update);
             try {
                 DocumentMapper existingMapper = mapperService.documentMapper();

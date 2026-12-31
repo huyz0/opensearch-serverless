@@ -2,8 +2,10 @@
 //!
 //! A `format` or `print_format` is checked as `DateFormatter.forPattern`
 //! would read it only as far as this port knows the formats: every built-in
-//! name, and the `java.time` patterns `oss-doc` reads. Anything else is
-//! refused as unsupported, since Java may well accept it.
+//! name, and the `java.time` patterns `oss-doc` reads. The port only stores
+//! and compares formats and locales, so one Java already took for the index
+//! is carried as given; anything else is refused as unsupported, since Java
+//! may well accept it.
 
 use oss_doc::mapping::Pattern;
 use oss_doc::mapping::json::Json;
@@ -189,19 +191,22 @@ pub(crate) fn known_format(format: &str) -> bool {
             .all(|part| NAMED.contains(&part) || Pattern::parse(part).is_some())
 }
 
-fn check_format(v: &Val, what: &str) -> Result<()> {
+fn check_format(ctx: &IndexContext, v: &Val, what: &str) -> Result<()> {
     match v.str() {
-        Some(f) if !known_format(f) => {
+        Some(f) if !known_format(f) && !ctx.trusts(f) => {
             Err(Failure::unsupported(format_args!("the date {what} [{f}]")))
         }
         _ => Ok(()),
     }
 }
 
-/// `LocaleUtils.parse`, for the root locale only (`""` or `root`).
-fn parse_locale(_: &IndexContext, _: &str, n: &Json) -> Result<Val> {
+/// `LocaleUtils.parse`: the root locale (`""` or `root`), or one Java
+/// already took for the index, which it writes back as read.
+fn parse_locale(ctx: &IndexContext, _: &str, n: &Json) -> Result<Val> {
     match crate::node::text(n).as_str() {
+        // ALLOC: none; an empty string does not allocate.
         "" | "root" | "ROOT" => Ok(Val::Str(Some(String::new()))),
+        other if ctx.trusts(other) => Ok(Val::Str(Some(other.to_owned()))),
         other => Err(Failure::unsupported(format_args!(
             "the date locale [{other}]"
         ))),
@@ -227,6 +232,7 @@ const PARAMS: &[Param] = &[
         parse_str,
     )
     .nullable(),
+    // ALLOC: none; an empty string does not allocate.
     Param::new("locale", |_, _| Val::Str(Some(String::new())), parse_locale),
     NULL_STRING,
     IGNORE_MALFORMED,
@@ -235,9 +241,9 @@ const PARAMS: &[Param] = &[
 ];
 
 /// `buildFormatter`: the formats must parse.
-fn build(_: &IndexContext, _: &str, values: &[Val]) -> Result<()> {
-    check_format(&values[FORMAT], "format")?;
-    check_format(&values[PRINT_FORMAT], "print_format")
+fn build(ctx: &IndexContext, _: &str, values: &[Val]) -> Result<()> {
+    check_format(ctx, &values[FORMAT], "format")?;
+    check_format(ctx, &values[PRINT_FORMAT], "print_format")
 }
 
 /// `date`.
@@ -270,6 +276,13 @@ mod tests {
         assert!(!known_format("yyyy-MM-dd||"));
         assert!(!known_format(""));
         assert!(!known_format("EEE, dd MMM yyyy"));
-        assert!(check_format(&Val::Str(None), "print_format").is_ok());
+        let mut ctx = IndexContext::from_settings("i", []).unwrap();
+        assert!(check_format(&ctx, &Val::Str(None), "print_format").is_ok());
+        let custom = Val::Str(Some("EEE, dd MMM yyyy".into()));
+        assert!(check_format(&ctx, &custom, "format").is_err());
+        ctx.trust_strings_of(
+            &oss_doc::mapping::json::parse(br#"{"a":{"format":"EEE, dd MMM yyyy"}}"#).unwrap(),
+        );
+        assert!(check_format(&ctx, &custom, "format").is_ok());
     }
 }

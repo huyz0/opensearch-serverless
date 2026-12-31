@@ -42,6 +42,6 @@ pub(crate) fn leaf(name: &str) -> Result<&'static TypeDef> {
 }
 
 /// No fields beside the field itself.
-pub(crate) fn none(_: &[crate::param::Val]) -> usize {
-    0
+pub(crate) fn none(_: &[crate::param::Val]) -> &'static [&'static str] {
+    &[]
 }

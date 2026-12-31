@@ -28,9 +28,17 @@ fn parse_similarity(ctx: &IndexContext, name: &str, n: &Json) -> Result<Val> {
         Json::Null => Ok(Val::Str(None)),
         other => {
             let s = crate::node::text(other);
+            if s == "classic" {
+                // `SimilarityService.getSimilarity` of the retired default.
+                return Err(Failure::illegal(
+                    "The [classic] similarity may not be used anymore. Please use the [BM25] \
+                     similarity or build a custom [scripted] similarity instead.",
+                ));
+            }
             if ctx.has_similarity(&s) {
                 Ok(Val::Str(Some(s)))
             } else {
+                // ALLOC: error path; one message.
                 Err(Failure::parsing(format!(
                     "Unknown Similarity type [{s}] for field [{name}]"
                 )))
@@ -45,6 +53,7 @@ pub(crate) const SIMILARITY: Param =
 
 /// `multi_value`: `auto` (absent), `true` (a list) or `false` (a scalar).
 fn parse_multi_value(_: &IndexContext, _: &str, n: &Json) -> Result<Val> {
+    // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
     Ok(Val::Str(Some(crate::node::boolean(n)?.to_string())))
 }
 
@@ -58,6 +67,7 @@ pub(crate) const MULTI_VALUE: Param = {
         None => current.clone(),
         Some(_) => incoming.clone(),
     });
+    // ALLOC: error path; a conflict message.
     p.conflict = Some(|v| v.str().unwrap_or("auto").to_owned());
     p.write = Some(|name, v, out| {
         out.key(name);
@@ -109,6 +119,7 @@ fn build(ctx: &IndexContext, name: &str, values: &[Val]) -> Result<()> {
     if normalizer == "default" || ctx.has_normalizer(normalizer) {
         return Ok(());
     }
+    // ALLOC: error path; one message.
     Err(Failure::parsing(format!(
         "normalizer [{normalizer}] not found for field [{name}]"
     )))

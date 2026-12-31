@@ -15,9 +15,18 @@ pub(crate) fn text(node: &Json) -> String {
     node.java_string()
 }
 
+/// `node.toString()` where Java has no null check: a `null` would throw a
+/// `NullPointerException` the port does not imitate, so it is refused.
+pub(crate) fn string(node: &Json, what: &str) -> Result<String> {
+    match node {
+        Json::Null => Err(Failure::unsupported(format_args!("a null [{what}]"))),
+        other => Ok(text(other)),
+    }
+}
+
 /// `Booleans.parseBoolean(node.toString())`: only `true` and `false`.
 pub(crate) fn boolean(node: &Json) -> Result<bool> {
-    let s = text(node);
+    let s = string(node, "boolean")?;
     match s.as_str() {
         "true" => Ok(true),
         "false" => Ok(false),
@@ -31,6 +40,9 @@ pub(crate) fn boolean(node: &Json) -> Result<bool> {
 /// `nodeBooleanValue(node, name)`: a refusal names the parameter.
 pub(crate) fn boolean_named(node: &Json, name: &str) -> Result<bool> {
     boolean(node).map_err(|e| {
+        if e.kind == Kind::Unsupported {
+            return e;
+        }
         // ALLOC: error path; one message.
         e.wrapped(
             Kind::IllegalArgument,
@@ -234,6 +246,7 @@ pub(crate) fn class_full_name(node: &Json) -> String {
         "BigInteger" => "java.math",
         _ => "java.lang",
     };
+    // ALLOC: error path; one class name.
     format!("{package}.{simple}")
 }
 

@@ -38,6 +38,19 @@ impl Kind {
             Self::Unsupported => "OpenSearchException",
         }
     }
+
+    /// The Java class's full name, as an answer over the wire names it.
+    pub fn java_class(self) -> &'static str {
+        match self {
+            Self::MapperParsing => "org.opensearch.index.mapper.MapperParsingException",
+            Self::IllegalArgument => "java.lang.IllegalArgumentException",
+            Self::Mapper => "org.opensearch.index.mapper.MapperException",
+            Self::OpenSearchParse => "org.opensearch.OpenSearchParseException",
+            Self::InvalidTypeName => "org.opensearch.indices.InvalidTypeNameException",
+            Self::NumberFormat => "java.lang.NumberFormatException",
+            Self::Unsupported => "org.opensearch.OpenSearchException",
+        }
+    }
 }
 
 /// A failed parse, merge or validation, with Java's message.
@@ -93,20 +106,9 @@ impl Failure {
         Self {
             kind,
             message: message.into(),
+            // ALLOC: error path; one cause.
             cause: Some(Box::new(self)),
         }
-    }
-
-    /// `MapperService.internalMerge`'s wrap of a parse failure: a
-    /// `MapperParsingException` "Failed to parse mapping \[type\]: message".
-    /// A refusal stays as it is.
-    pub fn failed_to_parse(self, type_name: &str) -> Self {
-        if self.kind == Kind::Unsupported {
-            return self;
-        }
-        // ALLOC: error path; one message.
-        let message = format!("Failed to parse mapping [{type_name}]: {}", self.message);
-        self.wrapped(Kind::MapperParsing, message)
     }
 }
 
@@ -123,20 +125,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_parse_failure_is_wrapped_and_a_refusal_is_not() {
-        let wrapped = Failure::illegal("bad").failed_to_parse("_doc");
-        assert_eq!(wrapped.kind, Kind::MapperParsing);
-        assert_eq!(wrapped.message, "Failed to parse mapping [_doc]: bad");
-        assert_eq!(
-            wrapped.cause.as_deref().map(|c| c.kind),
-            Some(Kind::IllegalArgument)
-        );
-        let refused = Failure::unsupported("type [geo_point]").failed_to_parse("_doc");
+    fn a_refusal_names_what_is_not_served() {
+        let refused = Failure::unsupported("type [geo_point]");
         assert_eq!(refused.kind, Kind::Unsupported);
-        assert!(refused.cause.is_none());
         assert_eq!(
             refused.to_string(),
             "OpenSearchException: the Rust cluster manager does not merge mappings with type [geo_point] yet"
+        );
+        let wrapped = Failure::illegal("inner").wrapped(Kind::MapperParsing, "outer");
+        assert_eq!(
+            wrapped.cause.as_deref().map(|c| c.kind),
+            Some(Kind::IllegalArgument)
         );
     }
 
@@ -152,9 +151,12 @@ mod tests {
             Kind::Unsupported,
         ]
         .iter()
-        .map(|k| k.java_name())
+        .map(|k| (k.java_name(), k.java_class()))
         .collect();
         assert_eq!(names.len(), 7);
-        assert!(names.iter().all(|n| n.ends_with("Exception")));
+        for (simple, full) in names {
+            assert!(simple.ends_with("Exception"), "{simple}");
+            assert!(full.ends_with(&format!(".{simple}")), "{full}");
+        }
     }
 }

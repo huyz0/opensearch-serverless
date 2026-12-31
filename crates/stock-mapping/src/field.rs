@@ -36,9 +36,10 @@ pub(crate) struct TypeDef {
     pub order: Option<&'static [Slot]>,
     /// The checks its `build` makes, given its full name and values.
     pub build: Option<BuildCheck>,
-    /// The field mappers it adds beside itself (a text field's prefix and
-    /// phrase fields), which the total-fields limit counts.
-    pub extra_fields: fn(&[Val]) -> usize,
+    /// The field mappers it adds beside itself (a text field's phrase
+    /// field), by the suffix of their full names; `MappingLookup` holds
+    /// them as fields.
+    pub extra_fields: fn(&[Val]) -> &'static [&'static str],
 }
 
 /// A leaf field.
@@ -79,6 +80,7 @@ const DEPRECATED_PARAMS: &[&str] = &[
 /// Joins a parent path and a name as `ContentPath.pathAsText` does.
 pub(crate) fn join(path: &str, name: &str) -> String {
     if path.is_empty() {
+        // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
         name.to_owned()
     } else {
         format!("{path}.{name}")
@@ -86,7 +88,7 @@ pub(crate) fn join(path: &str, name: &str) -> String {
 }
 
 impl Field {
-    /// `TypeParser.parse` then `build`: reads the field `simple` of type
+    /// `TypeParser.parse`: reads the field `simple` of type
     /// `ty` under `path` from its members (without `type`).
     pub(crate) fn parse(
         ctx: &IndexContext,
@@ -96,9 +98,11 @@ impl Field {
         path: &str,
         mut members: Members,
     ) -> Result<Self> {
+        // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
         let mut given: Vec<Option<Val>> = vec![None; ty.params.len()];
         let full = join(path, simple);
         let mut multi = Vec::new();
+        // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
         let mut copy_to = Vec::new();
         for (key, value) in members.drain(..) {
             if key == "fields" {
@@ -109,8 +113,12 @@ impl Field {
             }
             if key == "copy_to" {
                 copy_to = match &value {
-                    Json::Arr(items) => items.iter().map(node::text).collect(),
-                    other => vec![node::text(other)],
+                    Json::Arr(items) => items
+                        .iter()
+                        .map(|i| node::string(i, "copy_to"))
+                        .collect::<Result<_>>()?,
+                    // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
+                    other => vec![node::string(other, "copy_to")?],
                 };
                 continue;
             }
@@ -118,12 +126,14 @@ impl Field {
                 if DEPRECATED_PARAMS.contains(&key.as_str()) {
                     continue;
                 }
+                // ALLOC: error path; one message.
                 return Err(Failure::parsing(format!(
                     "unknown parameter [{key}] on mapper [{simple}] of type [{type_name}]"
                 )));
             };
             let param = &ty.params[at];
             if value == Json::Null && !param.accepts_null {
+                // ALLOC: error path; one message.
                 return Err(Failure::parsing(format!(
                     "[{key}] on mapper [{simple}] of type [{type_name}] must not have a [null] value"
                 )));
@@ -132,16 +142,25 @@ impl Field {
         }
         let values = resolve(ctx, ty, given);
         validate(ctx, ty, &values)?;
-        let field = Self {
+        Ok(Self {
+            // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
             simple: simple.to_owned(),
             full,
             ty,
             values,
             multi,
             copy_to,
-        };
-        field.build_check(ctx)?;
-        Ok(field)
+        })
+    }
+
+    /// `Builder.build`'s checks, which Java makes once the whole root is
+    /// parsed: the field's own, then its multi-fields'.
+    pub(crate) fn build(&self, ctx: &IndexContext) -> Result<()> {
+        self.build_check(ctx)?;
+        for sub in &self.multi {
+            sub.build(ctx)?;
+        }
+        Ok(())
     }
 
     fn build_check(&self, ctx: &IndexContext) -> Result<()> {
@@ -156,12 +175,14 @@ impl Field {
     /// `copy_to` taken from `incoming`.
     pub(crate) fn merge(&self, ctx: &IndexContext, incoming: &Field) -> Result<Field> {
         if !std::ptr::eq(self.ty, incoming.ty) {
+            // ALLOC: error path; one message.
             return Err(Failure::illegal(format!(
                 "mapper [{}] cannot be changed from type [{}] to [{}]",
                 self.full, self.ty.name, incoming.ty.name
             )));
         }
         let mut values = self.values.clone();
+        // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
         let mut conflicts = Vec::new();
         for (at, param) in self.ty.params.iter().enumerate() {
             let current = &self.values[at];
@@ -173,6 +194,7 @@ impl Field {
             if param.may_merge(current, &merged) {
                 values[at] = merged;
             } else {
+                // ALLOC: error path; one message.
                 conflicts.push(format!(
                     "Cannot update parameter [{}] from [{}] to [{}]",
                     param.name,
@@ -191,6 +213,7 @@ impl Field {
         }
         validate(ctx, self.ty, &values)?;
         if !conflicts.is_empty() {
+            // ALLOC: error path; one message.
             return Err(Failure::illegal(format!(
                 "Mapper for [{}] conflicts with existing mapper:\n\t{}",
                 self.full,
@@ -240,6 +263,7 @@ impl Field {
         if self.multi.is_empty() {
             return;
         }
+        // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
         let mut sorted: Vec<&Field> = self.multi.iter().collect();
         sorted.sort_by(|a, b| java_cmp(&a.full, &b.full));
         out.key("fields");
@@ -271,6 +295,7 @@ impl Field {
 
 /// Each parameter's value: given, or its default over the values before it.
 fn resolve(ctx: &IndexContext, ty: &TypeDef, given: Vec<Option<Val>>) -> Vec<Val> {
+    // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
     let mut values: Vec<Val> = Vec::with_capacity(given.len());
     for (param, v) in ty.params.iter().zip(given) {
         let v = match v {
@@ -308,9 +333,11 @@ fn parse_multi_fields(
     node: &Json,
 ) -> Result<Vec<Field>> {
     let entries = match node {
+        // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
         Json::Arr(items) if items.is_empty() => return Ok(Vec::new()),
         Json::Obj(entries) => entries,
         other => {
+            // ALLOC: error path; one message.
             return Err(Failure::parsing(format!(
                 "expected map for property [fields] on field [{}] or [fields] but got a class {}",
                 node::text(other),
@@ -318,26 +345,31 @@ fn parse_multi_fields(
             )));
         }
     };
+    // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
     let mut fields = Vec::with_capacity(entries.len());
     for (sub, value) in entries {
         if sub.contains('.') {
+            // ALLOC: error path; one message.
             return Err(Failure::parsing(format!(
                 "Field name [{sub}] which is a multi field of [{name}] cannot contain '.'"
             )));
         }
         let Json::Obj(members) = value else {
+            // ALLOC: error path; one message.
             return Err(Failure::parsing(format!(
                 "illegal field [{sub}], only fields can be specified inside fields"
             )));
         };
         let mut members = members.clone();
-        let Some(type_node) = node::take(&mut members, "type") else {
+        let Some(type_node) = node::take(&mut members, "type").filter(|t| *t != Json::Null) else {
+            // ALLOC: error path; one message.
             return Err(Failure::parsing(format!(
                 "no type specified for property [{sub}]"
             )));
         };
         let type_name = node::text(&type_node);
         if matches!(type_name.as_str(), "object" | "nested" | "alias") {
+            // ALLOC: error path; one message.
             return Err(Failure::parsing(format!(
                 "Type [{type_name}] cannot be used in multi field"
             )));

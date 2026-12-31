@@ -1,3 +1,7 @@
+//! Tests of mapping parse, merge and source.
+//!
+//! Compiled only under `#[cfg(test)]` from the parent module.
+
 use oss_doc::mapping::json;
 
 use super::*;

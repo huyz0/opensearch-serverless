@@ -3,6 +3,8 @@
 //! `MAPPING_UPDATE`; and `Mapping.toXContent`, the bytes the cluster
 //! state carries.
 
+use std::borrow::Cow;
+
 use oss_doc::mapping::json::Json;
 
 use crate::ctx::IndexContext;
@@ -59,11 +61,16 @@ impl Mapping {
         let meta = match node::take(&mut members, "_meta") {
             None | Some(Json::Null) => None,
             Some(Json::Obj(mut entries)) => {
-                java_hash::order(&mut entries, java_hash::Built::Copy);
+                java_hash::order(&mut entries, java_hash::Built::Copy)?;
                 Some(entries)
             }
             Some(_) => return Err(Failure::unsupported("a [_meta] that is not an object")),
         };
+        if let Some((key, _)) = members.iter().find(|(k, _)| k.starts_with('_')) {
+            return Err(Failure::unsupported(format_args!(
+                "the root parameter [{key}], which a plugin's metadata field may own"
+            )));
+        }
         node::check_no_remaining(
             &members,
             "Root mapping definition has unsupported parameters: ",
@@ -82,7 +89,6 @@ impl Mapping {
     /// `MAPPING_UPDATE`, and the names `MappingLookup` refuses; `settle`
     /// finishes what `MapperService.internalMerge` does.
     pub(crate) fn merge(&self, ctx: &IndexContext, incoming: &Mapping) -> Result<Mapping> {
-        validate::type_name(&incoming.root.object.simple)?;
         let merged = Mapping {
             root: self.root.merge(ctx, &incoming.root)?,
             metadata: self.metadata.merge(ctx, &incoming.metadata)?,
@@ -107,10 +113,10 @@ impl Mapping {
 
     /// `DocumentMapper.mappingSource()`: `{"<type>":{...}}` as JSON, as
     /// written when settled.
-    pub(crate) fn source(&self, ctx: &IndexContext) -> String {
+    pub(crate) fn source(&self, ctx: &IndexContext) -> Cow<'_, str> {
         match &self.written {
-            Some(text) => text.clone(),
-            None => self.render(ctx),
+            Some(text) => Cow::Borrowed(text),
+            None => Cow::Owned(self.render(ctx)),
         }
     }
 
@@ -142,6 +148,7 @@ fn extract(
     root: &Members,
 ) -> Result<(String, Members)> {
     let Some((first, value)) = root.first() else {
+        // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
         return Ok((type_name.to_owned(), Vec::new()));
     };
     let resolved = match existing_type {
@@ -149,10 +156,12 @@ fn extract(
         _ => type_name,
     };
     if first != type_name && first != resolved {
+        // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
         return Ok((type_name.to_owned(), root.clone()));
     }
     match value {
         Json::Obj(members) => Ok((first.clone(), members.clone())),
+        // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
         Json::Null => Ok((first.clone(), Vec::new())),
         _ => Err(Failure::unsupported(format_args!(
             "a mapping [{first}] that is not an object"

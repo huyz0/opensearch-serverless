@@ -16,6 +16,7 @@ pub(crate) const IGNORE_MALFORMED: Param = explicit("ignore_malformed", |c, _| {
 fn parse_bool_or_null(_: &IndexContext, _: &str, n: &Json) -> Result<Val> {
     Ok(Val::Number(match n {
         Json::Null => None,
+        // ALLOC: one boolean's text.
         other => Some(crate::node::boolean(other)?.to_string()),
     }))
 }

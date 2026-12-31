@@ -1,9 +1,18 @@
+//! Tests of the put mapping request over index metadata.
+//!
+//! Compiled only under `#[cfg(test)]` from the parent module.
+
 use oss_stock_cluster_state::Settings;
 use oss_stock_cluster_state::metadata::parts::SplitShardsMetadata;
 
 use super::*;
 
-fn index(name: &str, settings: &[(&str, SettingValue)], mapping: Option<&str>) -> IndexMetadata {
+/// Index metadata as Java's cluster state holds it, with `mapping` stored.
+pub(crate) fn index(
+    name: &str,
+    settings: &[(&str, SettingValue)],
+    mapping: Option<&str>,
+) -> IndexMetadata {
     let mut s = Map::new();
     for (k, v) in settings {
         s.insert((*k).to_owned(), v.clone());
@@ -41,7 +50,8 @@ fn index(name: &str, settings: &[(&str, SettingValue)], mapping: Option<&str>) -
     }
 }
 
-fn source_of(applied: &Applied) -> String {
+/// The mapping text `applied` publishes, its checksum checked.
+pub(crate) fn source_of(applied: &Applied) -> String {
     let m = applied.index.mappings.get("_doc").unwrap();
     let bytes = oss_transport::frame::inflate_bounded(&m.source.bytes, 1 << 20).unwrap();
     assert_eq!(m.source.crc32, crc32fast::hash(&bytes).cast_signed());
@@ -163,13 +173,11 @@ fn settings_lists_reach_the_context() {
     let sorted = index(
         "s",
         &[("index.sort.field", SettingValue::List(vec!["n.x".into()]))],
-        Some(
-            r#"{"_doc":{"properties":{"n":{"type":"nested","properties":{"x":{"type":"long"}}}}}}"#,
-        ),
+        None,
     );
     let err = put_mapping(
         &[&sorted],
-        br#"{"properties":{"z":{"type":"long"}}}"#,
+        br#"{"properties":{"n":{"type":"nested","properties":{"x":{"type":"long"}}}}}"#,
         LIMIT,
     )
     .unwrap_err();
@@ -189,10 +197,25 @@ fn a_bad_existing_mapping_or_source_is_named() {
     );
     let err = put_mapping(&[&broken], b"{}", LIMIT).unwrap_err();
     assert_eq!(
-        err.to_string(),
-        "MapperParsingException: Failed to parse mapping [_doc]: unknown parameter [bogus] on mapper [x] of type [long]"
+        err.message,
+        "the Rust cluster manager does not merge mappings with an index mapping it cannot recover as Java does \
+         ([b]: MapperParsingException: unknown parameter [bogus] on mapper [x] of type [long]) yet"
     );
-    assert_eq!(err.cause.unwrap().kind, Kind::MapperParsing);
+    assert_eq!(err.kind, Kind::Unsupported);
+    let not_json = MappingMetadata {
+        type_name: "_doc".into(),
+        source: CompressedXContent {
+            crc32: 0,
+            bytes: oss_transport::frame::deflate(b"{"),
+        },
+        routing_required: false,
+    };
+    let mut garbled = index("g", &[], None);
+    garbled.mappings = single(not_json);
+    assert_eq!(
+        put_mapping(&[&garbled], b"{}", LIMIT).unwrap_err().kind,
+        Kind::Unsupported
+    );
     let refused = index(
         "r",
         &[],
@@ -211,6 +234,20 @@ fn a_bad_existing_mapping_or_source_is_named() {
         put_mapping(&[&a], b"{}", 3).unwrap_err().kind,
         Kind::Unsupported
     );
+    assert_eq!(
+        put_mapping(&[&a], b"{\"_doc\":{}}", 3).unwrap_err().kind,
+        Kind::Unsupported
+    );
+    let deep = format!("{}{}", "[".repeat(65), "]".repeat(65));
+    assert_eq!(
+        put_mapping(&[&a], deep.as_bytes(), LIMIT).unwrap_err().kind,
+        Kind::Unsupported
+    );
+    let in_strings = format!(
+        "{{\"_doc\":{{\"_meta\":{{\"s\":\"{}\\\"\"}}}}}}",
+        "[".repeat(70)
+    );
+    assert!(put_mapping(&[&a], in_strings.as_bytes(), LIMIT).is_ok());
     let refused_settings = index(
         "d",
         &[(
@@ -224,5 +261,38 @@ fn a_bad_existing_mapping_or_source_is_named() {
             .unwrap_err()
             .kind,
         Kind::Unsupported
+    );
+}
+
+#[test]
+fn wide_mappings_merge_in_linear_time() {
+    // A quadratic parse or merge (a name search per child) takes about a
+    // minute here; the linear one about two seconds, in a debug build.
+    let n = 60_000;
+    let props: Vec<String> = (0..n)
+        .map(|i| format!(r#""f{i}":{{"type":"long"}}"#))
+        .collect();
+    let existing = format!(r#"{{"_doc":{{"properties":{{{}}}}}}}"#, props.join(","));
+    let wide = index(
+        "w",
+        &[(
+            "index.mapping.total_fields.limit",
+            SettingValue::String("100000".into()),
+        )],
+        Some(&existing),
+    );
+    let update = format!(
+        r#"{{"properties":{{{},"new":{{"type":"keyword"}}}}}}"#,
+        props.join(",")
+    );
+    let started = std::time::Instant::now();
+    let applied = put_mapping(&[&wide], update.as_bytes(), 8 << 20)
+        .unwrap()
+        .unwrap();
+    assert!(applied[0].changed);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "{:?}",
+        started.elapsed()
     );
 }

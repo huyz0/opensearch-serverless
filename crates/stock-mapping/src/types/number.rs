@@ -49,12 +49,14 @@ fn parse_number(kind: Kind, n: &Json) -> Result<String> {
     if let Some((min, max, what)) = kind.bounds() {
         let d = to_double(n)?;
         if d < min || d > max {
+            // ALLOC: error path; one message.
             return Err(Failure::illegal(format!(
                 "Value [{}] is out of range for {what}",
                 shown(n)
             )));
         }
         if d % 1.0 != 0.0 {
+            // ALLOC: error path; one message.
             return Err(Failure::illegal(format!(
                 "Value [{}] has a decimal part",
                 shown(n)
@@ -62,6 +64,7 @@ fn parse_number(kind: Kind, n: &Json) -> Result<String> {
         }
         #[allow(clippy::cast_possible_truncation)]
         let v = d as i64;
+        // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
         return Ok(v.to_string());
     }
     match kind {
@@ -69,6 +72,7 @@ fn parse_number(kind: Kind, n: &Json) -> Result<String> {
         Kind::Double => {
             let d = to_double(n)?;
             if !d.is_finite() {
+                // ALLOC: error path; one message.
                 return Err(Failure::illegal(format!(
                     "[double] supports only finite values, but got [{}]",
                     java_double(d)
@@ -86,6 +90,7 @@ fn parse_number(kind: Kind, n: &Json) -> Result<String> {
             };
             let finite = f.is_finite() && (kind != Kind::HalfFloat || f.abs() < 65520.0);
             if !finite {
+                // ALLOC: error path; one message.
                 return Err(Failure::illegal(format!(
                     "[{name}] supports only finite values, but got [{}]",
                     java_float(f)
@@ -100,6 +105,7 @@ fn parse_number(kind: Kind, n: &Json) -> Result<String> {
 /// decimal or a number past `long` is refused as unsupported.
 fn parse_long(kind: Kind, n: &Json) -> Result<String> {
     let text = match n {
+        // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
         Json::Num(t) if is_integral(t) => t.trim_start_matches('+').to_owned(),
         Json::Str(s)
             if !s.is_empty()

@@ -1,25 +1,42 @@
 //! Every case Java recorded (`tests/fixtures/recorded.txt`, from
-//! `cases.txt` by `MappingRecordings.java`): the existing mapping as Java
-//! recovers and writes it, then each update's merged bytes, whether they
-//! changed, or Java's exception class and message. An `update!` is one this
-//! port refuses as unsupported.
+//! `cases.txt` by `MappingRecordings.java`), replayed through
+//! [`put_mapping`] as the leader runs it: the index's stored mapping
+//! recovered (checked against Java's), then each update over the index
+//! metadata the one before published, its merged bytes, whether they
+//! changed, or Java's exception class and message. An `update!` is one
+//! this port refuses as unsupported; a `doc` is a document a data node
+//! indexed, replayed as the dynamic update Java derived from it.
+//!
+//! Compiled only under `#[cfg(test)]` from the crate root.
 
 use oss_doc::mapping::json::{self, Json};
+use oss_stock_cluster_state::SettingValue;
+use oss_stock_cluster_state::metadata::index::IndexMetadata;
 
-use crate::ctx::IndexContext;
 use crate::error::{Failure, Kind};
-use crate::mapping::{Mapping, SINGLE_MAPPING_NAME, Source};
+use crate::service::tests::{index, source_of};
+use crate::service::{context_of, put_mapping, recover};
 
 const CASES: &str = include_str!("../tests/fixtures/cases.txt");
 const RECORDED: &str = include_str!("../tests/fixtures/recorded.txt");
+
+/// The bound the replay runs with.
+const LIMIT: usize = 1 << 20;
+
+/// One step of a case.
+enum Step {
+    /// An update, and whether the port refuses it.
+    Update(String, bool),
+    /// A document; its update is recorded.
+    Doc,
+}
 
 #[derive(Default)]
 struct Case {
     name: String,
     settings: String,
     existing: Option<String>,
-    /// Each update, and whether the port refuses it.
-    updates: Vec<(String, bool)>,
+    steps: Vec<Step>,
 }
 
 fn cases() -> Vec<Case> {
@@ -40,8 +57,9 @@ fn cases() -> Vec<Case> {
             }
             "settings" => case.settings = rest.to_owned(),
             "existing" => case.existing = Some(rest.to_owned()),
-            "update" => case.updates.push((rest.to_owned(), false)),
-            "update!" => case.updates.push((rest.to_owned(), true)),
+            "update" => case.steps.push(Step::Update(rest.to_owned(), false)),
+            "update!" => case.steps.push(Step::Update(rest.to_owned(), true)),
+            "doc" => case.steps.push(Step::Doc),
             "end" => out.push(std::mem::take(&mut case)),
             other => panic!("unknown line {other}"),
         }
@@ -64,7 +82,7 @@ fn recorded() -> Vec<(String, Vec<String>)> {
 
 /// Flat settings from a JSON object: nested keys joined by dots, a list
 /// as its items under the one key.
-fn flat(prefix: &str, v: &Json, out: &mut Vec<(String, String)>) {
+fn flat(prefix: &str, v: &Json, out: &mut Vec<(String, SettingValue)>) {
     match v {
         Json::Obj(members) => {
             for (k, child) in members {
@@ -77,18 +95,19 @@ fn flat(prefix: &str, v: &Json, out: &mut Vec<(String, String)>) {
             }
         }
         Json::Arr(items) => {
-            for item in items {
-                flat(prefix, item, out);
-            }
+            let items = items.iter().map(Json::java_string).collect();
+            out.push((prefix.to_owned(), SettingValue::List(items)));
         }
-        other => out.push((prefix.to_owned(), other.java_string())),
+        other => out.push((prefix.to_owned(), SettingValue::String(other.java_string()))),
     }
 }
 
-fn context(settings: &str) -> IndexContext {
+fn metadata(settings: &str, mapping: Option<&str>) -> IndexMetadata {
     let mut pairs = Vec::new();
     flat("", &json::parse(settings.as_bytes()).unwrap(), &mut pairs);
-    IndexContext::from_settings("idx", pairs.iter().map(|(k, v)| (k.as_str(), v.as_str()))).unwrap()
+    let pairs: Vec<(&str, SettingValue)> =
+        pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+    index("idx", &pairs, mapping)
 }
 
 /// `describe(e)` in the recorder: the class and the escaped message.
@@ -101,32 +120,25 @@ fn describe(f: &Failure) -> String {
     format!("{} {message}", f.kind.java_name())
 }
 
-fn source(text: &str) -> Json {
-    json::parse(text.as_bytes()).unwrap()
+/// The mapping `index` holds, as Java recovers and writes it.
+fn recovered(index: &IndexMetadata) -> Result<String, Failure> {
+    let (type_name, stored) = index.mappings.iter().next().unwrap();
+    let mut ctx = context_of(index)?;
+    let r = recover(&mut ctx, type_name, stored, LIMIT)?;
+    Ok(r.mapping.source(&ctx).into_owned())
 }
 
-/// One update over `existing`, as the put mapping task runs it.
-fn apply(
-    ctx: &IndexContext,
-    existing: Option<&Mapping>,
-    update: &str,
-) -> Result<(Mapping, bool), Failure> {
-    let existing_type = existing.map(|m| m.type_name().to_owned());
-    let parsed = Mapping::parse(
-        ctx,
-        SINGLE_MAPPING_NAME,
-        existing_type.as_deref(),
-        &source(update),
-        Source::Update,
-    )?;
-    match existing {
-        Some(e) => {
-            e.merge(ctx, &parsed)?;
-            let merged = e.merge(ctx, &parsed)?.settle(ctx, Source::Update)?;
-            let changed = merged.source(ctx) != e.source(ctx);
-            Ok((merged, changed))
+/// One update over `current`: the line Java would record, and the index
+/// metadata after it.
+fn apply(current: &IndexMetadata, update: &str) -> Result<(String, IndexMetadata), Failure> {
+    match put_mapping(&[current], update.as_bytes(), LIMIT)? {
+        None => Ok((format!("merged 0 {}", recovered(current)?), current.clone())),
+        Some(applied) => {
+            let one = &applied[0];
+            assert!(one.changed);
+            let line = format!("merged 1 {}", source_of(one));
+            Ok((line, one.index.clone()))
         }
-        None => Ok((parsed.settle(ctx, Source::Update)?, true)),
     }
 }
 
@@ -139,42 +151,41 @@ fn every_recorded_case_merges_as_java_did() {
         recorded.len(),
         "re-run the recorder after editing cases.txt"
     );
-    let mut checked = 0;
+    let (mut checked, mut docs) = (0, 0);
     for (case, (name, lines)) in cases.iter().zip(&recorded) {
         assert_eq!(&case.name, name);
-        let ctx = context(&case.settings);
         let mut lines = lines.iter();
-        let mut current = None;
-        if let Some(existing) = &case.existing {
+        let mut current = metadata(&case.settings, case.existing.as_deref());
+        if case.existing.is_some() {
             let line = lines.next().unwrap();
-            let recovered = Mapping::parse(
-                &ctx,
-                SINGLE_MAPPING_NAME,
-                None,
-                &source(existing),
-                Source::Existing,
-            )
-            .and_then(|m| m.settle(&ctx, Source::Existing));
-            match recovered {
-                Ok(m) => {
-                    assert_eq!(
-                        line,
-                        &format!("existing_out {}", m.source(&ctx)),
-                        "case {name}"
-                    );
-                    current = Some(m);
+            let got = recovered(&current).map(|s| format!("existing_out {s}"));
+            match got {
+                Ok(got) => assert_eq!(line, &got, "case {name}"),
+                Err(e) => {
+                    assert!(line.starts_with("existing_error "), "case {name}: {e}");
+                    assert_eq!(e.kind, Kind::Unsupported, "case {name}: {e}");
+                    continue;
                 }
-                Err(e) => assert_eq!(
-                    line,
-                    &format!("existing_error {}", describe(&e)),
-                    "case {name}"
-                ),
             }
         }
-        for (update, refused) in &case.updates {
+        for step in &case.steps {
+            let (update, refused) = match step {
+                Step::Update(update, refused) => (update.clone(), *refused),
+                Step::Doc => {
+                    let line = lines.next().unwrap();
+                    match line.strip_prefix("doc_update ") {
+                        Some("none") => continue,
+                        Some(update) => {
+                            docs += 1;
+                            (update.to_owned(), false)
+                        }
+                        None => continue,
+                    }
+                }
+            };
             let line = lines.next().unwrap();
-            let result = apply(&ctx, current.as_ref(), update);
-            if *refused {
+            let result = apply(&current, &update);
+            if refused {
                 let err = result
                     .err()
                     .unwrap_or_else(|| panic!("case {name}: {update} should be refused"));
@@ -182,10 +193,9 @@ fn every_recorded_case_merges_as_java_did() {
                 continue;
             }
             match result {
-                Ok((merged, changed)) => {
-                    let got = format!("merged {} {}", u8::from(changed), merged.source(&ctx));
+                Ok((got, next)) => {
                     assert_eq!(line, &got, "case {name}: {update}");
-                    current = Some(merged);
+                    current = next;
                 }
                 Err(e) => assert_eq!(
                     line,
@@ -196,5 +206,6 @@ fn every_recorded_case_merges_as_java_did() {
             checked += 1;
         }
     }
-    assert!(checked > 100, "only {checked} updates checked");
+    assert!(checked > 150, "only {checked} updates checked");
+    assert!(docs >= 7, "only {docs} document updates checked");
 }

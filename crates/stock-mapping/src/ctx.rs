@@ -4,6 +4,8 @@
 
 use std::collections::BTreeSet;
 
+use oss_doc::mapping::json::Json;
+
 use crate::error::{Failure, Result};
 
 /// The analyzers every 3.10.0 index has: the core's prebuilt ones and the
@@ -66,7 +68,7 @@ const BUILT_IN_SIMILARITIES: &[&str] = &["BM25", "boolean"];
 
 /// An index's mapping limits (`MapperService`'s settings).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Limits {
+pub(crate) struct Limits {
     /// `index.mapping.total_fields.limit`.
     pub total_fields: i64,
     /// `index.mapping.depth.limit`.
@@ -88,9 +90,18 @@ impl Default for Limits {
     }
 }
 
+/// Date format and locale strings Java has already taken for an index.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Trusted {
+    /// Every one: the mapping read is one Java holds.
+    All,
+    /// Those the index's mapping holds.
+    Strings(BTreeSet<String>),
+}
+
 /// What the parsers and checks read of one index.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct IndexContext {
+pub(crate) struct IndexContext {
     /// The index's name, for messages.
     pub index: String,
     /// The mapping limits.
@@ -99,13 +110,14 @@ pub struct IndexContext {
     pub ignore_malformed: bool,
     /// `index.mapping.coerce` as numbers read it.
     pub coerce: bool,
-    /// The analyzers an `analyzer` parameter may name.
+    /// The custom analyzers an `analyzer` parameter may name, beside the
+    /// built-in ones.
     analyzers: BTreeSet<String>,
     /// Custom analyzers that may only run at search time.
     search_only: BTreeSet<String>,
-    /// The normalizers a `normalizer` parameter may name.
+    /// The custom normalizers a `normalizer` parameter may name.
     normalizers: BTreeSet<String>,
-    /// The similarities a `similarity` parameter may name.
+    /// The custom similarities a `similarity` parameter may name.
     similarities: BTreeSet<String>,
     /// `index.routing_partition_size` above one.
     pub partitioned: bool,
@@ -114,6 +126,44 @@ pub struct IndexContext {
     /// `index.version.created` is before 3.2.0, when an index sort may
     /// not have nested fields at all.
     pub created_before_3_2: bool,
+    /// The date formats and locales this port carries without reading them.
+    trusted: Trusted,
+}
+
+/// Every string under a `format`, `print_format`, `locale`,
+/// `dynamic_date_formats` or `date_formats` key in `node`.
+fn collect_trusted(node: &Json, out: &mut BTreeSet<String>) {
+    match node {
+        Json::Obj(members) => {
+            for (key, value) in members {
+                let trusted = matches!(
+                    key.as_str(),
+                    "format" | "print_format" | "locale" | "dynamic_date_formats" | "date_formats"
+                );
+                match value {
+                    Json::Str(s) if trusted => {
+                        // ALLOC: one string of the stored mapping, which the source size bounds.
+                        out.insert(s.clone());
+                    }
+                    Json::Arr(items) if trusted => {
+                        for item in items {
+                            if let Json::Str(s) = item {
+                                // ALLOC: as above.
+                                out.insert(s.clone());
+                            }
+                        }
+                    }
+                    other => collect_trusted(other, out),
+                }
+            }
+        }
+        Json::Arr(items) => {
+            for item in items {
+                collect_trusted(item, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The bit `Version` ids carry on the wire and in settings since 3.0.
@@ -141,19 +191,15 @@ impl IndexContext {
             limits: Limits::default(),
             ignore_malformed: false,
             coerce: true,
-            analyzers: BUILT_IN_ANALYZERS.iter().map(|s| (*s).to_owned()).collect(),
+            analyzers: BTreeSet::new(),
             search_only: BTreeSet::new(),
-            normalizers: BUILT_IN_NORMALIZERS
-                .iter()
-                .map(|s| (*s).to_owned())
-                .collect(),
-            similarities: BUILT_IN_SIMILARITIES
-                .iter()
-                .map(|s| (*s).to_owned())
-                .collect(),
+            normalizers: BTreeSet::new(),
+            similarities: BTreeSet::new(),
             partitioned: false,
+            // ALLOC: one entry per sort field of the index settings.
             sort_fields: Vec::new(),
             created_before_3_2: false,
+            trusted: Trusted::Strings(BTreeSet::new()),
         };
         // ALLOC: the filters marked updateable, at most the index's settings.
         let mut updateable_filters = BTreeSet::new();
@@ -247,7 +293,7 @@ impl IndexContext {
 
     /// Whether `name` is an analyzer of this index.
     pub(crate) fn has_analyzer(&self, name: &str) -> bool {
-        self.analyzers.contains(name)
+        BUILT_IN_ANALYZERS.contains(&name) || self.analyzers.contains(name)
     }
 
     /// Whether the analyzer `name` may only run at search time.
@@ -257,12 +303,36 @@ impl IndexContext {
 
     /// Whether `name` is a normalizer of this index.
     pub(crate) fn has_normalizer(&self, name: &str) -> bool {
-        self.normalizers.contains(name)
+        BUILT_IN_NORMALIZERS.contains(&name) || self.normalizers.contains(name)
     }
 
     /// Whether `name` is a similarity of this index.
     pub(crate) fn has_similarity(&self, name: &str) -> bool {
-        self.similarities.contains(name)
+        BUILT_IN_SIMILARITIES.contains(&name) || self.similarities.contains(name)
+    }
+
+    /// Reading a mapping Java holds: every date format and locale in it
+    /// was taken by Java, so this port carries them as given.
+    pub(crate) fn trust_all(&mut self) {
+        self.trusted = Trusted::All;
+    }
+
+    /// Reading an update: the date formats and locales the index's mapping
+    /// `source` holds (a field's, the root's dynamic date formats, a
+    /// dynamic template's) are carried as given, since Java took them for
+    /// this index and its data nodes derive new fields from them.
+    pub(crate) fn trust_strings_of(&mut self, source: &Json) {
+        let mut strings = BTreeSet::new();
+        collect_trusted(source, &mut strings);
+        self.trusted = Trusted::Strings(strings);
+    }
+
+    /// Whether the date format or locale `s` is carried without reading it.
+    pub(crate) fn trusts(&self, s: &str) -> bool {
+        match &self.trusted {
+            Trusted::All => true,
+            Trusted::Strings(strings) => strings.contains(s),
+        }
     }
 
     /// The default search analyzer's name: `default_search` when the index

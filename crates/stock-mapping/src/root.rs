@@ -10,7 +10,7 @@ use oss_doc::mapping::json::{Json, java_cmp};
 use crate::ctx::IndexContext;
 use crate::error::{Failure, Result};
 use crate::node::{self, Members};
-use crate::object::{Mapper, Object};
+use crate::object::Object;
 use crate::types::date::known_format;
 use crate::write::Out;
 
@@ -38,6 +38,7 @@ impl Template {
     /// whose regex patterns Java has checked.
     fn parse(name: &str, conf: &Members, trusted: bool) -> Result<Self> {
         let mut t = Self {
+            // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
             name: name.to_owned(),
             match_: None,
             path_match: None,
@@ -45,19 +46,21 @@ impl Template {
             path_unmatch: None,
             match_type: None,
             regex: false,
+            // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
             mapping: Vec::new(),
         };
         let mut match_type = None;
+        // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
         let mut pattern = "simple".to_owned();
         let mut mapping = None;
         for (key, value) in conf {
             match key.as_str() {
-                "match" => t.match_ = Some(node::text(value)),
-                "path_match" => t.path_match = Some(node::text(value)),
-                "unmatch" => t.unmatch = Some(node::text(value)),
-                "path_unmatch" => t.path_unmatch = Some(node::text(value)),
-                "match_mapping_type" => match_type = Some(node::text(value)),
-                "match_pattern" => pattern = node::text(value),
+                "match" => t.match_ = Some(node::string(value, key)?),
+                "path_match" => t.path_match = Some(node::string(value, key)?),
+                "unmatch" => t.unmatch = Some(node::string(value, key)?),
+                "path_unmatch" => t.path_unmatch = Some(node::string(value, key)?),
+                "match_mapping_type" => match_type = Some(node::string(value, key)?),
+                "match_pattern" => pattern = node::string(value, key)?,
                 "mapping" => match value {
                     Json::Obj(m) => mapping = Some(m.clone()),
                     _ => {
@@ -75,6 +78,7 @@ impl Template {
             }
         }
         if t.match_.is_none() && t.path_match.is_none() && match_type.is_none() {
+            // ALLOC: error path; one message.
             return Err(Failure::parsing(format!(
                 "template must have match, path_match or match_mapping_type set {}",
                 Json::Obj(conf.clone()).java_string()
@@ -97,6 +101,7 @@ impl Template {
             "regex" if trusted => true,
             "regex" => return Err(Failure::unsupported("a regex dynamic template")),
             other => {
+                // ALLOC: error path; one message.
                 return Err(Failure::illegal(format!(
                     "No matching pattern matched on [{other}]"
                 )));
@@ -137,6 +142,7 @@ impl Template {
             out.string("regex");
         }
         // `new TreeMap<>(mapping)`: the top level sorted.
+        // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
         let mut sorted: Vec<&(String, Json)> = self.mapping.iter().collect();
         sorted.sort_by(|a, b| java_cmp(&a.0, &b.0));
         out.key("mapping");
@@ -181,6 +187,7 @@ impl Root {
             }
         }
         let mut root = Self {
+            // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
             object: Object::plain(type_name, String::new()),
             date_formats: None,
             templates: None,
@@ -189,16 +196,23 @@ impl Root {
         };
         node::take_each(mapping, |key, value| {
             Ok(root.object.parse_option(ctx, key, value)?
-                || root.process_field(key, value, trusted)?)
+                || root.process_field(ctx, key, value, trusted)?)
         })?;
+        root.object.build(ctx)?;
         Ok(root)
     }
 
     /// `processField`: whether `key` is a root option, read.
-    fn process_field(&mut self, key: &str, value: &Json, trusted: bool) -> Result<bool> {
+    fn process_field(
+        &mut self,
+        ctx: &IndexContext,
+        key: &str,
+        value: &Json,
+        trusted: bool,
+    ) -> Result<bool> {
         match key {
             "date_formats" | "dynamic_date_formats" => {
-                self.date_formats = Some(date_formats(value)?)
+                self.date_formats = Some(date_formats(ctx, value)?)
             }
             "dynamic_templates" => self.templates = Some(templates(value, trusted)?),
             "date_detection" => {
@@ -217,9 +231,7 @@ impl Root {
     pub(crate) fn merge(&self, ctx: &IndexContext, incoming: &Root) -> Result<Root> {
         let mut object = self.object.clone();
         object.merge_options(&incoming.object)?;
-        for child in &incoming.object.mappers {
-            object.merge_child(ctx, child)?;
-        }
+        object.merge_children(ctx, &incoming.object.mappers)?;
         Ok(Root {
             object,
             date_formats: incoming
@@ -272,43 +284,44 @@ impl Root {
             }
         }
     }
-
-    /// The root's children.
-    pub(crate) fn mappers(&self) -> &[Mapper] {
-        &self.object.mappers
-    }
 }
 
 /// `dynamic_date_formats`: a list, `none`, or one format.
-fn date_formats(value: &Json) -> Result<Vec<String>> {
+fn date_formats(ctx: &IndexContext, value: &Json) -> Result<Vec<String>> {
     match value {
         Json::Arr(items) => {
+            // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
             let mut formats = Vec::with_capacity(items.len());
             for item in items {
-                let text = node::text(item);
+                let text = node::string(item, "dynamic_date_formats")?;
                 if text.starts_with("epoch_") {
+                    // ALLOC: error path; one message.
                     return Err(Failure::parsing(format!(
                         "Epoch [{text}] is not supported as dynamic date format"
                     )));
                 }
-                formats.push(date_format(item)?);
+                formats.push(date_format(ctx, item)?);
             }
             Ok(formats)
         }
+        Json::Null => Err(Failure::unsupported("a null [dynamic_date_formats]")),
+        // ALLOC: error path; one message.
         other if node::text(other) == "none" => Ok(Vec::new()),
-        other => Ok(vec![date_format(other)?]),
+        other => Ok(vec![date_format(ctx, other)?]),
     }
 }
 
-/// `parseDateTimeFormatter`: a string the port knows, written back as given.
-fn date_format(value: &Json) -> Result<String> {
+/// `parseDateTimeFormatter`: a string the port knows, or one Java already
+/// took for the index, written back as given.
+fn date_format(ctx: &IndexContext, value: &Json) -> Result<String> {
     let Json::Str(pattern) = value else {
+        // ALLOC: error path; one message.
         return Err(Failure::illegal(format!(
             "Invalid format: [{}]: expected string value",
             node::text(value)
         )));
     };
-    if pattern.starts_with('8') || !known_format(pattern) {
+    if !ctx.trusts(pattern) && (pattern.starts_with('8') || !known_format(pattern)) {
         return Err(Failure::unsupported(format_args!(
             "the dynamic date format [{pattern}]"
         )));
@@ -323,6 +336,7 @@ fn templates(value: &Json, trusted: bool) -> Result<Vec<Template>> {
             "Dynamic template syntax error. An array of named objects is expected.",
         ));
     };
+    // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
     let mut out = Vec::with_capacity(items.len());
     for item in items {
         let Json::Obj(entry) = item else {

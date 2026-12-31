@@ -1,3 +1,7 @@
+//! Tests of leaf fields: parse, merge, multi-fields and `copy_to`.
+//!
+//! Compiled only under `#[cfg(test)]` from the parent module.
+
 use oss_doc::mapping::json;
 
 use super::*;

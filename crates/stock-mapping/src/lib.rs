@@ -19,13 +19,13 @@ mod metadata;
 mod node;
 mod object;
 mod param;
+mod property;
 mod root;
 mod service;
 mod types;
 mod validate;
 mod write;
 
-pub use ctx::{IndexContext, Limits};
 pub use error::{Failure, Kind, Result};
 pub use mapping::SINGLE_MAPPING_NAME;
 pub use service::{Applied, put_mapping};

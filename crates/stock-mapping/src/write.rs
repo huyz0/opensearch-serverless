@@ -89,7 +89,15 @@ impl Out {
         match v {
             Json::Null => self.raw("null"),
             Json::Bool(b) => self.bool(*b),
-            Json::Num(t) => self.raw(&number(t)),
+            Json::Num(t) => {
+                let n = number(t);
+                // Jackson quotes a double it cannot write as a number.
+                if n.ends_with("Infinity") {
+                    self.string(&n);
+                } else {
+                    self.raw(&n);
+                }
+            }
             Json::Str(s) => self.string(s),
             Json::Arr(items) => {
                 self.begin_array();
@@ -115,9 +123,13 @@ impl Out {
     }
 }
 
-/// A number as Jackson writes the value it read: an integer as written,
-/// a decimal as `Double.toString` prints it.
+/// A number as Jackson writes the value it read: an integer as written
+/// (`-0` is the integer zero), a decimal as `Double.toString` prints it.
 fn number(t: &str) -> String {
+    if t == "-0" {
+        // ALLOC: one byte.
+        return "0".to_owned();
+    }
     oss_doc::mapping::json::java_number(t)
 }
 

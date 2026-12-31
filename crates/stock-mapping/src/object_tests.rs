@@ -1,6 +1,11 @@
+//! Tests of objects, nested objects and dotted names.
+//!
+//! Compiled only under `#[cfg(test)]` from the parent module.
+
 use oss_doc::mapping::json;
 
 use super::*;
+use crate::types;
 
 fn ctx() -> IndexContext {
     IndexContext::from_settings("i", std::iter::empty()).unwrap()

@@ -3,9 +3,13 @@
 //! `DocumentMapper.validate` (`copy_to`, partitioned routing, index sort)
 //! and `MappingLookup.checkLimits`.
 //!
-//! Where Java reports the first failure in `HashMap` order, so does this;
-//! the children of an object are visited sorted by name, where Java walks
-//! its own hash trie (which only decides between two failures at once).
+//! Where Java reports the first failure in `HashMap` order, so does this.
+//! Where Java walks an object's own hash trie, the port walks its children
+//! in source order, or sorted by name for `copy_to`; that only decides
+//! which of two failures at once is reported.
+
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 
 use crate::ctx::IndexContext;
 use crate::error::{Failure, Kind, Result};
@@ -23,26 +27,31 @@ pub(crate) fn type_name(name: &str) -> Result<()> {
         return invalid("mapping type name is empty".into());
     }
     if units > 255 {
+        // ALLOC: error path; one message.
         return invalid(format!(
             "mapping type name [{name}] is too long; limit is length 255 but was [{units}]"
         ));
     }
     if name.starts_with('_') && name != SINGLE_MAPPING_NAME {
+        // ALLOC: error path; one message.
         return invalid(format!(
             "mapping type name [{name}] can't start with '_' unless it is called [{SINGLE_MAPPING_NAME}]"
         ));
     }
     if name.contains('#') {
+        // ALLOC: error path; one message.
         return invalid(format!(
             "mapping type name [{name}] should not include '#' in it"
         ));
     }
     if name.contains(',') {
+        // ALLOC: error path; one message.
         return invalid(format!(
             "mapping type name [{name}] should not include ',' in it"
         ));
     }
     if name.starts_with('.') {
+        // ALLOC: error path; one message.
         return Err(Failure::illegal(format!(
             "mapping type name [{name}] must not start with a '.'"
         )));
@@ -50,26 +59,97 @@ pub(crate) fn type_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-/// `MappingLookup`'s constructor: a root child named as a metadata field.
+/// Metadata fields that plugins of a stock distribution add (mapper-size's
+/// `_size`): whether the cluster has them is not known here, so a root
+/// field of that name is refused rather than guessed.
+const PLUGIN_NAMES: &[&str] = &["_size"];
+
+/// `MappingLookup`'s constructor: every field (the metadata fields first,
+/// then each field with its multi-fields and the fields it adds) must be
+/// neither an object's path nor a name seen before.
 pub(crate) fn lookup(mapping: &Mapping) -> Result<()> {
-    let clash =
-        |want_object: bool| {
-            mapping.root.mappers().iter().find(|m| {
-                NAMES.contains(&m.simple()) && matches!(m, Mapper::Object(_)) == want_object
-            })
-        };
-    if let Some(m) = clash(true) {
-        return Err(Failure::parsing(format!(
-            "Field [{}] is defined both as an object and a field",
-            m.full()
+    let root = &mapping.root.object;
+    if let Some(m) = root
+        .mappers
+        .iter()
+        .find(|m| PLUGIN_NAMES.contains(&m.simple()))
+    {
+        return Err(Failure::unsupported(format_args!(
+            "a root field named as the plugin metadata field [{}]",
+            m.simple()
         )));
     }
-    if let Some(m) = clash(false) {
+    // ALLOC: one entry per object and field of a mapping the source size bounds.
+    let mut objects = HashSet::new();
+    collect_objects(root, &mut objects);
+    let mut fields: HashSet<Cow<'_, str>> = HashSet::new();
+    for name in NAMES {
+        claim(Cow::Borrowed(name), &objects, &mut fields)?;
+    }
+    claim_fields(root, &objects, &mut fields)
+}
+
+fn collect_objects<'a>(object: &'a Object, objects: &mut HashSet<&'a str>) {
+    for m in &object.mappers {
+        if let Mapper::Object(o) = m {
+            objects.insert(o.full.as_str());
+            collect_objects(o, objects);
+        }
+    }
+}
+
+fn claim_fields<'a>(
+    object: &'a Object,
+    objects: &HashSet<&str>,
+    fields: &mut HashSet<Cow<'a, str>>,
+) -> Result<()> {
+    for m in &object.mappers {
+        match m {
+            Mapper::Object(o) => claim_fields(o, objects, fields)?,
+            Mapper::Field(f) => claim_field(f, objects, fields)?,
+        }
+    }
+    Ok(())
+}
+
+fn claim_field<'a>(
+    field: &'a Field,
+    objects: &HashSet<&str>,
+    fields: &mut HashSet<Cow<'a, str>>,
+) -> Result<()> {
+    claim(Cow::Borrowed(&field.full), objects, fields)?;
+    for sub in &field.multi {
+        claim_field(sub, objects, fields)?;
+    }
+    for suffix in (field.ty.extra_fields)(&field.values) {
+        // ALLOC: one name per added field, at most one per text field.
+        claim(
+            Cow::Owned(format!("{}{suffix}", field.full)),
+            objects,
+            fields,
+        )?;
+    }
+    Ok(())
+}
+
+fn claim<'a>(
+    name: Cow<'a, str>,
+    objects: &HashSet<&str>,
+    fields: &mut HashSet<Cow<'a, str>>,
+) -> Result<()> {
+    if objects.contains(name.as_ref()) {
+        // ALLOC: error path; one message.
         return Err(Failure::parsing(format!(
-            "Field [{}] is defined more than once",
-            m.full()
+            "Field [{name}] is defined both as an object and a field"
         )));
     }
+    if fields.contains(&name) {
+        // ALLOC: error path; one message.
+        return Err(Failure::parsing(format!(
+            "Field [{name}] is defined more than once"
+        )));
+    }
+    fields.insert(name);
     Ok(())
 }
 
@@ -77,14 +157,20 @@ pub(crate) fn lookup(mapping: &Mapping) -> Result<()> {
 struct Lookup<'a> {
     objects: Vec<&'a Object>,
     fields: Vec<&'a Field>,
+    by_path: HashMap<&'a str, &'a Object>,
+    field_paths: HashSet<&'a str>,
 }
 
 impl<'a> Lookup<'a> {
     fn of(root: &'a Object) -> Self {
         let mut lookup = Self {
+            // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
             objects: Vec::new(),
             fields: Vec::new(),
+            by_path: HashMap::new(),
+            field_paths: HashSet::new(),
         };
+        // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
         lookup.collect(root);
         lookup
     }
@@ -94,6 +180,8 @@ impl<'a> Lookup<'a> {
             match m {
                 Mapper::Object(o) => {
                     self.objects.push(o);
+                    self.by_path.insert(&o.full, o);
+                    // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
                     self.collect(o);
                 }
                 Mapper::Field(f) => self.collect_field(f),
@@ -103,17 +191,18 @@ impl<'a> Lookup<'a> {
 
     fn collect_field(&mut self, field: &'a Field) {
         self.fields.push(field);
+        self.field_paths.insert(&field.full);
         for sub in &field.multi {
             self.collect_field(sub);
         }
     }
 
     fn object(&self, path: &str) -> Option<&'a Object> {
-        self.objects.iter().copied().find(|o| o.full == path)
+        self.by_path.get(path).copied()
     }
 
     fn is_field(&self, path: &str) -> bool {
-        self.fields.iter().any(|f| f.full == path)
+        self.field_paths.contains(path)
     }
 
     /// `isMultiField`: the parent path is a field.
@@ -144,6 +233,7 @@ pub(crate) fn document(ctx: &IndexContext, mapping: &Mapping, check_limits: bool
     let lookup = Lookup::of(&mapping.root.object);
     copy_to(&lookup, &mapping.root.object)?;
     if ctx.partitioned && !mapping.metadata.routing_required() {
+        // ALLOC: error path; one message.
         return Err(Failure::illegal(format!(
             "mapping type [{}] must have routing required for partitioned index [{}]",
             mapping.type_name(),
@@ -163,6 +253,7 @@ pub(crate) fn document(ctx: &IndexContext, mapping: &Mapping, check_limits: bool
                     .nested_scope(sort)
                     .is_some_and(|s| Some(s) == parent(sort))
             {
+                // ALLOC: error path; one message.
                 return Err(Failure::illegal(format!(
                     "index sorting on nested fields is not supported: found nested sort field [{sort}] in [{}]",
                     ctx.index
@@ -178,6 +269,7 @@ pub(crate) fn document(ctx: &IndexContext, mapping: &Mapping, check_limits: bool
 
 /// `ObjectMapper.validate` then `FieldMapper.validate` below `object`.
 fn copy_to(lookup: &Lookup<'_>, object: &Object) -> Result<()> {
+    // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
     let mut sorted: Vec<&Mapper> = object.mappers.iter().collect();
     sorted.sort_by(|a, b| a.simple().cmp(b.simple()));
     for m in sorted {
@@ -192,6 +284,7 @@ fn copy_to(lookup: &Lookup<'_>, object: &Object) -> Result<()> {
 fn field_copy_to(lookup: &Lookup<'_>, field: &Field) -> Result<()> {
     if !field.copy_to.is_empty() {
         if lookup.is_multi_field(&field.full) {
+            // ALLOC: error path; one message.
             return Err(Failure::illegal(format!(
                 "[copy_to] may not be used to copy from a multi-field: [{}]",
                 field.full
@@ -200,21 +293,25 @@ fn field_copy_to(lookup: &Lookup<'_>, field: &Field) -> Result<()> {
         let source = lookup.nested_scope(&field.full);
         for target in &field.copy_to {
             if lookup.is_multi_field(target) {
+                // ALLOC: error path; one message.
                 return Err(Failure::illegal(format!(
                     "[copy_to] may not be used to copy to a multi-field: [{target}]"
                 )));
             }
             if lookup.object(target).is_some() {
+                // ALLOC: error path; one message.
                 return Err(Failure::illegal(format!(
                     "Cannot copy to field [{target}] since it is mapped as an object"
                 )));
             }
             let scope = lookup.nested_scope(target);
             let ok = match (source, scope) {
+                // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
                 (Some(s), Some(t)) => s == t || s.starts_with(&format!("{t}.")),
                 (_, t) => t.is_none(),
             };
             if !ok {
+                // ALLOC: error path; one message.
                 return Err(Failure::illegal(format!(
                     "Illegal combination of [copy_to] and [nested] mappings: [copy_to] may only copy data to the current \
                      nested document or any of its parents, however one [copy_to] directive is trying to copy data from \
@@ -237,10 +334,11 @@ fn limits(ctx: &IndexContext, lookup: &Lookup<'_>) -> Result<()> {
     let field_count: usize = lookup
         .fields
         .iter()
-        .map(|f| (f.ty.extra_fields)(&f.values).saturating_add(1))
+        .map(|f| (f.ty.extra_fields)(&f.values).len().saturating_add(1))
         .sum();
     let total = i64::try_from(field_count.saturating_add(lookup.objects.len())).unwrap_or(i64::MAX);
     if total > limits.total_fields {
+        // ALLOC: error path; one message.
         return Err(Failure::illegal(format!(
             "Limit of total fields [{}] has been exceeded",
             limits.total_fields
@@ -250,13 +348,15 @@ fn limits(ctx: &IndexContext, lookup: &Lookup<'_>) -> Result<()> {
         .objects
         .iter()
         .map(|o| (o.full.clone(), *o))
+        // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
         .collect();
-    java_hash::order(&mut objects, java_hash::Built::Puts);
+    java_hash::order(&mut objects, java_hash::Built::Puts)?;
     for (path, _) in &objects {
         let depth = i64::try_from(path.matches('.').count())
             .unwrap_or(i64::MAX)
             .saturating_add(2);
         if depth > limits.depth {
+            // ALLOC: error path; one message.
             return Err(Failure::illegal(format!(
                 "Limit of mapping depth [{}] has been exceeded due to object field [{path}]",
                 limits.depth
@@ -267,6 +367,7 @@ fn limits(ctx: &IndexContext, lookup: &Lookup<'_>) -> Result<()> {
     let nested = i64::try_from(lookup.objects.iter().filter(|o| o.nested.is_some()).count())
         .unwrap_or(i64::MAX);
     if nested > limits.nested_fields {
+        // ALLOC: error path; one message.
         return Err(Failure::illegal(format!(
             "Limit of nested fields [{}] has been exceeded",
             limits.nested_fields
@@ -286,6 +387,7 @@ fn name_lengths(
     let too_long =
         |name: &str| i64::try_from(name.encode_utf16().count()).unwrap_or(i64::MAX) > limit;
     let refuse = |name: &str| {
+        // ALLOC: error path; one message.
         Err(Failure::illegal(format!(
             "Field name [{name}] is longer than the limit of [{limit}] characters"
         )))
@@ -295,6 +397,7 @@ fn name_lengths(
             return refuse(&o.simple);
         }
     }
+    // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
     let mut fields: Vec<(String, &str)> = NAMES.iter().map(|n| ((*n).to_owned(), *n)).collect();
     fields.extend(
         lookup
@@ -302,7 +405,7 @@ fn name_lengths(
             .iter()
             .map(|f| (f.full.clone(), f.simple.as_str())),
     );
-    java_hash::order(&mut fields, java_hash::Built::Puts);
+    java_hash::order(&mut fields, java_hash::Built::Puts)?;
     for (_, simple) in fields {
         if too_long(simple) {
             return refuse(simple);
