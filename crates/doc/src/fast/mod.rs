@@ -96,9 +96,18 @@ impl FastIngest {
         source: &[u8],
         key: &[u8],
     ) -> Option<Fast> {
+        // Checked here too, so an oversized source compiles nothing.
         if source.len() > MAX_SOURCE {
             return None;
         }
+        self.plan(indexer, mapping)?.prepare(source, key)
+    }
+
+    /// The plan compiled for `mapping` and the fields `indexer` has numbered, compiling it when
+    /// the mapping or the numbering changed; `None` when every source takes the complete path.
+    /// A caller reads sources against it with [`FastPlan::prepare`] away from the shard, and
+    /// hands each [`Fast`] back, which [`FastIngest::admits`] checks is still current.
+    pub fn plan(&mut self, indexer: &Indexer, mapping: &Mapping) -> Option<FastPlan> {
         if self.stale || self.numbered != indexer.numbered_len() {
             if self.compiles >= MAX_COMPILES {
                 return None;
@@ -112,11 +121,44 @@ impl FastIngest {
         if self.nested {
             return None;
         }
-        let plan = self.plan.as_ref()?;
-        let prepared = ingest::prepare(plan, source, key).ok().flatten()?;
+        self.plan.as_ref().map(|plan| FastPlan {
+            plan: Arc::clone(plan),
+        })
+    }
+
+    /// Whether `fast` is what reading its source now would give: it was read against this fast
+    /// path's current plan, and neither the mapping nor the fields `indexer` has numbered changed
+    /// since. Plans are interned by content, so a read against any plan with the same content
+    /// (another fast path's, or one compiled again from an unchanged mapping) is admitted.
+    pub fn admits(&self, fast: &Fast, indexer: &Indexer) -> bool {
+        !self.stale
+            && !self.nested
+            && self.numbered == indexer.numbered_len()
+            && self
+                .plan
+                .as_ref()
+                .is_some_and(|plan| Arc::ptr_eq(plan, &fast.plan))
+    }
+}
+
+/// A compiled plan, to read sources against away from the shard that compiled it.
+#[derive(Clone)]
+pub struct FastPlan {
+    plan: Arc<Plan>,
+}
+
+impl FastPlan {
+    /// `source`, the document whose encoded `_id` term is `key`, read against this plan, or
+    /// `None` when the complete path has to take it.
+    #[must_use]
+    pub fn prepare(&self, source: &[u8], key: &[u8]) -> Option<Fast> {
+        if source.len() > MAX_SOURCE {
+            return None;
+        }
+        let prepared = ingest::prepare(&self.plan, source, key).ok().flatten()?;
         Some(Fast {
             prepared,
-            plan: Arc::clone(plan),
+            plan: Arc::clone(&self.plan),
         })
     }
 }

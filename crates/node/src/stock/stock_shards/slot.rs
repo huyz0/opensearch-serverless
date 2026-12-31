@@ -25,9 +25,10 @@ pub(crate) enum Held<'d> {
 }
 
 self_cell::self_cell!(
-    /// The directory and what borrows it.
+    /// The directory and what borrows it; a segment built without the
+    /// copy's lock holds the directory too.
     struct Cell {
-        owner: FsDirectory,
+        owner: Arc<FsDirectory>,
         #[not_covariant]
         dependent: Held,
     }
@@ -74,6 +75,8 @@ pub(crate) struct Slot {
     /// The retention leases the copy holds as a replica, and persisted;
     /// a primary's are its group's tracker's.
     pub(super) leases: super::lease_state::Leases,
+    /// A segment a bulk builds with the copy's lock let go.
+    pub(super) building: Arc<super::primary_bulk::Building>,
 }
 
 /// How a copy is opened.
@@ -129,7 +132,8 @@ impl Slot {
             .map_err(|e| format!("the retention leases did not load: {e}"))?;
         let disk: Arc<dyn TranslogDisk> =
             Arc::new(FsDisk::new(&translog).map_err(|e| format!("{}: {e}", translog.display()))?);
-        let cell = Cell::try_new(FsDirectory::open(index), |dir| {
+        let cell = Cell::try_new(Arc::new(FsDirectory::open(index)), |dir| {
+            let dir: &FsDirectory = dir;
             let mut shard = match from {
                 From::Empty => LocalShard::create(dir, disk, schema, primary_term, Box::new(now))?,
                 From::Existing => {
@@ -159,6 +163,7 @@ impl Slot {
             refreshed: None,
             upkeep: super::upkeep::Upkeep::default(),
             leases,
+            building: Arc::default(),
         })
     }
 
@@ -179,6 +184,7 @@ impl Slot {
             refreshed: None,
             upkeep: super::upkeep::Upkeep::default(),
             leases: super::lease_state::Leases::default(),
+            building: Arc::default(),
         }
     }
 
@@ -214,7 +220,8 @@ impl Slot {
         let disk: Arc<dyn TranslogDisk> =
             Arc::new(FsDisk::new(&translog).map_err(|e| format!("{}: {e}", translog.display()))?);
         let mut start = None;
-        let cell = Cell::new(FsDirectory::open(index), |dir| {
+        let cell = Cell::new(Arc::new(FsDirectory::open(index)), |dir| {
+            let dir: &FsDirectory = dir;
             let from = starting_seq_no(
                 dir,
                 Arc::clone(&disk),
@@ -357,7 +364,7 @@ impl Slot {
         let group = self.group.as_mut()?;
         self.cell.as_mut().and_then(|cell| {
             cell.with_dependent_mut(|dir, held| match held {
-                Held::Open(shard) => Some(f(dir, shard, group)),
+                Held::Open(shard) => Some(f(dir.as_ref(), shard, group)),
                 Held::Recovering(_) | Held::Gone => None,
             })
         })
@@ -416,6 +423,7 @@ impl Slot {
             Arc::new(FsDisk::new(&translog).map_err(|e| format!("{}: {e}", translog.display()))?);
         let mut replayed = 0;
         let cell = Cell::try_new(dir, |dir| {
+            let dir: &FsDirectory = dir;
             let (shard, n) = LocalShard::open_at_global_checkpoint(
                 dir,
                 disk,
@@ -447,6 +455,13 @@ impl Slot {
         self.cell = None;
         self.released = true;
         flushed
+    }
+
+    /// The open copy's directory, for a segment built without its lock.
+    pub(super) fn directory(&self) -> Option<Arc<FsDirectory>> {
+        self.cell
+            .as_ref()
+            .map(|cell| Arc::clone(cell.borrow_owner()))
     }
 
     /// The bytes of the copy's files on disk, index and translog.

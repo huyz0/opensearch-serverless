@@ -14,6 +14,7 @@ mod ops;
 mod periodic;
 mod recovering;
 mod schema;
+mod taken;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -25,7 +26,9 @@ pub use error::EngineError;
 pub use history::HeldCommit;
 pub use open::Clock;
 pub use ops::Replicated;
+pub use oss_doc::fast::{Fast, FastPlan};
 pub use schema::Schema;
+pub use taken::{BuiltFlush, FailedFlush, TakenFlush, build_flush};
 
 use crate::seqno::LocalCheckpointTracker;
 use crate::translog::Translog;

@@ -3,6 +3,7 @@
 //! sequence identity is kept. Each operation goes to the translog after
 //! Lucene took it, as `InternalEngine.index` and `delete` add it.
 
+use oss_doc::fast::{Fast, FastPlan};
 use oss_shard_engine::{Expect, Recovered, Written};
 
 use super::{EngineError, LocalShard};
@@ -69,10 +70,49 @@ impl LocalShard<'_> {
         create: bool,
         expect: &Expect,
     ) -> Result<Written, EngineError> {
+        self.index_read(id, source, routing, create, expect, None)
+    }
+
+    /// The plan sources can be read against before the shard is locked
+    /// ([`LocalShard::read_ahead`]); `None` when every source takes the
+    /// complete path or the shard is closed.
+    pub fn fast_plan(&mut self) -> Option<FastPlan> {
+        self.ensure_open().ok()?;
+        self.shard.fast_plan()
+    }
+
+    /// `source` of `id` read against `plan` with no shard held, or `None`
+    /// when it takes another path ([`oss_shard_engine::Shard::read_ahead`]).
+    #[must_use]
+    pub fn read_ahead(
+        plan: &FastPlan,
+        id: &str,
+        source: &[u8],
+        routing: Option<&str>,
+    ) -> Option<Fast> {
+        oss_shard_engine::Shard::read_ahead(plan, id, source, routing)
+    }
+
+    /// [`LocalShard::index`] with `ahead`, the source already read against
+    /// [`LocalShard::fast_plan`]'s plan; read again here when that plan is
+    /// no longer current.
+    ///
+    /// # Errors
+    ///
+    /// As [`LocalShard::index`].
+    pub fn index_read(
+        &mut self,
+        id: &str,
+        source: &[u8],
+        routing: Option<&str>,
+        create: bool,
+        expect: &Expect,
+        ahead: Option<Fast>,
+    ) -> Result<Written, EngineError> {
         self.ensure_open()?;
         let written = self
             .shard
-            .index_routed(id, source, routing, create, expect)?;
+            .index_read(id, source, routing, create, expect, ahead)?;
         self.dirty = true;
         self.tracker.advance_max_seq_no(written.seq_no);
         let added = self.translog.add(&Operation::Index(IndexOp {
