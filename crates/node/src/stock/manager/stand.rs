@@ -79,7 +79,7 @@ pub(crate) enum Out {
     Apply(Arc<ClusterState>),
     /// A publish quorum accepted the state of this term and version: the
     /// term check answers it, before the commits that follow go out.
-    Committed(Box<super::TermVersion>),
+    Committed(Arc<super::TermVersion>),
 }
 
 enum Purpose {

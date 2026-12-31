@@ -23,7 +23,7 @@ use oss_transport::exception::{ExceptionKind, RemoteException};
 use oss_transport::server::{Handler, Request};
 use oss_transport::stream::Output;
 
-use super::{Answering, Unserved};
+use super::{Answering, Out, Unserved};
 
 /// `GetTermVersionAction.NAME`.
 pub(crate) const TERM: &str = "internal:monitor/term";
@@ -66,26 +66,47 @@ impl TermVersion {
 
 /// The newest term and version the leader committed or applied.
 #[derive(Debug, Default)]
-pub(crate) struct Newest(Mutex<Option<TermVersion>>);
+pub(crate) struct Newest(Mutex<Option<Arc<TermVersion>>>);
 
 impl Newest {
     /// Keeps `seen` when its term and version are past the one held.
-    pub(crate) fn offer(&self, seen: TermVersion) {
+    pub(crate) fn offer(&self, seen: &Arc<TermVersion>) {
         let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if held
-            .as_ref()
-            .is_none_or(|h| (seen.term, seen.version) > (h.term, h.version))
-        {
-            *held = Some(seen);
+        if Self::past(held.as_deref(), seen.term, seen.version) {
+            *held = Some(Arc::clone(seen));
+        }
+    }
+
+    /// Keeps `state`'s term and version when past the one held.
+    pub(crate) fn offer_state(&self, state: &ClusterState) {
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let (term, version) = (state.metadata.coordination.term, state.version);
+        if Self::past(held.as_deref(), term, version) {
+            // ALLOC: one term and version per state applied past the commit.
+            *held = Some(Arc::new(TermVersion::of(state)));
         }
     }
 
     /// The newest held, if any.
-    pub(crate) fn get(&self) -> Option<TermVersion> {
+    pub(crate) fn get(&self) -> Option<Arc<TermVersion>> {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    fn past(held: Option<&TermVersion>, term: i64, version: i64) -> bool {
+        held.is_none_or(|h| (term, version) > (h.term, h.version))
+    }
+}
+
+/// What the driver notes of the Stand's `out` for the term check: a
+/// state a publish quorum accepted, or one this node applied.
+pub(crate) fn note(answering: &Answering, out: &Out) {
+    match out {
+        Out::Committed(committed) => answering.newest.offer(committed),
+        Out::Apply(state) => answering.newest.offer_state(state),
+        Out::Send { .. } | Out::Reply { .. } | Out::Fail { .. } => {}
     }
 }
 

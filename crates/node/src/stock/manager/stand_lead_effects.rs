@@ -153,8 +153,8 @@ impl Stand {
                     .and_then(|lead| lead.leader.publishing(version));
                 if let Some((state, _)) = published {
                     let committed = TermVersion::of(state);
-                    // ALLOC: one boxed term and version per committed state.
-                    self.out.push_back(Out::Committed(Box::new(committed)));
+                    // ALLOC: one shared term and version per committed state.
+                    self.out.push_back(Out::Committed(Arc::new(committed)));
                 }
             }
             Effect::NodeAck {

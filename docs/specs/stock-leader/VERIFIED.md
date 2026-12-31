@@ -114,7 +114,7 @@ A code review (subagent) found no blocking issue and confirmed the 43 examples m
 
 ## The term check answers the newest committed state
 
-2026-12-31, on the branch of its PR. `cargo test -p oss-node --all-features --lib stock::`: 753 passed. Clippy with `-D warnings` clean.
+2026-12-31, on the branch of its PR. `cargo test -p oss-node --all-features --lib stock::`: 755 passed. Clippy with `-D warnings` clean. Rig: `docs/specs/stock-leader/rig_lead.py` PASS against stock 3.10.0 (its reads run between publications, so it shows the answer still matches a Java node's state, not the shorter window during one).
 
-- AC-28: `only_a_newer_term_or_version_replaces_the_one_held` and `a_leader_answers_the_term_and_version_of_the_newest_state_it_committed` in crates/node/src/stock/manager/serve_term_tests.rs; `a_java_joiner_is_validated_published_answered_and_handed_the_role` in stand_lead_tests.rs checks, through its joining helper, that the committed term and version reach the driver before the commit is sent.
+- AC-28: `only_a_newer_term_or_version_replaces_the_one_held` and `a_leader_answers_the_term_and_version_of_the_newest_state_it_committed` in crates/node/src/stock/manager/serve_term_tests.rs; `a_java_joiner_is_validated_published_answered_and_handed_the_role` in stand_lead_tests.rs checks, through its joining helper, that the committed term and version reach the driver before the commit is sent; `the_driver_notes_each_commit_and_apply_for_the_term_check` and `a_member_that_stepped_down_refuses_though_it_holds_a_commit` in serve_term_tests.rs.
 

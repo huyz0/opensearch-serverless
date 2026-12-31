@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use oss_stock_coordination::{CallFailure, CallId, Effect, Follower, Millis, Mode, RequestId};
 
-use super::manager::{Answering, Out, Stand, TermVersion, random_long};
+use super::manager::{Answering, Out, Stand, note_term, random_long};
 use oss_transport::client::Client;
 use oss_transport::exception::RemoteException;
 use oss_transport::node::{DiscoveryNode, TransportAddress};
@@ -327,6 +327,7 @@ impl Run {
     }
 
     fn stood(&mut self, out: Out) {
+        note_term(&self.handing_on, &out);
         let refused = match out {
             Out::Send {
                 call,
@@ -356,14 +357,10 @@ impl Run {
                 // ALLOC: one state UUID per committed state.
                 view.applied_uuid = Some(state.state_uuid.clone());
                 drop(view);
-                self.handing_on.newest.offer(TermVersion::of(&state));
                 self.committed.applied(state);
                 None
             }
-            Out::Committed(committed) => {
-                self.handing_on.newest.offer(*committed);
-                None
-            }
+            Out::Committed(_) => None,
         };
         if let Some(event) = refused {
             self.own.push_back(event);
