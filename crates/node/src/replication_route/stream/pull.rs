@@ -169,9 +169,25 @@ impl ReplicationService {
         else {
             return (None, 0);
         };
+        let (pulled, requests, busy) = self.pull_from(job, mates, (&poller, bucket));
+        if pulled.is_none() {
+            // The node reads the bucket itself.
+            self.role.migration_nudges().note_leader_fallback(busy);
+        }
+        (pulled, requests)
+    }
+
+    /// [`Self::pull`] from `poller`, the designated poller of `bucket`,
+    /// and whether a no came from a poller busy reading the bucket.
+    fn pull_from(
+        &self,
+        job: &Job,
+        mates: &[(Arc<Follow>, Seen)],
+        (poller, bucket): (&str, &str),
+    ) -> (Option<Pulled>, u64, bool) {
         let now = crate::clock::now_millis();
-        if self.stream.unreached.holds(&poller, now) {
-            return (None, 0);
+        if self.stream.unreached.holds(poller, now) {
+            return (None, 0, false);
         }
         let follows = std::iter::once((&*job.follow.leader_uuid, &job.seen)).chain(
             mates
@@ -183,21 +199,31 @@ impl ReplicationService {
             let (answer, read) = self.poll_answer(&ask);
             (answer, u64::from(read))
         } else {
-            match self.role.leader_poll_remote(&poller, &ask) {
+            match self.role.leader_poll_remote(poller, &ask) {
                 Ok(answer) => (answer, 0),
                 Err(e) => {
-                    self.stream.unreached.mark(&poller, now);
+                    self.stream.unreached.mark(poller, now);
                     oss_obs::info!(
                         "leader poller not reached; reading the bucket here",
-                        poller = poller.as_str(),
+                        poller = poller,
                         reason = e.as_str()
                     );
-                    return (None, 0);
+                    return (None, 0, false);
                 }
             }
         };
-        (Pulled::of_answer(answer, ask.min_generation), requests)
+        let busy = busy(&answer);
+        (
+            Pulled::of_answer(answer, ask.min_generation),
+            requests,
+            busy,
+        )
     }
+}
+
+/// Whether `answer` is a poller's no while it reads the bucket itself.
+fn busy(answer: &LeaderPollResponse) -> bool {
+    matches!(answer, LeaderPollResponse::ReadYourself(why) if why == super::poller::BUSY)
 }
 
 #[cfg(test)]

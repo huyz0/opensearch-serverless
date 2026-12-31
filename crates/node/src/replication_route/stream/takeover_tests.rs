@@ -21,6 +21,8 @@ fn record(node: Option<&str>, ephemeral: Option<&str>, started: u64) -> Follow {
         shards: 1,
         state: State::Bootstrapping,
         reason: None,
+        reason_kind: None,
+        epoch: 0,
         started_millis: started,
         node: node.map(Into::into),
         ephemeral: ephemeral.map(Into::into),

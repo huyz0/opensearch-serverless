@@ -1,6 +1,6 @@
-//! `/_plugins/_replication/{index}/_start`, `_status` and `_stop`: follows
-//! of a leader index in another deployment's store (ADR 0085 as amended,
-//! `docs/specs/replication` AC-10 to AC-12).
+//! `/_plugins/_replication/{index}/_start`, `_status`, `_pause`, `_resume`
+//! and `_stop`: follows of a leader index in another deployment's store
+//! (ADR 0085 as amended, `docs/specs/replication` AC-10 to AC-12, AC-24).
 //!
 //! `_start` creates the follower with the leader's shard count and mapping
 //! and its write block, writes the follow's registry entry and then its
@@ -10,6 +10,8 @@
 //! the manifest's term, and lifts the block.
 
 mod bootstrap;
+mod mark;
+mod pause;
 pub(crate) mod settings;
 mod start;
 mod stop;
@@ -139,6 +141,7 @@ fn status_body(record: &Follow) -> String {
         // The stock plugin forgets a stopped follow.
         State::Stopped => NOT_IN_PROGRESS,
         State::Failed => "FAILED",
+        State::Paused => "PAUSED",
     };
     // ALLOC: one answer a request, bounded by the record's.
     let mut out = String::from("{\"status\":");
@@ -215,7 +218,8 @@ pub(crate) fn mount(
 }
 
 fn routes(router: Router, service: Arc<ReplicationService>) -> Result<Router, RouteError> {
-    let (start, status, stop) = (Arc::clone(&service), Arc::clone(&service), service);
+    let (start, status) = (Arc::clone(&service), Arc::clone(&service));
+    let (pause, resume, stop) = (Arc::clone(&service), Arc::clone(&service), service);
     router
         .route(
             Method::Put,
@@ -228,6 +232,18 @@ fn routes(router: Router, service: Arc<ReplicationService>) -> Result<Router, Ro
             "/_plugins/_replication/{index}/_status",
             &[],
             move |req: &mut Request<'_>, resp: &mut Response<'_>| status.status(req, resp),
+        )?
+        .route(
+            Method::Post,
+            "/_plugins/_replication/{index}/_pause",
+            &[],
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| pause.pause(req, resp),
+        )?
+        .route(
+            Method::Post,
+            "/_plugins/_replication/{index}/_resume",
+            &[],
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| resume.resume(req, resp),
         )?
         .route(
             Method::Post,
