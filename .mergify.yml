@@ -1,0 +1,32 @@
+# Merge queue for main (docs/ci.md, "Merge queue"). A pull request is queued
+# by ticking "Queue this pull request" in Mergify's comment on it
+# (scripts/mergify-queue.sh does that from a session) or by a comment that
+# starts with `@mergifyio queue`. A push to a queued pull request dequeues it.
+queue_rules:
+  - name: default
+    # A pull request enters the queue once its own run passed ...
+    queue_conditions:
+      - check-success = ci
+    # ... and merges once a batch holding it passed: queue-ok runs only on
+    # Mergify's batch drafts (ci.yml), so no pull request merges on its own
+    # run alone.
+    merge_conditions:
+      - check-success = queue-ok
+    merge_method: squash
+    # The squash commit is the pull request's title and body, as before the
+    # switch; the message is passed explicitly, so GitHub adds no trailer.
+    commit_message_format:
+      title: pr-title
+      body: pr-body
+    # One queue run (one ci job, up to about 35 minutes) checks up to 8 pull
+    # requests; a failing batch is split until the culprit leaves the queue.
+    batch_size: 8
+    batch_max_wait_time: 10 min
+    checks_timeout: 2 hours
+
+merge_queue:
+  # No label when a pull request leaves the queue: labels only add events.
+  dequeued_label: null
+  # Two batches at once leave most of the 20-job free runner pool to pull
+  # requests; more would spread it over runs a failure ahead throws away.
+  max_parallel_checks: 2

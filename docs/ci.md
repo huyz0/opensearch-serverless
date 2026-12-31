@@ -88,44 +88,80 @@ Record the exact head and dirty changes (the commands print head/dirty state), b
 
 ## Merge queue
 
-`ci.yml` also runs on `merge_group`, the queue's merge of `main` and the queued
-pull requests, with the steps chosen by what the group changes against `main`
-(the PR-only steps, PR text, commit messages, torch worker and mutants, are
-skipped). The queue itself is a ruleset on `main` that requires `ci`;
-`scripts/merge-queue-setup.sh` creates it. Once it is on, a green PR is
-enqueued with auto-merge (`gh api -X PUT repos/zeroio/opensearch-serverless/pulls/N/ccr/auto_merge -f merge_method=squash`),
-not merged directly, and the squash commit takes the PR title and body.
+The queue is Mergify ([`.mergify.yml`](../.mergify.yml)), as in lucene-rust.
+A pull request enters it once its own `ci` run passed; Mergify then tests a
+batch of up to 8 queued pull requests through a draft pull request from a
+`mergify/merge-queue/*` branch (`main` plus one merge commit per pull
+request, those of the batches ahead first), at most two batches at once.
+`ci.yml` runs on that draft like on any pull request, with the pull-request-only
+steps skipped (PR text, commit messages, torch worker, mutants), and its
+`queue-ok` job, which exists only on a draft, is what the batch must pass. A
+passed batch lands as one squash commit per pull request, its title and body
+the commit message (passed explicitly, so GitHub adds no trailer). A failing
+batch is split until the culprit leaves the queue.
+
+- **Queue a pull request:** tick "Queue this pull request" in Mergify's comment
+  on it. From a session, `scripts/mergify-queue.sh <n>...` ticks it: an
+  `@mergifyio queue` comment written by a session arrives rewritten and Mergify
+  never sees it. A person may comment `@mergifyio queue`.
+- **A push to a queued pull request dequeues it;** after the push, queue it
+  again (the box reads "Requeue").
+- **No `labeled` trigger:** Mergify labels pull requests as they enter and leave
+  the queue, and a run per label would cancel the one in flight and dequeue the
+  pull request. Mergify's edits to a draft's description start no check either
+  (the job is skipped for them).
+- **A replaced batch stops:** when a pull request ahead fails or leaves,
+  Mergify closes the draft and deletes its branch; the draft's run finds its
+  branch gone and cancels itself.
+- **Budgets on a batch:** a budget that each pull request passes alone can fail
+  on the batch's combined change.
+- **Setup** (admin, once): the Mergify app has access to the repository, the
+  organisation is active on dashboard.mergify.com, and
+  `scripts/merge-queue-setup.sh` sets the ruleset on `main`: `ci` required,
+  the Mergify app exempt. `scripts/merge-queue-setup.sh --github` puts GitHub's
+  own queue back (its ruleset adds the `merge_queue` rule, and a pull request is
+  then enqueued with `gh api -X PUT repos/zeroio/opensearch-serverless/pulls/N/ccr/auto_merge -f merge_method=squash`);
+  `ci.yml` still serves its `merge_group` runs.
 
 ### No commit checked twice
 
 A pull request is checked on its branch, again in the queue, and once more on
 `main` after it lands. `scripts/ci-tested.py` removes the repeats:
 
-- **Queue run.** The pull request's last passed run recorded the `main` it was
-  merged with (a `tested on` notice). The queue run diffs that `main` against
-  its own parent and tests again only the crates that both the pull request
-  and those later `main` changes reach (`ci-changes.py --retest-after`). A
-  crate only the pull request reaches has the closure its own run tested; one
-  only `main` reaches was checked when that change went through the queue. The
-  tree checks always run. With no record, or a `main` that is not an ancestor
-  of the parent, every affected crate runs, as before.
-- **Main push.** The queue pushes the commit it checked, so a `main` push whose
-  commit passed a queue run builds the workspace's test binaries (main alone
-  writes the caches), runs fmt, clippy and rustdoc (builds the caches keep too)
-  and runs no test. A commit that reached `main` any other
-  way runs everything. Tests across the whole workspace still run nightly
-  under coverage.
+- **Queue run.** Each pull request's last passed run recorded the `main` it
+  was merged with (a `tested on` notice). For each pull request of the draft
+  (`ci-tested.py batch`), what moved under it is the `main` changes since that
+  record plus the other pull requests in the draft; the queue run tests again
+  only the crates that both the pull request and what moved under it reach,
+  for every pull request, and their union (`ci-changes.py --retest-each`). A
+  crate only one pull request reaches, with nothing under it moved, has the
+  closure that pull request's own run tested; one no pull request reaches is
+  as `main` had it, checked when its change went through the queue. The tree
+  checks always run. With no record for any one pull request, a record on a
+  `main` that is not an ancestor of the draft's parent, or a draft that is not
+  a chain of one merge per pull request on `main`, every affected crate runs.
+  GitHub's queue (`merge_group`) does the same with one pull request per entry
+  (`ci-tested.py parent`, `--retest-after`).
+- **Main push.** A batch run records the trees of its draft's merge commits (a
+  `queue trees` notice): the last is the tree it tested, and each earlier one
+  is `main` with the batch's first pull requests, the state Mergify's squash
+  commits pass through as they land one by one. A `main` push whose tree a
+  passed batch recorded (or, with GitHub's queue, whose commit a queue run
+  passed) builds the workspace's test binaries (main alone writes the caches),
+  runs fmt, clippy and rustdoc (builds the caches keep too) and runs no test.
+  The earlier trees were not tested apart from the rest of their batch, as
+  Mergify itself merges them on the batch's result. A commit that reached
+  `main` any other way runs everything. Tests across the whole workspace still
+  run nightly under coverage.
 
-Both rest on the queue's ruleset as `merge-queue-setup.sh` writes it: one pull
-request per queue entry, `ALLGREEN` grouping (every entry's run must pass, so
-the parent a queue run leans on was itself checked), squash merges. Switching
-to `HEADGREEN` or to entries holding several pull requests needs this logic
-revisited first.
+Both rest on every merged pull request having passed in a queue run that held
+it, which Mergify's `merge_conditions` (`queue-ok`) and GitHub's `ALLGREEN`
+grouping guarantee.
 
 ## Enforced by
 
 - `scripts/ci-changes.py --self-test` (in the tree-checks step) pins the path classification.
-- `scripts/ci-tested.py --self-test` pins how an earlier passed run is found: only a job whose last step passed, only a record for the same head, only a queue branch.
+- `scripts/ci-tested.py --self-test` pins how an earlier passed run is found: only a job whose last step passed, only a record for the same head, only a queue branch, only a Mergify draft branch of this repository, only a draft that is a chain of merges on `main`.
 - `scripts/ci-code-run.py --self-test` pins the text-only run's verdict: no code run, a cancelled one or a failed one fails; a passed one passes; one still going waits.
 - The workflows themselves; changing one runs everything, so a broken workflow shows at once.
 - Not mechanical: keeping the PR job under 10 minutes. Watch the weekly report.

@@ -9,13 +9,21 @@
 # arm64 run nightly (nightly.yml), not here.
 #
 # No commit is checked twice (scripts/ci-tested.py): a queue run tests again
-# only the crates that both its pull request and the `main` commits since that
-# pull request's passed run reach, and a `main` push of a commit the queue
-# already passed only builds, to refresh the caches that only main writes.
+# only the crates that both a queued pull request and what moved under it (the
+# `main` commits since its passed run, the other pull requests of its batch)
+# reach, and a `main` push of a tree the queue already passed only builds, to
+# refresh the caches that only main writes.
+#
+# The merge queue is Mergify (.mergify.yml): it tests a batch through a draft
+# pull request from a mergify/merge-queue/* branch, and merges the batch once
+# that draft's `queue-ok` passes. GitHub's own queue (merge_group) is still
+# served, so either queue works while the switch is made (docs/ci.md).
 name: ci
 
 on:
   pull_request:
+    # No `labeled`: Mergify labels a pull request as it enters and leaves the
+    # queue, and a run per label would cancel the one in flight and dequeue it.
     types: [opened, synchronize, reopened, ready_for_review, edited]
   push:
     branches: [main]
@@ -36,9 +44,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Annotations (ci-tested.py) are read without `checks: read` because the
-# repository is public.
+# repository is public. `actions: write` lets a replaced batch cancel its run.
 permissions:
-  actions: read
+  actions: write
   contents: read
   pull-requests: write
 
@@ -53,16 +61,45 @@ env:
   # mutant that loops while it allocates fails its own test instead of
   # killing the runner (scripts/memcap-runner.sh).
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ github.workspace }}/scripts/memcap-runner.sh
+  # A Mergify batch draft: a pull request from this repository's
+  # mergify/merge-queue/* branch (a fork may name a branch so; it is no draft).
+  MERGIFY_RUN: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.head.repo.full_name == github.repository }}
+  # A pull request's own run. The steps that judge one pull request's text,
+  # commits and changed lines (description, commit messages, torch worker,
+  # mutants) run only here, never in either queue's run.
+  PR_RUN: ${{ github.event_name == 'pull_request' && !(startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.head.repo.full_name == github.repository) }}
 
 jobs:
   ci:
-    # Drafts cost nothing until they are marked ready.
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    # Drafts cost nothing until they are marked ready, except Mergify's batch
+    # drafts, which are the queue's test. Mergify edits a draft's description
+    # as the batch moves: those edits check nothing (a skipped `ci` satisfies
+    # the ruleset on the draft; queue-ok reads the code run).
+    if: >-
+      github.event_name != 'pull_request'
+      || (startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.head.repo.full_name == github.repository && github.event.action != 'edited')
+      || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     # Cold builds and the EBS fleet tests can take over 35 minutes.
     # Leave room for the separate 7-minute mutation cap and job cleanup.
     timeout-minutes: 50
     steps:
+      # Mergify closes a batch's draft and deletes its branch when the batch is
+      # replaced (a pull request ahead failed or left), but the draft's run
+      # goes on. A run whose branch is gone cancels itself.
+      - name: stop if this merge-queue batch was replaced
+        if: env.MERGIFY_RUN == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rc=0
+          git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "refs/heads/$GITHUB_HEAD_REF" > /dev/null || rc=$?
+          if [ "$rc" = 2 ]; then
+            echo "::notice::$GITHUB_HEAD_REF no longer exists: the queue replaced this batch"
+            gh run cancel "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" || true
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -77,7 +114,7 @@ jobs:
           QUEUE_REF: ${{ github.event.merge_group.head_ref }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          verified=false retest=""
+          verified=false retest="" trees=""
           if [ "$EVENT" = "pull_request" ] || [ "$EVENT" = "merge_group" ]; then
             git diff --name-only "$BASE...$HEAD" > "$RUNNER_TEMP/changed.txt"
             git diff --name-only --diff-filter=A "$BASE...$HEAD" > "$RUNNER_TEMP/added.txt"
@@ -94,18 +131,30 @@ jobs:
               echo "pull request passed on ${tested:0:12}; $(wc -l < "$RUNNER_TEMP/delta.txt") paths changed on main since"
               retest="--retest-after $RUNNER_TEMP/delta.txt"
             fi
+          elif [ "$MERGIFY_RUN" = "true" ]; then
+            # The draft is `main` plus one merge per pull request of the batch
+            # (and of the batches ahead of it). Each pull request's own run
+            # passed on some `main`: test again only what both it and what
+            # moved under it reach. Any gap runs every affected crate.
+            python3 scripts/ci-tested.py batch "$GITHUB_REPOSITORY" "$RUNNER_TEMP/batch" > "$RUNNER_TEMP/batch.txt"
+            cat "$RUNNER_TEMP/batch.txt"
+            trees=$(sed -n 's/^trees=//p' "$RUNNER_TEMP/batch.txt")
+            if grep -q '^batch=[1-9]' "$RUNNER_TEMP/batch.txt"; then
+              retest="--retest-each $RUNNER_TEMP/batch"
+            fi
           elif [ "$EVENT" = "push" ] && [ "$GITHUB_REF" = refs/heads/main ]; then
-            python3 scripts/ci-tested.py merged "$GITHUB_REPOSITORY" "$GITHUB_SHA" > "$RUNNER_TEMP/merged.txt"
+            python3 scripts/ci-tested.py merged "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$(git rev-parse "$GITHUB_SHA^{tree}")" > "$RUNNER_TEMP/merged.txt"
             grep -q '^verified=true$' "$RUNNER_TEMP/merged.txt" && verified=true
           fi
           echo "verified=$verified" | tee -a "$GITHUB_OUTPUT"
+          echo "trees=$trees" >> "$GITHUB_OUTPUT"
           # shellcheck disable=SC2086
           python3 scripts/ci-changes.py "$RUNNER_TEMP/changed.txt" $retest | tee -a "$GITHUB_OUTPUT"
           # A description edit changes no code: check the PR text only.
           case "$ACTION" in edited) echo "text_only=true" >> "$GITHUB_OUTPUT";; *) echo "text_only=false" >> "$GITHUB_OUTPUT";; esac
 
       - name: pull request description and risk
-        if: github.event_name == 'pull_request'
+        if: env.PR_RUN == 'true'
         env:
           BODY: ${{ github.event.pull_request.body }}
           TITLE: ${{ github.event.pull_request.title }}
@@ -138,13 +187,13 @@ jobs:
       # check name as the code run on this commit: it passes only if a code
       # run on the commit passed every step (scripts/ci-code-run.py).
       - name: code run on this commit (text edits only)
-        if: github.event_name == 'pull_request' && steps.changes.outputs.text_only == 'true'
+        if: env.PR_RUN == 'true' && steps.changes.outputs.text_only == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci-code-run.py "$GITHUB_REPOSITORY" "${{ github.event.pull_request.head.sha }}" "$GITHUB_RUN_ID"
 
       - name: commit messages
-        if: github.event_name == 'pull_request' && steps.changes.outputs.text_only == 'false'
+        if: env.PR_RUN == 'true' && steps.changes.outputs.text_only == 'false'
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
@@ -288,7 +337,7 @@ jobs:
       # tools/torch-worker is its own workspace (docs/adr/0096), so the steps above never
       # build it: it runs here when the worker, its shared frame file or its fixture changed.
       - name: torch worker (fmt, clippy, tests on libtorch)
-        if: github.event_name == 'pull_request' && steps.changes.outputs.text_only == 'false'
+        if: env.PR_RUN == 'true' && steps.changes.outputs.text_only == 'false'
         # Main never runs it, so the cache never holds it: every lookup misses.
         env:
           RUSTC_WRAPPER: ""
@@ -301,11 +350,11 @@ jobs:
           fi
 
       - name: mutants (changed lines)
-        if: github.event_name == 'pull_request' && steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
+        if: env.PR_RUN == 'true' && steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-mutants
-      - if: github.event_name == 'pull_request' && steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
+      - if: env.PR_RUN == 'true' && steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
         # In place, on the tree the tests step just built: the runner is
         # thrown away, and a copy of the tree would rebuild every dependency.
         # A mutant's compiles all miss the cache, so they skip its lookups.
@@ -320,11 +369,30 @@ jobs:
 
       # Last, and only when every step above passed: what ci-code-run.py looks
       # for in a text-only run's wake. A pull request run also records the
-      # `main` it was merged with, for its queue run (ci-tested.py parent).
+      # `main` it was merged with, for its queue run (ci-tested.py parent and
+      # batch); a Mergify batch run records its draft's trees, for the `main`
+      # runs of the commits it lands (ci-tested.py merged).
       - name: code checked
         if: steps.changes.outputs.text_only == 'false'
+        env:
+          TREES: ${{ steps.changes.outputs.trees }}
         run: |
           echo "every step passed"
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git rev-parse -q --verify HEAD^2 > /dev/null; then
+          if [ "$PR_RUN" = true ] && git rev-parse -q --verify HEAD^2 > /dev/null; then
             echo "::notice title=tested on::parent=$(git rev-parse HEAD^1) head=$(git rev-parse HEAD^2)"
           fi
+          if [ "$MERGIFY_RUN" = true ] && [ -n "$TREES" ]; then
+            echo "::notice title=queue trees::$TREES"
+          fi
+
+  # The check Mergify's merge_conditions require (.mergify.yml). It exists only
+  # on a batch draft's run, so no pull request merges on its own run alone.
+  queue-ok:
+    name: queue-ok
+    if: always() && startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.head.repo.full_name == github.repository && github.event.action != 'edited'
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: the batch passed every check
+        run: test "${{ needs.ci.result }}" = success
