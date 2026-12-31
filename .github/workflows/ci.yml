@@ -24,7 +24,10 @@ on:
   pull_request:
     # No `labeled`: Mergify labels a pull request as it enters and leaves the
     # queue, and a run per label would cancel the one in flight and dequeue it.
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    # No `edited`: pr-text.yml checks a description edit under its own check
+    # name; here an edit run would post `ci` and `queue-ok` on a batch draft
+    # (Mergify edits those as the batch moves) over the code run's.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   # The merge queue's temporary branch (gh-readonly-queue/main/*): main plus
@@ -35,12 +38,9 @@ on:
 # A newer push to the same PR replaces the run in flight, and a newer main
 # commit replaces the main run still waiting to start (it holds every earlier
 # commit) but never one that is running, so a burst of merges still ends in a
-# finished run.
-# Description edits run in a group of their own, so editing a PR never cancels
-# the run that checks its code. Label changes start no run: the checks read
-# no label.
+# finished run. Label changes and description edits start no run.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'edited' && 'text' || 'code' }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Annotations (ci-tested.py) are read without `checks: read` because the
@@ -72,12 +72,10 @@ env:
 jobs:
   ci:
     # Drafts cost nothing until they are marked ready, except Mergify's batch
-    # drafts, which are the queue's test. Mergify edits a draft's description
-    # as the batch moves: those edits check nothing (a skipped `ci` satisfies
-    # the ruleset on the draft; queue-ok reads the code run).
+    # drafts, which are the queue's test.
     if: >-
       github.event_name != 'pull_request'
-      || (startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.head.repo.full_name == github.repository && github.event.action != 'edited')
+      || (startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.head.repo.full_name == github.repository)
       || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     # Cold builds and the EBS fleet tests can take over 35 minutes.
@@ -100,15 +98,17 @@ jobs:
             exit 1
           fi
 
+      # No token left in .git/config: the build and tests run the branch's
+      # code, and the job's token can write to pull requests and runs.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: what changed
         id: changes
         env:
           EVENT: ${{ github.event_name }}
-          ACTION: ${{ github.event.action }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           QUEUE_REF: ${{ github.event.merge_group.head_ref }}
@@ -116,8 +116,10 @@ jobs:
         run: |
           verified=false retest="" trees=""
           if [ "$EVENT" = "pull_request" ] || [ "$EVENT" = "merge_group" ]; then
-            git diff --name-only "$BASE...$HEAD" > "$RUNNER_TEMP/changed.txt"
-            git diff --name-only --diff-filter=A "$BASE...$HEAD" > "$RUNNER_TEMP/added.txt"
+            # --no-renames: a moved file is a change to both its old and new
+            # place, so the crate it left is tested too.
+            git diff --name-only --no-renames "$BASE...$HEAD" > "$RUNNER_TEMP/changed.txt"
+            git diff --name-only --no-renames --diff-filter=A "$BASE...$HEAD" > "$RUNNER_TEMP/added.txt"
           else
             echo Cargo.lock > "$RUNNER_TEMP/changed.txt"; : > "$RUNNER_TEMP/added.txt"
           fi
@@ -127,7 +129,7 @@ jobs:
             # the queue's parent, or every affected crate runs.
             tested=$(python3 scripts/ci-tested.py parent "$GITHUB_REPOSITORY" "$QUEUE_REF" | sed -n 's/^tested_parent=//p')
             if [ -n "$tested" ] && git merge-base --is-ancestor "$tested" "$BASE" 2>/dev/null; then
-              git diff --name-only "$tested" "$BASE" > "$RUNNER_TEMP/delta.txt"
+              git diff --name-only --no-renames "$tested" "$BASE" > "$RUNNER_TEMP/delta.txt"
               echo "pull request passed on ${tested:0:12}; $(wc -l < "$RUNNER_TEMP/delta.txt") paths changed on main since"
               retest="--retest-after $RUNNER_TEMP/delta.txt"
             fi
@@ -150,8 +152,6 @@ jobs:
           echo "trees=$trees" >> "$GITHUB_OUTPUT"
           # shellcheck disable=SC2086
           python3 scripts/ci-changes.py "$RUNNER_TEMP/changed.txt" $retest | tee -a "$GITHUB_OUTPUT"
-          # A description edit changes no code: check the PR text only.
-          case "$ACTION" in edited) echo "text_only=true" >> "$GITHUB_OUTPUT";; *) echo "text_only=false" >> "$GITHUB_OUTPUT";; esac
 
       - name: pull request description and risk
         if: env.PR_RUN == 'true'
@@ -162,38 +162,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          # The event's body is the one at push time; read the current one, so a
-          # description fixed after the push is what this run checks.
-          gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/body.md" 2>/dev/null \
-            || printf '%s' "$BODY" > "$RUNNER_TEMP/body.md"
-          gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json title --jq .title > "$RUNNER_TEMP/title.txt" 2>/dev/null \
-            || printf '%s' "$TITLE" > "$RUNNER_TEMP/title.txt"
-          # The tool layer appends a Claude Code footer to every body a session
-          # writes, and again on each edit through it; the owner's rule is no
-          # AI attribution. Remove that footer with this job's token (an edit
-          # made with it starts no further run). If the edit fails, the
-          # unstripped body is checked, and check-pr.py refuses it.
-          cp "$RUNNER_TEMP/body.md" "$RUNNER_TEMP/body.orig.md"
-          if python3 scripts/strip-pr-footer.py "$RUNNER_TEMP/body.md"; then
-            gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/body.md" \
-              || { echo "::warning::could not remove the footer from the PR body"; cp "$RUNNER_TEMP/body.orig.md" "$RUNNER_TEMP/body.md"; }
-          fi
-          out=$(python3 scripts/check-pr.py --title "$RUNNER_TEMP/title.txt" --body "$RUNNER_TEMP/body.md" --labels "$LABELS" \
-                --changed "$RUNNER_TEMP/changed.txt" --added "$RUNNER_TEMP/added.txt") && rc=0 || rc=$?
-          printf '%s\n' "$out"
-          exit $rc
-
-      # A text-only run proves nothing about the code, and reports the same
-      # check name as the code run on this commit: it passes only if a code
-      # run on the commit passed every step (scripts/ci-code-run.py).
-      - name: code run on this commit (text edits only)
-        if: env.PR_RUN == 'true' && steps.changes.outputs.text_only == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci-code-run.py "$GITHUB_REPOSITORY" "${{ github.event.pull_request.head.sha }}" "$GITHUB_RUN_ID"
+          scripts/pr-text.sh "$RUNNER_TEMP/pr"
+          python3 scripts/check-pr.py --title "$RUNNER_TEMP/pr/title.txt" --body "$RUNNER_TEMP/pr/body.md" --labels "$LABELS" \
+            --changed "$RUNNER_TEMP/changed.txt" --added "$RUNNER_TEMP/added.txt"
 
       - name: commit messages
-        if: env.PR_RUN == 'true' && steps.changes.outputs.text_only == 'false'
+        if: env.PR_RUN == 'true'
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
@@ -206,18 +180,18 @@ jobs:
           done
 
       - name: tree checks (no build)
-        if: steps.changes.outputs.text_only == 'false' && steps.changes.outputs.verified == 'false'
+        if: steps.changes.outputs.verified == 'false'
         run: scripts/tree-checks.sh
 
       - name: toolchain
-        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
+        if: steps.changes.outputs.rust == 'true'
         run: rustup show
 
       # Keep room for the workspace test binaries and for relinking them during
       # mutation testing: with the Android SDK alone gone, a full Rust run
       # still ran out of disk mid-test (28 Dec). None of these toolchains is used.
       - name: reclaim unused preinstalled toolchains on disposable runners
-        if: runner.environment == 'github-hosted' && steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
+        if: runner.environment == 'github-hosted' && steps.changes.outputs.rust == 'true'
         run: |
           df -h "$GITHUB_WORKSPACE"
           sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
@@ -235,11 +209,11 @@ jobs:
       # back only within the same `key`.
       - name: profile hash
         id: profile
-        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
+        if: steps.changes.outputs.rust == 'true'
         run: |
           python3 -c 'import hashlib, json, tomllib; p = tomllib.load(open("Cargo.toml", "rb")).get("profile", {}); print("hash=" + hashlib.sha256(json.dumps(p, sort_keys=True).encode()).hexdigest()[:16])' >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@v2
-        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
+        if: steps.changes.outputs.rust == 'true'
         with:
           key: profile-${{ steps.profile.outputs.hash }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -256,11 +230,11 @@ jobs:
       # Cargo does not fingerprint the wrapper, so a step may turn it off
       # without rebuilding the tree.
       - uses: mozilla-actions/sccache-action@v0.0.9
-        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
+        if: steps.changes.outputs.rust == 'true'
         with:
           version: v0.23.0
       - name: use sccache
-        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
+        if: steps.changes.outputs.rust == 'true'
         run: |
           {
             echo "SCCACHE_GHA_ENABLED=true"
@@ -275,7 +249,7 @@ jobs:
       # lucene-rust's build script downloads its data jars (hash-pinned) from
       # Maven Central, which answers 429 to a busy runner pool: keep them.
       - uses: actions/cache@v4
-        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
+        if: steps.changes.outputs.rust == 'true'
         with:
           path: ~/.cache/lucene-rust-data
           key: lucene-rust-data-${{ hashFiles('Cargo.lock') }}
@@ -284,7 +258,7 @@ jobs:
       # A workspace build unifies features, so a module that needs another
       # role's feature only fails when a role builds alone.
       - name: cargo check -p oss-node, each role alone
-        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
+        if: steps.changes.outputs.rust == 'true'
         run: |
           for features in "" reader writer coordinator reader,writer reader,coordinator writer,coordinator; do
             cargo check --locked -p oss-node --no-default-features --features "$features"
@@ -293,7 +267,7 @@ jobs:
       # Kept on a commit the queue passed: clippy and rustdoc builds fill the
       # caches PR runs read.
       - name: fmt, clippy, docs
-        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
+        if: steps.changes.outputs.rust == 'true'
         run: |
           cargo fmt --all --check
           cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
@@ -301,7 +275,7 @@ jobs:
           RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps --document-private-items
 
       - uses: taiki-e/install-action@v2
-        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
+        if: steps.changes.outputs.rust == 'true'
         with:
           tool: cargo-nextest
 
@@ -312,7 +286,7 @@ jobs:
         run: cargo test --locked --all-features --workspace --no-run
 
       - name: tests (affected crates)
-        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false' && steps.changes.outputs.verified == 'false'
+        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.verified == 'false'
         env:
           FULL: ${{ steps.changes.outputs.full }}
           PACKAGES: ${{ steps.changes.outputs.packages }}
@@ -331,13 +305,13 @@ jobs:
       # Every other test run builds --all-features, so code behind
       # cfg(not(feature = "stock")) is tested only here (docs/adr/0218).
       - name: request-count, idle and depth tests without the stock feature
-        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false' && steps.changes.outputs.verified == 'false' && (steps.changes.outputs.full == 'true' || contains(steps.changes.outputs.packages, '-p oss-node'))
+        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.verified == 'false' && (steps.changes.outputs.full == 'true' || contains(steps.changes.outputs.packages, '-p oss-node'))
         run: python3 scripts/no-stock-tests.py
 
       # tools/torch-worker is its own workspace (docs/adr/0096), so the steps above never
       # build it: it runs here when the worker, its shared frame file or its fixture changed.
       - name: torch worker (fmt, clippy, tests on libtorch)
-        if: env.PR_RUN == 'true' && steps.changes.outputs.text_only == 'false'
+        if: env.PR_RUN == 'true'
         # Main never runs it, so the cache never holds it: every lookup misses.
         env:
           RUSTC_WRAPPER: ""
@@ -350,11 +324,11 @@ jobs:
           fi
 
       - name: mutants (changed lines)
-        if: env.PR_RUN == 'true' && steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
+        if: env.PR_RUN == 'true' && steps.changes.outputs.rust == 'true'
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-mutants
-      - if: env.PR_RUN == 'true' && steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
+      - if: env.PR_RUN == 'true' && steps.changes.outputs.rust == 'true'
         # In place, on the tree the tests step just built: the runner is
         # thrown away, and a copy of the tree would rebuild every dependency.
         # A mutant's compiles all miss the cache, so they skip its lookups.
@@ -364,16 +338,15 @@ jobs:
         run: MUTANTS_BASE=origin/${{ github.base_ref }} scripts/mutants.sh --pr
 
       - name: sccache hits
-        if: always() && steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
+        if: always() && steps.changes.outputs.rust == 'true'
         run: sccache --show-stats || true
 
-      # Last, and only when every step above passed: what ci-code-run.py looks
-      # for in a text-only run's wake. A pull request run also records the
+      # Last, and only when every step above passed: what ci-tested.py looks
+      # for in an earlier run. A pull request run also records the
       # `main` it was merged with, for its queue run (ci-tested.py parent and
       # batch); a Mergify batch run records its draft's trees, for the `main`
       # runs of the commits it lands (ci-tested.py merged).
       - name: code checked
-        if: steps.changes.outputs.text_only == 'false'
         env:
           TREES: ${{ steps.changes.outputs.trees }}
         run: |
@@ -389,7 +362,7 @@ jobs:
   # on a batch draft's run, so no pull request merges on its own run alone.
   queue-ok:
     name: queue-ok
-    if: always() && startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.head.repo.full_name == github.repository && github.event.action != 'edited'
+    if: always() && startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.head.repo.full_name == github.repository
     needs: ci
     runs-on: ubuntu-24.04
     timeout-minutes: 5

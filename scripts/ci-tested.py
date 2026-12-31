@@ -56,6 +56,12 @@ def git(*args):
     return subprocess.run(["git", *args], capture_output=True, text=True, check=True, timeout=60).stdout
 
 
+def changed(a, b):
+    """The paths that differ between two commits; a moved file counts at both
+    its old and its new place, so the crate it left is tested too."""
+    return {p for p in git("diff", "--name-only", "--no-renames", "-z", a, b).split("\0") if p}
+
+
 def checked_jobs(jobs):
     """The ids of the jobs whose last step, MARKER, passed."""
     return [j["id"] for j in jobs
@@ -109,11 +115,19 @@ def merged(repo, sha, tree=None):
     # No status filter: the batch merges once its queue-ok job passes, which
     # can be before the whole run reads as finished. The ci job's last step
     # decides, as everywhere here.
+    # The newest ten batch runs that reached their last step; a batch that
+    # just landed is among them.
     page = gh(f"repos/{repo}/actions/workflows/ci.yml/runs?event=pull_request&per_page=100")["workflow_runs"]
-    for run in mergify_runs(page, repo)[:10]:
+    seen = 0
+    for run in mergify_runs(page, repo):
+        found = False
         for notes in annotations_of_checked(repo, run["id"]):
+            found = True
             if tree in recorded_trees(notes):
                 return True
+        seen += found
+        if seen >= 10:
+            break
     return False
 
 
@@ -159,14 +173,14 @@ def batch(repo, folder):
     if not merges:
         return 0, []
     trees = [git("rev-parse", f"{m}^{{tree}}").strip() for m, _ in merges]
-    diffs = [set(git("diff", "--name-only", f"{m}^1", m).split()) for m, _ in merges]
+    diffs = [changed(f"{m}^1", m) for m, _ in merges]
     os.makedirs(folder, exist_ok=True)
     for k, (merge, head) in enumerate(merges):
         tested = head_parent(repo, head)
         if not tested or subprocess.run(["git", "merge-base", "--is-ancestor", tested, base]).returncode != 0:
             print(f"pull request head {head[:12]}: no passed run on an ancestor of main {base[:12]}")
             return 0, trees
-        delta = set(git("diff", "--name-only", tested, base).split())
+        delta = changed(tested, base)
         for j, other in enumerate(diffs):
             if j != k:
                 delta |= other

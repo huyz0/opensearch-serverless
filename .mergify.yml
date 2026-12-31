@@ -4,15 +4,20 @@
 # starts with `@mergifyio queue`. A push to a queued pull request dequeues it.
 queue_rules:
   - name: default
-    # A pull request enters the queue once its own run passed ...
+    # A pull request enters the queue once its own run passed and its last
+    # description edit, if any, passed its check (pr-text.yml) ...
     queue_conditions:
       - check-success = ci
+      - -check-failure = pr text
     # ... and merges once a batch holding it passed: queue-ok runs only on
     # Mergify's batch drafts (ci.yml), so no pull request merges on its own
     # run alone.
     merge_conditions:
       - check-success = queue-ok
     merge_method: squash
+    # Always through a draft: queue-ok runs only there, so a pull request
+    # checked in place would wait for queue-ok until checks_timeout.
+    allow_inplace_checks: false
     # The squash commit is the pull request's title and body, as before the
     # switch; the message is passed explicitly, so GitHub adds no trailer.
     commit_message_format:
