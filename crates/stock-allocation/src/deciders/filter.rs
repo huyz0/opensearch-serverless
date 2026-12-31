@@ -124,21 +124,19 @@ fn index_filtered(
 }
 
 fn cluster_filter(node: &DiscoveryNode, round: &RoutingAllocation<'_>) -> Option<Decision> {
-    let settings = round.settings();
-    let group =
-        |kind: &str, op| NodeFilters::from_settings(settings, &format!("{CLUSTER}.{kind}."), op);
-    if let Some(f) = group("require", Op::And).filter(|f| !f.matches(node)) {
+    let groups = round.cluster_filters();
+    if let Some(f) = groups.require.as_ref().filter(|f| !f.matches(node)) {
         return Some(round.decision(Kind::No, NAME, || {
             format!("node does not match cluster setting [{CLUSTER}.require] filters [{f}]")
         }));
     }
-    if let Some(f) = group("include", Op::Or).filter(|f| !f.matches(node)) {
+    if let Some(f) = groups.include.as_ref().filter(|f| !f.matches(node)) {
         // Java's wording, missing "match", kept.
         return Some(round.decision(Kind::No, NAME, || {
             format!("node does not cluster setting [{CLUSTER}.include] filters [{f}]")
         }));
     }
-    if let Some(f) = group("exclude", Op::Or).filter(|f| f.matches(node)) {
+    if let Some(f) = groups.exclude.as_ref().filter(|f| f.matches(node)) {
         return Some(round.decision(Kind::No, NAME, || {
             format!("node matches cluster setting [{CLUSTER}.exclude] filters [{f}]")
         }));
@@ -151,20 +149,18 @@ fn index_filter(
     node: &DiscoveryNode,
     round: &RoutingAllocation<'_>,
 ) -> Option<Decision> {
-    let settings = &index.settings;
-    let group =
-        |kind: &str, op| NodeFilters::from_settings(settings, &format!("{INDEX}.{kind}."), op);
-    if let Some(f) = group("require", Op::And).filter(|f| !f.matches(node)) {
+    let groups = round.index_filters(index);
+    if let Some(f) = groups.require.as_ref().filter(|f| !f.matches(node)) {
         return Some(round.decision(Kind::No, NAME, || {
             format!("node does not match index setting [{INDEX}.require] filters [{f}]")
         }));
     }
-    if let Some(f) = group("include", Op::Or).filter(|f| !f.matches(node)) {
+    if let Some(f) = groups.include.as_ref().filter(|f| !f.matches(node)) {
         return Some(round.decision(Kind::No, NAME, || {
             format!("node does not match index setting [{INDEX}.include] filters [{f}]")
         }));
     }
-    if let Some(f) = group("exclude", Op::Or).filter(|f| f.matches(node)) {
+    if let Some(f) = groups.exclude.as_ref().filter(|f| f.matches(node)) {
         // Java prints the group setting's key, with its trailing dot.
         return Some(round.decision(Kind::No, NAME, || {
             format!("node matches index setting [{INDEX}.exclude.] filters [{f}]")

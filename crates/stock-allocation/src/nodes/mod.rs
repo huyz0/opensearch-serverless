@@ -133,7 +133,8 @@ impl RoutingNodes {
     ) -> Result<Self, AllocationError> {
         let mut nodes = Self {
             slots: Vec::new(),
-            nodes: HashMap::new(),
+            // ALLOC: one entry per node in the state.
+            nodes: HashMap::with_capacity(state.nodes.nodes.len()),
             node_ids: JavaHashSet::new(),
             assigned: HashMap::new(),
             unassigned: Vec::new(),

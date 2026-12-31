@@ -18,6 +18,7 @@ pub(crate) mod disk_settings;
 pub mod disk_threshold;
 pub mod enable;
 pub mod filter;
+pub(crate) mod filter_groups;
 pub mod max_retry;
 pub mod node_filters;
 pub mod node_load;

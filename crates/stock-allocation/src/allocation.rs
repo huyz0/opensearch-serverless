@@ -10,6 +10,7 @@
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_cluster_state::metadata::index::IndexMetadata;
@@ -19,7 +20,7 @@ use oss_transport::node::DiscoveryNode;
 use crate::cluster_info::ClusterInfo;
 use crate::copy::ShardId;
 use crate::deciders::disk_settings::{DiskRound, DiskSettings};
-use crate::deciders::node_filters::{NodeFilters, Op};
+use crate::deciders::filter_groups::FilterGroups;
 use crate::decision::{Decision, Kind};
 use crate::error::AllocationError;
 use crate::metadata_update::index_safe;
@@ -50,6 +51,8 @@ pub struct RoutingAllocation<'a> {
     awareness: RefCell<HashMap<(String, bool), HashSet<String>>>,
     info: &'a ClusterInfo,
     disk: OnceCell<Result<DiskRound, AllocationError>>,
+    cluster_filters: OnceCell<FilterGroups>,
+    index_filters: RefCell<HashMap<String, Rc<FilterGroups>>>,
 }
 
 impl<'a> RoutingAllocation<'a> {
@@ -93,6 +96,8 @@ impl<'a> RoutingAllocation<'a> {
             awareness: RefCell::new(HashMap::new()),
             info: ClusterInfo::empty(),
             disk: OnceCell::new(),
+            cluster_filters: OnceCell::new(),
+            index_filters: RefCell::new(HashMap::new()),
         }
     }
 
@@ -129,6 +134,46 @@ impl<'a> RoutingAllocation<'a> {
             })
             .as_ref()
             .map_err(Clone::clone)
+    }
+
+    /// The cluster require, include and exclude filters, read once a
+    /// round.
+    pub(crate) fn cluster_filters(&self) -> &FilterGroups {
+        // ALLOC: one set of filters per round.
+        self.cluster_filters
+            .get_or_init(|| FilterGroups::read(&self.settings, "cluster.routing.allocation"))
+    }
+
+    /// An index's require, include and exclude filters: read once a
+    /// round for each of the round's own indices asked about, and afresh
+    /// for metadata that is not the round's (as Java reads them from the
+    /// metadata it is given).
+    pub(crate) fn index_filters(&self, index: &IndexMetadata) -> Rc<FilterGroups> {
+        let read = || {
+            // ALLOC: one set of filters per index read.
+            Rc::new(FilterGroups::read(
+                &index.settings,
+                "index.routing.allocation",
+            ))
+        };
+        let own = self
+            .state
+            .metadata
+            .indices
+            .get(&index.name)
+            .is_some_and(|held| std::ptr::eq(held.as_ref(), index));
+        if !own {
+            return read();
+        }
+        if let Some(groups) = self.index_filters.borrow().get(&index.name) {
+            return Rc::clone(groups);
+        }
+        let groups = read();
+        // ALLOC: one entry per index of the round's state asked about.
+        self.index_filters
+            .borrow_mut()
+            .insert(index.name.clone(), Rc::clone(&groups));
+        groups
     }
 
     /// `setDebugMode`.
@@ -268,11 +313,7 @@ impl<'a> RoutingAllocation<'a> {
         if let Some(values) = self.awareness.borrow().get(&key) {
             return values.clone();
         }
-        let exclude = NodeFilters::from_settings(
-            &self.settings,
-            "cluster.routing.allocation.exclude.",
-            Op::Or,
-        );
+        let exclude = &self.cluster_filters().exclude;
         let mut values = HashSet::new();
         for id in self.nodes.node_ids_in_java_order() {
             let Some(node) = self.nodes.node(&id).and_then(|n| n.node.as_ref()) else {

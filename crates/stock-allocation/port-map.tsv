@@ -27,6 +27,7 @@ src/deciders/mod.rs	port	server/src/main/java/org/opensearch/cluster/routing/all
 src/deciders/node_filters.rs	port	server/src/main/java/org/opensearch/cluster/node/DiscoveryNodeFilters.java@3.10.0	filters from settings, match, toString; Glob.globMatch
 src/deciders/node_filters_tests.rs	new		unit tests of node filters and the glob
 src/deciders/filter.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/FilterAllocationDecider.java@3.10.0	cluster and index filters, initial recovery of a shrunken index
+src/deciders/filter_groups.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/FilterAllocationDecider.java@3.10.0	the cluster and index filter groups, read once a round (Java holds them in the decider and on IndexMetadata)
 src/deciders/awareness.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/AwarenessAllocationDecider.java@3.10.0	awareness attributes, forced values
 src/deciders/same_shard.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/SameShardAllocationDecider.java@3.10.0	same node and same host
 src/deciders/replica_after_primary.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/ReplicaAfterPrimaryActiveAllocationDecider.java@3.10.0	replicas wait for an active primary
