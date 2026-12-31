@@ -12,6 +12,26 @@ const MAX_NAMES: usize = 1_000;
 /// The cluster name the answer's `TABLE_CAT` column carries.
 const CLUSTER: &str = "serverless";
 
+/// The tables a statement reads, by the names it gives: a pattern among
+/// them is not placed, and `SHOW TABLES` lists this cluster's names.
+pub(super) fn tables_of(parsed: &Result<oss_query::Statement, Error>) -> Vec<&str> {
+    match parsed {
+        // ALLOC: one name a table the statement reads, bounded by the body.
+        Ok(oss_query::Statement::Select(sel)) => sel
+            .index_names()
+            .iter()
+            .map(String::as_str)
+            .chain(sel.join_index())
+            .collect(),
+        // A LIKE pattern with `%` lists this cluster's names; one with only
+        // `_` is placed by its tenant key, as a name.
+        Ok(oss_query::Statement::DescribeTables { pattern, .. }) if !pattern.contains('%') => {
+            vec![pattern.as_str()]
+        }
+        _ => Vec::new(),
+    }
+}
+
 impl SqlService {
     /// PPL `describe <index>`: the index's columns, read from its mapping.
     pub(super) fn ppl_describe(
@@ -92,5 +112,28 @@ impl SqlService {
             Ok(text) => resp.send(200, JSON, text.as_bytes()),
             Err(e) => send_error(resp, &e),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tables(text: &str) -> Vec<String> {
+        let parsed = oss_query::parse_with(text, &oss_query::Limits::default(), None);
+        tables_of(&parsed).into_iter().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_statement_names_the_tables_it_reads_and_no_pattern_with_a_percent() {
+        assert_eq!(tables("SELECT a FROM `x_1`, y_2"), ["x_1", "y_2"]);
+        assert_eq!(
+            tables("SELECT l.a FROM x_1 l JOIN y_2 r ON l.a = r.a"),
+            ["x_1", "y_2"]
+        );
+        assert_eq!(tables("DESCRIBE TABLES LIKE x_1"), ["x_1"]);
+        assert!(tables("DESCRIBE TABLES LIKE x%").is_empty());
+        assert!(tables("SHOW TABLES LIKE x%").is_empty());
+        assert!(tables("SELECT FROM WHERE").is_empty());
     }
 }

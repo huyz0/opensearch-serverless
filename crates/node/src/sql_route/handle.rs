@@ -1,5 +1,6 @@
 //! One SQL request: body, statement, names, permission, plan, search, answer.
 
+use crate::route_util::served::{Served, served};
 use oss_query::{Error, Format, Limits, Mapping, Select, Statement};
 use oss_rest::{JSON, Request, Response, RestError};
 use serde_json::{Value, json};
@@ -171,6 +172,9 @@ impl SqlService {
             .flatten()
             .and_then(|t| oss_query::ppl_describe_target(t, &Limits::default()))
         {
+            if let Served::Elsewhere(holder) = served(req, [table.as_str()])? {
+                return req.send_on(resp, &holder, bytes);
+            }
             drop(bytes);
             return self.ppl_describe(req, resp, &table);
         }
@@ -191,6 +195,12 @@ impl SqlService {
                 oss_query::parse_with(&text, &Limits::default(), bound.as_deref())
             }
         });
+        // The tables are placed before any is read: a statement whose
+        // tables one other serverless cluster holds runs there, its body
+        // (a cursor too) sent as read; tables of two clusters are refused.
+        if let Served::Elsewhere(holder) = served(req, super::names::tables_of(&parsed))? {
+            return req.send_on(resp, &holder, bytes);
+        }
         drop(bytes);
         let paged = matches!(parsed, Ok(Statement::Select(_)))
             && !ppl
