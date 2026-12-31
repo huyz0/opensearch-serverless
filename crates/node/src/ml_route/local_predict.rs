@@ -136,3 +136,7 @@ fn format_by_id(body: &Map<String, Value>) -> Result<bool, RestError> {
         Some(other) => Err(bad(format!("unsupported sparse_embedding_format {other}"))),
     }
 }
+
+#[cfg(test)]
+#[path = "local_predict_tests.rs"]
+mod tests;
