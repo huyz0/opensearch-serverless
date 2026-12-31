@@ -79,7 +79,7 @@ Record the exact head and dirty changes (the commands print head/dirty state), b
 |---|---|---|
 | pre-commit hook | every commit | fmt, the tree checks, commit message (seconds) |
 | pre-push hook | every push | the whole gate: clippy, tests, coverage, docs |
-| `ci.yml` | each PR push, the merge queue, main | PR text and risk, commit messages, tree checks; for Rust changes fmt, clippy, docs, tests of affected crates, mutants on changed lines |
+| `ci.yml` | each PR push, the merge queue, main; every 2 h on main (cache refresh, when main moved) | PR text and risk, commit messages, tree checks; for Rust changes fmt, clippy, docs, tests of affected crates, mutants on changed lines |
 | `coverage.yml` | 11:17 and 19:17 UTC, when a crate changed since the last measured commit | the nightly's coverage lane on main; a red run opens or comments on the `coverage` issue with the PRs merged since that commit |
 | `nightly.yml` | 03:17 UTC | coverage, mutants (8 lanes, four at a time, one 336th each, round-robin), slow tests, arm64 clippy, chunkjson fuzzing |
 | `docs-site.yml` | a PR or main push that changes docs, `AGENTS.md`, the skills, the site generator or a settings or boot-config file | generates the mdBook source and builds the site, so a change that breaks it fails its PR; the built site is kept 7 days as an artifact ([building the site](site/building.md)) |
@@ -154,8 +154,21 @@ A pull request is checked on its branch, again in the queue, and once more on
   is `main` with the batch's first pull requests, the state Mergify's squash
   commits pass through as they land one by one. A `main` push whose tree a
   passed batch recorded (or, with GitHub's queue, whose commit a queue run
-  passed) builds the workspace's test binaries (main alone writes the caches),
-  runs fmt, clippy and rustdoc (builds the caches keep too) and runs no test.
+  passed) runs no test. It builds only when it changes what every build
+  starts from (`Cargo.lock`, the toolchain, the root manifest, `.cargo/`, CI;
+  the `full` set of `ci-changes.py`): then it builds the workspace's test
+  binaries and runs fmt, clippy and rustdoc, to refresh the caches, which main
+  alone writes; what it brought is read from the commit before the push, so
+  a push of several commits counts them all. Otherwise it ends in about a
+  minute, and a scheduled run of `ci.yml` every two hours (its job reports as
+  `cache refresh`, never as `ci`, since it tests nothing) does that build on
+  `main` when a Rust build input changed since the last passed refresh
+  (`ci-tested.py refreshed`), once for all the commits since. A main run whose
+  pending push was replaced by a newer one reads only the newer push, so a
+  shared build input in the replaced one waits for the refresh.
+  A main push built the caches itself until 31 Dec: about 9 of its 10
+  minutes, for each batch that landed. Until a refresh, a pull request
+  recompiles the crates changed on `main` since the last one.
   The earlier trees were not tested apart from the rest of their batch, as
   Mergify itself merges them on the batch's result; if a batch landed only in
   part (a pull request dequeued between two squashes), `main` stays on such a
