@@ -69,3 +69,59 @@ pub(super) fn beam(knn: &Knn, field: KnnField, k: usize) -> usize {
         .and_then(|n| usize::try_from(n).ok())
         .map_or(k, |n| k.max(n))
 }
+
+/// The `ef_search` a `faiss` field's walk takes from the query's
+/// `method_parameters`, top-k and radial alike, in place of the one the index
+/// recorded (the plugin's `faiss_wrapper.cpp`); `None` for another engine.
+pub(super) fn faiss_ef_search(knn: &Knn, field: KnnField) -> Option<usize> {
+    if field.engine != Engine::Faiss || field.exact_only {
+        return None;
+    }
+    knn.method_parameters
+        .as_ref()
+        .and_then(|m| m.ef_search)
+        .and_then(|n| usize::try_from(n).ok())
+}
+
+/// The search options of a top-k search of `field`: its `faiss` `ef_search`.
+pub(super) fn options(knn: &Knn, field: KnnField) -> lucene_search::knn_search::KnnSearchOptions {
+    lucene_search::knn_search::KnnSearchOptions::default()
+        .with_native_ef_search(faiss_ef_search(knn, field))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::mapping::Mapping;
+
+    fn knn(params: &str) -> super::Knn {
+        let body = format!(r#"{{"query":{{"knn":{{"a":{{"vector":[1,2],{params}}}}}}}}}"#);
+        let source = crate::dsl::parse_chunks([body.as_bytes()]).expect("parses");
+        let query = source.query.expect("a query");
+        let mut found = None;
+        super::super::visit(&query, None, &mut |knn, _| found = Some(knn.clone()));
+        found.expect("a knn query")
+    }
+
+    #[test]
+    fn only_a_faiss_field_walks_the_query_s_ef_search() {
+        let m = Mapping::from_json(
+            r#"{"properties":{"a":{"type":"knn_vector","dimension":2,"method":{"engine":"faiss","name":"hnsw"}},
+            "b":{"type":"knn_vector","dimension":2,"method":{"engine":"lucene"}}}}"#,
+        )
+        .expect("mapping");
+        let field = |f: &str| m.get(f).and_then(|f| f.knn).expect("knn field");
+        let named = knn(r#""k":2,"method_parameters":{"ef_search":7}"#);
+        let radial = knn(r#""max_distance":2,"method_parameters":{"ef_search":9}"#);
+        assert_eq!(super::faiss_ef_search(&named, field("a")), Some(7));
+        assert_eq!(super::faiss_ef_search(&radial, field("a")), Some(9));
+        assert_eq!(super::faiss_ef_search(&knn(r#""k":2"#), field("a")), None);
+        assert_eq!(super::faiss_ef_search(&named, field("b")), None);
+        let exact = crate::mapping::KnnField {
+            exact_only: true,
+            ..field("a")
+        };
+        assert_eq!(super::faiss_ef_search(&named, exact), None);
+        assert_eq!(super::options(&named, field("a")).native_ef_search, Some(7));
+        assert_eq!(super::options(&named, field("b")).native_ef_search, None);
+    }
+}
