@@ -79,8 +79,10 @@ fn an_index_s_settings_are_read_and_defaults_fill_the_rest() {
         ("index.translog.generation_threshold_size", "2kb"),
         ("index.search.idle.after", "1m"),
         ("index.refresh_interval", "-1"),
+        ("index.knn.advanced.approximate_threshold", "-1"),
     ]);
     let read = knobs(Some(&set), &copy.shard);
+    assert_eq!(read.faiss_build_threshold, Some(-1));
     assert_eq!(read.flush_threshold, 1 << 20);
     assert_eq!(read.generation_threshold, 2 << 10);
     assert_eq!(
@@ -93,8 +95,13 @@ fn an_index_s_settings_are_read_and_defaults_fill_the_rest() {
     let unreadable = with_settings(&[
         ("index.translog.flush_threshold_size", "lots"),
         ("index.search.idle.after", "soon"),
+        ("index.knn.advanced.approximate_threshold", "-2"),
     ]);
-    assert_eq!(knobs(Some(&unreadable), &copy.shard), defaults);
+    let in_state = Knobs {
+        faiss_build_threshold: Some(0),
+        ..defaults
+    };
+    assert_eq!(knobs(Some(&unreadable), &copy.shard), in_state);
     let mut other = copy.shard.clone();
     other.index.uuid = "another".to_owned();
     assert_eq!(
@@ -376,4 +383,35 @@ fn a_primary_handing_off_owes_no_sync() {
     // Relocated: the sync takes no permit and sends nothing.
     assert!(!primary.sync_global_checkpoint(&shard()));
     assert!(network.sent(GLOBAL_CHECKPOINT_SYNC_REPLICA).is_empty());
+}
+
+#[test]
+fn a_copy_s_writer_follows_the_build_threshold_the_state_sets() {
+    let root = TempDir::new("stock-upkeep-threshold");
+    let (stock, shard) = open_primary(&root);
+    let threshold = |stock: &StockShards| {
+        let slot = stock.slot(&shard).unwrap();
+        lock(&slot)
+            .with(|s| {
+                let kept = s.schema().format.stock_faiss_build_threshold;
+                assert_eq!(
+                    kept,
+                    s.shard().stock_faiss_build_threshold(),
+                    "the writer's"
+                );
+                kept
+            })
+            .unwrap()
+    };
+    assert_eq!(threshold(&stock), 0);
+    let set = |t| Knobs {
+        faiss_build_threshold: t,
+        ..Knobs::default()
+    };
+    tend(&stock, &shard, set(Some(500)), Instant::now());
+    assert_eq!(threshold(&stock), 500);
+    tend(&stock, &shard, set(None), Instant::now());
+    assert_eq!(threshold(&stock), 500, "an index not in the state keeps it");
+    tend(&stock, &shard, set(Some(-1)), Instant::now());
+    assert_eq!(threshold(&stock), -1);
 }

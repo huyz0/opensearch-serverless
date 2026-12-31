@@ -33,6 +33,7 @@ use oss_stock_wire::shard::ShardId;
 use super::super::data_plane::time_value;
 use super::super::placement::UUID;
 use super::lease_sync::SYNC_INTERVAL as LEASE_SYNC_INTERVAL;
+use super::schema::{APPROXIMATE_THRESHOLD, faiss_build_threshold};
 use super::search::{REFRESH_INTERVAL, refresh_every};
 use super::shards::{StockShards, lock};
 use super::slot::Slot;
@@ -87,6 +88,9 @@ pub(super) struct Knobs {
     pub(super) refresh_every: Option<Duration>,
     /// `index.refresh_interval` is set on the index.
     pub(super) explicit_refresh: bool,
+    /// `index.knn.advanced.approximate_threshold`, which a copy's writer
+    /// follows as it changes; `None` when the index is not in the state.
+    pub(super) faiss_build_threshold: Option<i32>,
 }
 
 impl Default for Knobs {
@@ -98,6 +102,7 @@ impl Default for Knobs {
             search_idle: SEARCH_IDLE.1,
             refresh_every: refresh_every(None),
             explicit_refresh: false,
+            faiss_build_threshold: None,
         }
     }
 }
@@ -129,6 +134,7 @@ pub(super) fn knobs(state: Option<&ClusterState>, shard: &ShardId) -> Knobs {
         search_idle: time(SEARCH_IDLE),
         refresh_every: refresh_every(settings.get(REFRESH_INTERVAL)),
         explicit_refresh: settings.get(REFRESH_INTERVAL).is_some(),
+        faiss_build_threshold: Some(faiss_build_threshold(settings.get(APPROXIMATE_THRESHOLD))),
     }
 }
 
@@ -319,6 +325,9 @@ impl StockShards {
             .sync_checked
             .is_none_or(|at| now.saturating_duration_since(at) >= knobs.sync_every);
         let mut outcome = held.with(|s| -> Result<(), EngineError> {
+            if let Some(threshold) = knobs.faiss_build_threshold {
+                s.set_stock_faiss_build_threshold(threshold);
+            }
             if idle || s.should_periodically_flush(knobs.flush_threshold) {
                 s.flush(false)?;
                 done.flushed = true;
