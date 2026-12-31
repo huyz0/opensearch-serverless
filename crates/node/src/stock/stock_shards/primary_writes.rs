@@ -29,7 +29,7 @@ use oss_transport::stream::{Output, TaskId};
 use super::super::shard_actions::refuse;
 use super::super::shard_actions::replicate::{Broadcast, Replicate};
 use super::primary_group::Target;
-use super::shards::{StockShards, lock};
+use super::shards::{StockShards, lock_now};
 
 /// How long a replica phase may take: Java sets none, a copy that never
 /// answers holds the bulk until its node leaves; this one is failed.
@@ -116,7 +116,8 @@ impl StockShards {
     /// group following `state`; `None` when `shard` has no primary here.
     pub(super) fn plan(&self, shard: &ShardId, state: Option<&ClusterState>) -> Option<Plan> {
         let slot = self.slot(shard)?;
-        let mut held = lock(&slot);
+        // Checkpoints only: a segment a bulk builds need not be waited for.
+        let mut held = lock_now(&slot);
         held.with_primary(|engine, group| {
             if let Some(state) = state {
                 group.follow(state, shard);
@@ -151,7 +152,7 @@ impl StockShards {
         let Some(slot) = self.slot(shard) else {
             return;
         };
-        let mut held = lock(&slot);
+        let mut held = lock_now(&slot);
         held.with_primary(|engine, group| {
             if group.own() != plan.own || engine.shard().primary_term() != plan.term {
                 return;
@@ -367,17 +368,19 @@ impl Replicate for StockShards {
         for stale in &plan.stale {
             self.fail_copy((shard, plan.term), (stale, None, None), WRITE_REPORT)?;
         }
-        let mut phase = replica_phase(&plan, request, response);
         // ALLOC: one replica phase a copy, each bounded as MAX_FRAME says.
         let mut bodies = Vec::with_capacity(plan.targets.len());
-        for target in &plan.targets {
-            phase.target_allocation_id.clone_from(&target.allocation_id);
-            let mut body = Vec::new();
-            BulkShardRequest::write_concrete(&phase, &mut Output::new(&mut body, MAX_FRAME))
-                .map_err(|e| refuse::malformed(&e))?;
-            bodies.push(body);
+        // With no copy to send to, the request is not copied into a phase.
+        if !plan.targets.is_empty() {
+            let mut phase = replica_phase(&plan, request, response);
+            for target in &plan.targets {
+                phase.target_allocation_id.clone_from(&target.allocation_id);
+                let mut body = Vec::new();
+                BulkShardRequest::write_concrete(&phase, &mut Output::new(&mut body, MAX_FRAME))
+                    .map_err(|e| refuse::malformed(&e))?;
+                bodies.push(body);
+            }
         }
-        drop(phase);
         let answers = self.send_all(
             (shard, BULK_SHARD_REPLICA, REPLICA_DEADLINE),
             &plan.targets,

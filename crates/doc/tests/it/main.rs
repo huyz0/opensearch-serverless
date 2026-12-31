@@ -11,6 +11,7 @@ mod decimal_types;
 mod document;
 mod dynamic_templates;
 mod ext_analyzers;
+mod fast_ahead;
 mod fast_bench;
 mod fast_bounds;
 mod fast_common;

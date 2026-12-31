@@ -19,5 +19,9 @@ lucene-index = { workspace = true }
 lucene-search = { workspace = true }
 lucene-store = { workspace = true }
 
+[dev-dependencies]
+# `CrashingDirectory`, for a segment build that fails.
+lucene-store = { workspace = true, features = ["test-util"] }
+
 [lints]
 workspace = true

@@ -27,6 +27,7 @@ pub use plan::{
 };
 pub use scan::{Scanned, scan_live, seq_nos_above};
 pub use shard::growth::{DEFERRED_MARK, GROWTH_MARK, GrowthGate};
+pub use shard::taken::{BuiltFlush, FailedFlush, TakenFlush, build_flush};
 pub use shard::{
     CommitPoint, Fetched, FlushCredit, FlushGate, HISTORY_UUID_KEY, LOCAL_CHECKPOINT_KEY,
     MAX_SEQ_NO_KEY, MAX_UNSAFE_AUTO_ID_TIMESTAMP_KEY, MIN_RETAINED_SEQ_NO_KEY, MergeGate,
