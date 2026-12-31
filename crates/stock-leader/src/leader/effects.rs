@@ -7,12 +7,14 @@ use oss_stock_cluster_state::ClusterState;
 use oss_stock_coordination::settings::{CheckSettings, CoordinationSettings};
 use oss_stock_coordination::wire::{ApplyCommitRequest, Join, JoinRequest, StartJoinRequest};
 use oss_stock_manager::CoordinationState;
+use oss_stock_wire::cluster_shard::{FailedShardEntry, StartedShardEntry};
 use oss_transport::node::DiscoveryNode;
 
 use crate::followers::CheckId;
 use crate::joins::JoinTask;
 use crate::publication::Form;
 use crate::service::TaskFailure;
+use crate::tasks::Priority;
 
 /// One thing for the host to do or hear, in order.
 #[derive(Debug)]
@@ -113,8 +115,18 @@ pub enum Effect<C> {
         /// How long to wait for the answer.
         timeout_ms: u64,
     },
-    /// A node removal or reroute failed, for the host's log at error
-    /// level (`unexpected failure during [source]`).
+    /// Answer a shard-failed request: empty, or its failure. The Java's
+    /// `NoLongerPrimaryShardException` names the request's shard, which
+    /// the host keeps with the call to write it.
+    ShardFailedAnswer {
+        /// The request's call.
+        call: C,
+        /// Done, or why not.
+        result: Result<(), TaskFailure>,
+    },
+    /// A node removal, reroute or shard start failed, or a shard start
+    /// found the queue full, for the host's log at error level
+    /// (`unexpected failure during [source]`).
     TaskFailed {
         /// The task's source.
         source: String,
@@ -163,6 +175,19 @@ pub enum LeaderTask<C> {
         /// Why.
         reason: String,
     },
+    /// A copy started on its data node (`StartedShardEntry`).
+    ShardStarted {
+        /// The request.
+        entry: Box<StartedShardEntry>,
+    },
+    /// A copy failed on its data node (`FailedShardEntry`), answered on
+    /// `call` once its state is applied.
+    ShardFailed {
+        /// The request's call.
+        call: C,
+        /// The request.
+        entry: Box<FailedShardEntry>,
+    },
 }
 
 /// The batching key of a [`LeaderTask`], naming its executor.
@@ -176,6 +201,10 @@ pub enum TaskKey {
     NodeLeft,
     /// `BatchedRerouteService`'s task.
     Reroute,
+    /// `ShardStartedClusterStateTaskExecutor`.
+    ShardStarted,
+    /// `ShardFailedClusterStateTaskExecutor`.
+    ShardFailed,
 }
 
 /// The leader's dynamic settings.
@@ -190,6 +219,11 @@ pub struct LeaderSettings {
     pub follower_check: CheckSettings,
     /// `cluster.follower_lag.timeout`, in milliseconds (90 s).
     pub lag_timeout_ms: u64,
+    /// `cluster.routing.allocation.shard_state.reroute.priority`: the
+    /// priority of the reroute a shard-started or shard-failed batch asks
+    /// for once published (`NORMAL`; the host refuses any but `NORMAL`,
+    /// `HIGH` and `URGENT`, as the Java's parser does).
+    pub shard_state_reroute_priority: Priority,
 }
 
 impl Default for LeaderSettings {
@@ -199,6 +233,7 @@ impl Default for LeaderSettings {
             auto_shrink: true,
             follower_check: CoordinationSettings::default().follower_check,
             lag_timeout_ms: 90_000,
+            shard_state_reroute_priority: Priority::Normal,
         }
     }
 }
