@@ -4,19 +4,16 @@
 //! Ported from the open path of `ShardReconciler` in huyz0/OpenSearch
 //! `feature/serverlessshell`, for a shard no writer has published yet.
 
-use std::sync::Arc;
-
+use super::prepare::standby::Standby;
 use oss_blob::BlobStore;
 use oss_cluster::heads::{Acquisition, Sealing, ShardHeadStore, TransferRead};
 use oss_format::{ShardHead, ShardKey, ShardRef};
+use oss_mem::MemoryBudget;
 use oss_meta::DescriptorStore;
 use oss_writer::bulk::IndexInfo;
 use oss_writer::mapping::MappingInterner;
 use oss_writer::takeover::fanout::ReadFanout;
-
-use super::prepare::standby::Standby;
-use oss_mem::MemoryBudget;
-
+use std::sync::Arc;
 mod adopt;
 mod context_aware;
 pub(crate) mod grouping_script;
@@ -33,9 +30,8 @@ mod taken;
 use super::takeover::Opening;
 use super::{ModuleLoader, Takeover, WriterRole, publish_age_of};
 pub use adopt::WARM_FETCH_MAX_BYTES;
-pub use contract::{
-    HandOver, MemberCommitRead, MemberEntries, MemberRead, OpenRefused, ShardOpener,
-};
+pub use contract::{HandOver, MemberCommitRead, MemberEntries};
+pub use contract::{MemberRead, OpenRefused, ShardOpener};
 pub(super) use locks::OpenLocks;
 
 /// Opens shards whose head this process wins and which hold no commit yet.
@@ -52,9 +48,9 @@ pub struct HeadOpener {
     open_from_logged: bool,
     member_commit: Option<MemberCommitRead>,
     modules: Option<Arc<dyn ModuleLoader>>,
-    /// The parsed mappings of the shards this opener opened, shared by text.
+    /// The parsed mappings of the shards this opener opened, shared by text;
+    /// how many reads a restore has in flight, node-wide.
     mappings: MappingInterner,
-    /// How many reads a restore has in flight, node-wide.
     fanout: Arc<ReadFanout>,
 }
 
@@ -159,6 +155,10 @@ impl ShardOpener for HeadOpener {
 
     fn seal(&self, at: (&str, &str, u32), term: i64, sealed: bool) -> Result<Sealing, String> {
         self.seal_head(at, term, sealed)
+    }
+
+    fn lift_entry(&self, at: (&str, &str, u32)) -> Result<bool, String> {
+        self.lift_member(at)
     }
 
     fn give_back(&self, index: &str, uuid: &str, shard: u32, term: i64) -> bool {

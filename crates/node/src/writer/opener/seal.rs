@@ -39,4 +39,29 @@ impl HeadOpener {
             Sealing::NotOwned
         })
     }
+
+    /// [`super::ShardOpener::lift_entry`] over this opener's heads: one
+    /// descriptor read to find the member's bucket, then a fresh read of the
+    /// manifest and, when sealed, one swap. A lift lets writes in, so it
+    /// needs no head: the swap is conditional on the manifest's version.
+    pub(super) fn lift_member(
+        &self,
+        (index, uuid, shard): (&str, &str, u32),
+    ) -> Result<bool, String> {
+        let Some(members) = &self.member_commit else {
+            return Ok(false);
+        };
+        let Some(bucket) = self
+            .heads
+            .bucket_of((index, shard), uuid)
+            .map_err(|e| e.to_string())?
+        else {
+            return Ok(false);
+        };
+        let (_, sealed) = members.read(&bucket, uuid)?;
+        if sealed {
+            members.seal(&bucket, uuid, false)?;
+        }
+        Ok(sealed)
+    }
 }

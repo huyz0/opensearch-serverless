@@ -253,7 +253,8 @@ impl BucketCommits {
     /// (`sealed` false), at the version it is at: a fresh read (never the
     /// manifest this node last wrote, which another holder may have
     /// changed since) and, unless the entry says so already, one swap. A
-    /// seal whose JSON manifest would pass what a read takes is refused. The caller publishes every write of the member it acknowledged
+    /// seal whose JSON manifest would pass what a read takes is refused by
+    /// the store. The caller publishes every write of the member it acknowledged
     /// first, takes no write between that and this, and checks afterwards
     /// that it still holds the bucket's head at the term it sealed under.
     ///
@@ -288,16 +289,6 @@ impl BucketCommits {
             let entry = member.with_sealed(sealed);
             // ALLOC: the manifest being edited: at most 1,024 commits, once an attempt.
             let next = current.manifest.clone().with_member(index_uuid, entry)?;
-            if sealed {
-                let json = next.encode()?.len();
-                if json > super::store::READ_BYTES {
-                    return Err(BucketError::Format(oss_format::FormatError::TooLarge {
-                        what: "a sealed bucket manifest as JSON",
-                        limit: u64::try_from(super::store::READ_BYTES).unwrap_or(u64::MAX),
-                        actual: u64::try_from(json).unwrap_or(u64::MAX),
-                    }));
-                }
-            }
             self.writes.fetch_add(1, Ordering::Relaxed);
             if let Some(swapped) = self.store.swap(&next, current.generation)? {
                 *cached = Some(BucketRead {

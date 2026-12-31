@@ -19,7 +19,7 @@ const READ_FIRST: usize = 256 << 10;
 
 /// The most a register read keeps: a manifest is at most about 2 MiB when
 /// members are admitted, and a little more as they checkpoint.
-pub(super) const READ_BYTES: usize = 8 << 20;
+const READ_BYTES: usize = 8 << 20;
 
 /// What an open-bucket register read has room for: a generation in decimal.
 const OPEN_READ_BYTES: usize = 64;
@@ -36,16 +36,24 @@ pub enum ManifestWrite {
 }
 
 impl ManifestWrite {
+    /// The manifest as written; refused past what a read takes, as a
+    /// sealed member's JSON could grow, so no write leaves it unreadable.
     fn encode(self, manifest: &BucketManifest) -> Result<Vec<u8>, FormatError> {
-        // A sealed member's seal is kept only in JSON.
-        if manifest.any_sealed() {
-            return manifest.encode();
-        }
-        match self {
+        let bytes = match self {
+            // A sealed member's seal is kept only in JSON.
+            _ if manifest.any_sealed() => manifest.encode(),
             Self::Json => manifest.encode(),
             Self::Compact(codec) => manifest.encode_compact(codec),
             Self::Auto(codec) => manifest.encode_compact_auto(codec),
+        }?;
+        if bytes.len() > READ_BYTES {
+            return Err(FormatError::TooLarge {
+                what: "a bucket manifest",
+                limit: u64::try_from(READ_BYTES).unwrap_or(u64::MAX),
+                actual: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+            });
         }
+        Ok(bytes)
     }
 }
 

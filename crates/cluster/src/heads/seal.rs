@@ -80,6 +80,23 @@ impl ShardHeadStore {
         )
     }
 
+    /// The bucket shard `shard` of `index` (uuid `index_uuid`) is a member
+    /// of, whoever holds it; none for a shard with its own head.
+    ///
+    /// # Errors
+    ///
+    /// The store failing, or a descriptor that does not parse.
+    pub fn bucket_of(
+        &self,
+        (index, shard): (&str, u32),
+        index_uuid: &str,
+    ) -> Result<Option<String>, ClusterError> {
+        Ok(self
+            .member_of(index, shard, Some(index_uuid))?
+            // ALLOC: one bucket id a lift.
+            .map(|member| member.bucket_id().to_owned()))
+    }
+
     /// Whether the head of shard `shard` of `index` (its bucket's, for a
     /// member) still names this process (`owner`) at `term` for incarnation
     /// `index_uuid`: one GET. A member's seal asks it after the manifest

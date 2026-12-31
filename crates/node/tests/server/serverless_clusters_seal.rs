@@ -391,9 +391,14 @@ fn a_seal_landing_after_the_holder_opened_refuses_its_next_writes() {
         text.contains("took writes the seal keeps from landing"),
         "{status} {text}"
     );
-    // A lift clears the entry the slot never set; a seal then lands the
-    // acknowledged write.
+    // A new process cannot open the member: its log holds a write the
+    // entry's seal keeps out. A lift clears the entry, opens the member and
+    // a seal then lands the acknowledged write.
+    drop(a);
+    let a = boot_buckets(dir.path());
     map(&a, "a", &origins, "6;_;0-5000=a>b;5001-16383=a");
+    let (status, text) = write(&a, "tenant-42_x", 4);
+    assert_ne!(status, 201, "{text}");
     let (status, text) = send(&a, "POST", &format!("{seal}&lift=true"), None);
     assert_eq!(status, 200, "{text}");
     let (_, manifest) = bucket_of(dir.path(), "tenant-42_x");
@@ -405,4 +410,9 @@ fn a_seal_landing_after_the_holder_opened_refuses_its_next_writes() {
     let (_, manifest) = bucket_of(dir.path(), "tenant-42_x");
     let text = String::from_utf8(manifest).expect("a sealed bucket is JSON");
     assert!(text.contains("\"version\":2"), "{text}");
+    map(&a, "a", &origins, "8;_;0-5000=a>b;5001-16383=a");
+    let (status, text) = send(&a, "POST", &format!("{seal}&lift=true"), None);
+    assert_eq!(status, 200, "{text}");
+    let (status, text) = send(&a, "GET", "/tenant-42_x/_doc/2", None);
+    assert_eq!(status, 200, "the write acknowledged before the seal: {text}");
 }

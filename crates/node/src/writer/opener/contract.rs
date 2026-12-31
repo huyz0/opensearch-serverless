@@ -93,6 +93,19 @@ pub trait ShardOpener: Send + Sync {
         Err("this node's opener keeps no shard heads".to_owned())
     }
 
+    /// Clears the seal of shard `at` (index, uuid, shard) when it is a
+    /// bucket's member sealed in its entry, with no head held: a lift for a
+    /// member no process can open, because its log holds writes the seal
+    /// keeps out. Whether the entry was sealed; an opener with no buckets
+    /// answers false.
+    ///
+    /// # Errors
+    ///
+    /// The head store or the bucket manifest failing.
+    fn lift_entry(&self, _at: (&str, &str, u32)) -> Result<bool, String> {
+        Ok(false)
+    }
+
     /// Gives back the head of a shard this node closed at `term`, when it
     /// still names this process; whether it did. An opener with no head to
     /// give back answers false.

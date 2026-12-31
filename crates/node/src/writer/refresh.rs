@@ -209,6 +209,16 @@ impl WriterRole {
             if held.failed() || held.released() || only_if_due && !publishing.due(key, max_seq_no) {
                 return Ok(None);
             }
+            if held.sealed() {
+                // A sealed slot's commit cannot land until a lift: no
+                // request is made, and writes it holds stay in the log.
+                return if publishing.unpublished(key, max_seq_no) {
+                    // ALLOC: error path; one message.
+                    Err(format!("[{index}][{}] is sealed for a move", key.1))
+                } else {
+                    Ok(None)
+                };
+            }
             // What the log holds of this shard now is in the commit the
             // snapshot takes.
             let committer = Arc::clone(self.committer_for(&held)?);

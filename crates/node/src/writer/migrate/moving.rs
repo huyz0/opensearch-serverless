@@ -69,7 +69,9 @@ impl super::super::WriterRole {
     /// Seals shard `shard` of `index` for a move, or lifts its seal
     /// (`sealed` false), holding the shard here (taken if it is not:
     /// a take replays and publishes what a dead holder logged). A shard
-    /// already so asks nothing. To seal, every write acknowledged is
+    /// already sealed asks nothing; a lift always asks the head (or the
+    /// member's entry), and clears a member's entry first when the member
+    /// opens nowhere. To seal, every write acknowledged is
     /// published, only if any is not; the head is then marked under the
     /// shard's lock, with no group in flight, and the shard takes no write
     /// after. A head swap whose outcome is not known lets the shard go, so
@@ -103,10 +105,26 @@ impl super::super::WriterRole {
             // ALLOC: error path; one message.
             return Err(format!("[{}][{shard}] is splitting", index.name).into());
         }
-        // A refusal names the live holder, for the caller to ask it.
-        let slot = self.slot_or_open(index, shard)?;
+        // A refusal names the live holder, for the caller to ask it. A
+        // member whose log holds writes its entry's seal keeps out opens
+        // nowhere: a lift clears the entry first, then opens it.
+        let slot = match self.slot_or_open(index, shard) {
+            Err(refused)
+                if !sealed
+                    && refused.holder.is_none()
+                    && opener
+                        .lift_entry((&index.name, &index.uuid, shard))
+                        .map_err(OpenRefused::from)? =>
+            {
+                self.slot_or_open(index, shard)?
+            }
+            opened => opened?,
+        };
         // ALLOC: one key a seal.
         let key = (index.uuid.clone(), shard);
+        // A lift waits for a publish in flight, which could mark the slot
+        // sealed after the lift cleared it.
+        let _gate = (!sealed).then(|| publishing.gate(&key, &index.name));
         for _ in 0..SEAL_TRIES {
             let (mut held, quiet) = super::super::pipelined::quiet_slot(&slot);
             if held.released() || held.failed() {
