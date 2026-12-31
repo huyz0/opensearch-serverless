@@ -72,7 +72,7 @@ impl PendingClusterTasksRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingClusterTask {
     /// Its place in submission order.
-    pub insert_order: u64,
+    pub insert_order: i64,
     /// `Priority`'s byte, 0 `IMMEDIATE` to 5 `LANGUID`.
     pub priority: u8,
     /// Its source.
@@ -89,8 +89,7 @@ impl PendingClusterTask {
     const WHAT: &'static str = "a pending cluster task";
 
     fn read(input: &mut Input<'_>) -> Result<Self, Error> {
-        let insert_order = u64::try_from(input.vlong(Self::WHAT)?)
-            .map_err(|_| Error::malformed(Self::WHAT, "an insert order is not negative"))?;
+        let insert_order = input.vlong(Self::WHAT)?;
         let priority = input.byte(Self::WHAT)?;
         if priority > 5 {
             return Err(Error::malformed(Self::WHAT, "a priority is 0 to 5"));
@@ -110,7 +109,7 @@ impl PendingClusterTask {
     }
 
     fn write(&self, out: &mut Output<'_>) -> Result<(), Error> {
-        out.vlong(i64::try_from(self.insert_order).unwrap_or(i64::MAX))?;
+        out.vlong(self.insert_order)?;
         out.byte(self.priority)?;
         write_text(out, &self.source)?;
         out.long(self.time_in_queue)?;

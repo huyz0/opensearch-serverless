@@ -260,3 +260,7 @@ impl Voter {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "pending_bound_tests.rs"]
+mod pending_bound_tests;

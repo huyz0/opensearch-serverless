@@ -15,23 +15,25 @@ use oss_stock_wire::cluster_tasks::{
 use oss_transport::exception::{ExceptionKind, RemoteException};
 use oss_transport::stream::{Input, Output};
 
+use super::super::errors::ILLEGAL_STATE_KEY;
 use super::serve_health::{illegal, not_leading};
 use super::stand::Out;
 
 /// The largest answer written; a longer queue is refused, not cut.
 const ANSWER_LIMIT: usize = 16 << 20;
 
-/// `IllegalStateException`'s stream key.
-const ILLEGAL_STATE: i32 = 14;
-
-/// The answer to `request`: the queue `tasks` lists, or `None` when this
-/// member does not lead.
-pub(super) fn answer(request: RequestId, tasks: Option<Vec<PendingTask>>, body: &[u8]) -> Out {
+/// The answer to `request`: the queue `tasks` lists once the request
+/// reads, or `None` when this member does not lead.
+pub(super) fn answer(
+    request: RequestId,
+    body: &[u8],
+    tasks: impl FnOnce() -> Option<Vec<PendingTask>>,
+) -> Out {
     let result = match PendingClusterTasksRequest::read(&mut Input::new(body)) {
         Err(e) => Err(illegal(format!("unreadable pending tasks request: {e}"))),
-        Ok(_) => match tasks {
+        Ok(_) => match tasks() {
             None => Err(not_leading()),
-            Some(tasks) => write(&tasks),
+            Some(tasks) => write(tasks),
         },
     };
     match result {
@@ -47,21 +49,21 @@ pub(super) fn answer(request: RequestId, tasks: Option<Vec<PendingTask>>, body: 
 }
 
 /// `tasks` as the Java writes them, in the queue's order.
-fn write(tasks: &[PendingTask]) -> Result<Vec<u8>, RemoteException> {
+fn write(tasks: Vec<PendingTask>) -> Result<Vec<u8>, RemoteException> {
+    let count = tasks.len();
     let response = PendingClusterTasksResponse {
         // ALLOC: one entry per queued run, which the leader's queue bounds.
-        tasks: tasks.iter().map(task).collect(),
+        tasks: tasks.into_iter().map(task).collect(),
     };
     // ALLOC: at most ANSWER_LIMIT bytes, once per request.
     let mut bytes = Vec::new();
     response
         .write(&mut Output::new(&mut bytes, ANSWER_LIMIT))
         .map_err(|_| RemoteException {
-            kind: Some(ExceptionKind::Jdk(ILLEGAL_STATE)),
+            kind: Some(ExceptionKind::Jdk(ILLEGAL_STATE_KEY)),
             // ALLOC: one message per refused request.
             message: Some(format!(
-                "the {} pending tasks take more than {ANSWER_LIMIT} bytes",
-                tasks.len()
+                "the {count} pending tasks take more than {ANSWER_LIMIT} bytes"
             )),
             complete: true,
             ..RemoteException::default()
@@ -69,12 +71,11 @@ fn write(tasks: &[PendingTask]) -> Result<Vec<u8>, RemoteException> {
     Ok(bytes)
 }
 
-fn task(task: &PendingTask) -> PendingClusterTask {
+fn task(task: PendingTask) -> PendingClusterTask {
     PendingClusterTask {
-        insert_order: task.insert_order,
+        insert_order: i64::try_from(task.insert_order).unwrap_or(i64::MAX),
         priority: task.priority.byte(),
-        // ALLOC: the source, once per listed run.
-        source: task.source.clone(),
+        source: task.source,
         time_in_queue: i64::try_from(task.age_ms).unwrap_or(i64::MAX),
         executing: task.executing,
         time_in_execution: i64::try_from(task.execution_ms).unwrap_or(i64::MAX),
@@ -98,8 +99,8 @@ mod tests {
             execution_ms: 0,
         };
         let fits = ANSWER_LIMIT / (1 << 20) - 1;
-        assert!(write(&vec![task.clone(); fits]).is_ok());
-        let refused = write(&vec![task; fits + 1]).unwrap_err();
+        assert!(write(vec![task.clone(); fits]).is_ok());
+        let refused = write(vec![task; fits + 1]).unwrap_err();
         assert!(refused.message.unwrap().contains("take more than"), "named");
     }
 }

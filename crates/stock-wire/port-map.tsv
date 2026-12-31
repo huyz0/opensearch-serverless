@@ -46,6 +46,7 @@ src/aggs/range.rs	port	server/src/main/java/org/opensearch/search/aggregations/b
 src/aggs/top_hits.rs	port	server/src/main/java/org/opensearch/search/aggregations/metrics/InternalTopHits.java@3.10.0	from, size, then the search module's top docs and hits
 src/aggs/composite.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/composite/InternalComposite.java@3.10.0	with CompositeKey and bucket/missing/MissingOrder
 src/aggs/tests.rs	new		unit tests of the aggregation refusals and bounds
+src/cluster_tasks.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/tasks/PendingClusterTasksResponse.java@3.10.0	with PendingClusterTasksRequest and PendingClusterTask; the time in execution always on the wire
 src/nodes/mod.rs	new		the nodes-level family: action names, module list, and writeShort/writeDouble for its sections
 src/nodes/config_update.rs	port	opensearch-security-3.10.0.0.jar:org/opensearch/security/action/configupdate/ConfigUpdateNodeResponse.class	with ConfigUpdateRequest and TransportConfigUpdateAction.NodeConfigUpdateRequest, read from the bundle's jar: read and writeTo
 src/nodes/config_update_tests.rs	new		round trips and refusals of the security plugin's config update request and answer
@@ -71,4 +72,3 @@ src/replication/mod.rs	port	server/src/main/java/org/opensearch/index/seqno/Glob
 src/replication/operation.rs	port	server/src/main/java/org/opensearch/index/translog/Translog.java@3.10.0	Operation.readOperation and writeOperation with Index, Delete and NoOp in the formats 3.10.0 writes; readOperations and writeOperations with their size and CRC32 frames
 src/replication/operation_tests.rs	new		unit tests of the operation codec: round trips, checksum, frame size and refusals
 src/replication/sync.rs	port	server/src/main/java/org/opensearch/index/seqno/RetentionLeaseSyncAction.java@3.10.0	with GlobalCheckpointSyncAction.Request, RetentionLeaseBackgroundSyncAction.Request, RetentionLeases, ResyncReplicationRequest, ReplicationResponse and ResyncReplicationResponse
-src/cluster_tasks.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/tasks/PendingClusterTasksResponse.java@3.10.0	with PendingClusterTasksRequest and PendingClusterTask; the time in execution always on the wire

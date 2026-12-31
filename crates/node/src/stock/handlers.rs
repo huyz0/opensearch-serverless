@@ -13,12 +13,18 @@ use oss_transport::stream::Output;
 use super::driver::{Event, Held};
 
 /// Hands a request to the follower's thread, its body copied and counted
-/// against `bound` bytes waiting there.
+/// against `bound` bytes waiting there, or with `each` set, against
+/// `bound` requests.
 struct ToFollower {
     events: SyncSender<Event>,
     queued: Arc<AtomicUsize>,
     bound: usize,
+    each: bool,
 }
+
+/// The most pending tasks requests waiting for the follower's thread at
+/// once, so a burst of them cannot take the room joins and checks need.
+pub(crate) const PENDING_AT_ONCE: usize = 16;
 
 impl Handler for ToFollower {
     fn handle(&self, _: &Request<'_>, _: &mut Output<'_>) -> Result<(), RemoteException> {
@@ -31,7 +37,8 @@ impl Handler for ToFollower {
         _: &mut Output<'_>,
         mut defer: Defer<'_>,
     ) -> Result<(), RemoteException> {
-        let Some(held) = Held::take(&self.queued, request.message.len(), self.bound) else {
+        let size = if self.each { 1 } else { request.message.len() };
+        let Some(held) = Held::take(&self.queued, size, self.bound) else {
             oss_obs::warn!(
                 "stock coordination requests at their byte bound",
                 action = request.action
@@ -74,13 +81,15 @@ impl Handler for ToFollower {
 }
 
 /// The handlers of every action the follower answers, and on an eligible
-/// member of joins, shard reports and the pending tasks list, which its standing machine takes;
+/// member of joins, shard reports and the pending tasks list, which its
+/// standing machine takes;
 /// the bodies waiting for it bounded by `bound` bytes.
 pub(crate) fn handlers(events: &SyncSender<Event>, bound: usize, eligible: bool) -> Handlers {
     let to_follower = Arc::new(ToFollower {
         events: events.clone(),
         queued: Arc::new(AtomicUsize::new(0)),
         bound,
+        each: false,
     });
     let mut handlers = Handlers::new();
     let led: &[&str] = if eligible {
@@ -88,7 +97,6 @@ pub(crate) fn handlers(events: &SyncSender<Event>, bound: usize, eligible: bool)
             oss_stock_coordination::actions::JOIN,
             oss_stock_wire::cluster_shard::actions::STARTED,
             oss_stock_wire::cluster_shard::actions::FAILURE,
-            oss_stock_wire::cluster_tasks::actions::PENDING,
         ]
     } else {
         &[]
@@ -100,6 +108,18 @@ pub(crate) fn handlers(events: &SyncSender<Event>, bound: usize, eligible: bool)
         handlers.insert(
             action.to_owned(),
             Arc::clone(&to_follower) as Arc<dyn Handler>,
+        );
+    }
+    if eligible {
+        let pending = ToFollower {
+            events: events.clone(),
+            queued: Arc::new(AtomicUsize::new(0)),
+            bound: PENDING_AT_ONCE,
+            each: true,
+        };
+        handlers.insert(
+            oss_stock_wire::cluster_tasks::actions::PENDING.to_owned(),
+            Arc::new(pending) as Arc<dyn Handler>,
         );
     }
     handlers

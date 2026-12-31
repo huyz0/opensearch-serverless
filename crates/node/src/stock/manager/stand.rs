@@ -302,12 +302,12 @@ impl Stand {
         body: &[u8],
     ) -> bool {
         if action == PENDING {
-            let tasks = self
-                .lead
-                .as_ref()
-                .map(|lead| lead.leader.pending_tasks(now));
-            self.out
-                .push_back(super::serve_pending::answer(request, tasks, body));
+            let leading = self.leads() && follower.halted().is_none();
+            let lead = self.lead.as_ref().filter(|_| leading);
+            let answer = super::serve_pending::answer(request, body, || {
+                lead.map(|lead| lead.leader.pending_tasks(now))
+            });
+            self.out.push_back(answer);
             return true;
         }
         if self.lead.is_some() {

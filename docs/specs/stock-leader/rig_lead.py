@@ -177,7 +177,8 @@ def reads(port, leader):
     if sorted(health["indices"]["kept"]["shards"]) != ["0", "1"]:
         fail(f"_cluster/health shards of kept: {health['indices']['kept']}")
     pending = read(port, "/_cluster/pending_tasks")
-    if not isinstance(pending.get("tasks"), list):
+    keys = {"insert_order", "priority", "source", "executing", "time_in_queue_millis", "time_in_execution_millis"}
+    if not isinstance(pending.get("tasks"), list) or any(keys - set(t) for t in pending["tasks"]):
         fail(f"_cluster/pending_tasks from the leader: {pending}")
     try:
         late = get(port, "/_cluster/health?wait_for_nodes=9&timeout=1s")
