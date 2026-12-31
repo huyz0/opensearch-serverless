@@ -14,7 +14,7 @@ pub trait IndexSource: Send + Sync {
         None
     }
 
-    /// As [`Routes::resolve`]: an alias's member for `purpose`.
+    /// As `Routes::resolve` in the writer: an alias's member for `purpose`.
     ///
     /// # Errors
     ///
