@@ -1,7 +1,7 @@
 //! A bulk on a stock primary: sources read before the copy is locked
-//! ([`super::read_ahead`]), operations applied and the translog synced
-//! holding it, and a segment the writer is due to flush built after
-//! letting it go, so the next bulk applies meanwhile
+//! ([`super::read_ahead`]), operations applied and a translog sync taken
+//! holding it, then a segment the writer is due to flush built and the
+//! translog fsynced after letting it go, so the next bulk applies meanwhile
 //! ([spec](../../../../../docs/specs/stock-write-path/SPEC.md)).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -11,7 +11,9 @@ use std::sync::mpsc::{Receiver, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use lucene_store::FsDirectory;
-use oss_stock_engine::engine::{EngineError, Fast, LocalShard, TakenFlush, build_flush};
+use oss_stock_engine::engine::{
+    EngineError, Fast, LocalShard, PendingSync, TakenFlush, build_flush,
+};
 use oss_stock_engine::seqno::UNASSIGNED_SEQ_NO;
 use oss_stock_wire::shard::ShardId;
 use oss_transport::actions::write::{
@@ -122,6 +124,9 @@ pub(crate) struct Building {
     /// Holds the next build between its take and its build, for a test.
     #[cfg(test)]
     pub(super) pause: Mutex<Option<(SyncSender<()>, Receiver<()>)>>,
+    /// Holds the next sync between its take and its run, for a test.
+    #[cfg(test)]
+    pub(super) sync_pause: Mutex<Option<(SyncSender<()>, Receiver<()>)>>,
 }
 
 #[derive(Default)]
@@ -233,7 +238,7 @@ impl StockShards {
         // holder that may commit waits, so builds cannot follow each other
         // past it. Those flush in place, as before.
         let defer = !request.refresh && !building.waited_on() && dir.is_some();
-        let (outcomes, taken) = self.run_held(&shard, &slot, held, |engine, group| {
+        let (outcomes, taken, pending) = self.run_held(&shard, &slot, held, |engine, group| {
             engine.begin_group();
             engine.defer_flush(defer);
             let applied = (|| {
@@ -257,20 +262,53 @@ impl StockShards {
             // Bounded by every in-sync copy, this one at what it processed.
             let processed = engine.processed_checkpoint();
             engine.set_global_checkpoint(group.map_or(processed, |g| g.advance(processed)));
-            engine.sync()?;
-            if request.refresh {
+            // A refresh commits, which syncs holding the copy anyway.
+            let pending = if request.refresh {
+                engine.sync()?;
                 engine.refresh()?;
-            }
-            Ok((outcomes, built))
+                None
+            } else {
+                Some(engine.take_sync()?)
+            };
+            Ok((outcomes, built, pending))
         })?;
+        // Built first: holders waiting for the build need not wait for the
+        // fsync too. The answer waits for both.
         if let Some(((built, taken), dir)) = taken.zip(dir) {
             self.build(&shard, &slot, (taken, &dir), built)?;
+        }
+        if let Some(pending) = pending {
+            self.sync(&shard, &slot, pending, &building)?;
         }
         Ok(BulkResponse {
             // ALLOC: the node id, once a request.
             owner_node_id: self.node_id.clone(),
             outcomes,
             refreshed: request.refresh,
+        })
+    }
+
+    /// Makes `pending` durable without holding the copy, so other bulks
+    /// apply meanwhile and syncs waiting behind one fsync share the next
+    /// (`TranslogWriter.syncUpTo`); then records it holding the copy again.
+    fn sync(
+        &self,
+        shard: &ShardId,
+        slot: &Arc<Mutex<Slot>>,
+        pending: PendingSync,
+        _building: &Building,
+    ) -> Result<(), RemoteException> {
+        #[cfg(test)]
+        {
+            let pause = _building.sync_pause.lock().unwrap().take();
+            if let Some((started, go)) = pause {
+                started.send(()).unwrap();
+                go.recv().unwrap();
+            }
+        }
+        let ran = pending.run();
+        self.run_held(shard, slot, lock_now(slot), |engine, _| {
+            engine.finish_sync(ran)
         })
     }
 
