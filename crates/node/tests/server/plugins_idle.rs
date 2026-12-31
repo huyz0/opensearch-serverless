@@ -108,7 +108,7 @@ fn boot(endpoint: &str, policy: &str) -> Node {
                 "OSS_INDEX_CONFIRM_MS" => "3600000",
                 "OSS_EXTENSIONS_PERCENT" => "20",
                 "OSS_PLUGINS" => policy,
-                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => crate::spare_addr(),
                 _ => return None,
             }
             .to_owned(),

@@ -48,7 +48,7 @@ fn boot_with_staging(server: &S3Server, tier: Option<&str>) -> Node {
                 "OSS_S3_REGION" => "us-east-1",
                 "OSS_S3_ACCESS_KEY" => "access",
                 "OSS_S3_SECRET_KEY" => "secret",
-                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => crate::spare_addr(),
                 "OSS_PAGE_CACHE_DIR" => tier?,
                 "OSS_PAGE_CACHE_BYTES" if tier.is_some() => "67108864",
                 "OSS_DISK_HNSW_SPILL_BYTES" if tier.is_some() => "67108864",

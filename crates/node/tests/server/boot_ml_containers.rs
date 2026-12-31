@@ -13,7 +13,7 @@ fn boot(dir: &TempDir) -> Node {
         "OSS_NODE_ID" => Some("n1".to_owned()),
         "OSS_STORE" => Some("fs".to_owned()),
         "OSS_FS_ROOT" => Some(root.clone()),
-        "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some("127.0.0.1:0".to_owned()),
+        "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some(crate::spare_addr().to_owned()),
         _ => None,
     };
     start(&NodeConfig::from_lookup(lookup).expect("valid")).expect("starts")

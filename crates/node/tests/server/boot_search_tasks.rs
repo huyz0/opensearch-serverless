@@ -18,7 +18,7 @@ fn boot(root: &std::path::Path) -> Node {
         "OSS_NODE_ID" => Some("n1".to_owned()),
         "OSS_STORE" => Some("fs".to_owned()),
         "OSS_FS_ROOT" => Some(root.clone()),
-        "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some("127.0.0.1:0".to_owned()),
+        "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some(crate::spare_addr().to_owned()),
         "OSS_CLUSTER_SETTINGS_POLL_MS" => Some("50".to_owned()),
         _ => None,
     })

@@ -108,7 +108,7 @@ fn boot(root: &std::path::Path, policy: &str) -> Node {
                 "OSS_NODE_ID" => "n1",
                 "OSS_STORE" => "fs",
                 "OSS_FS_ROOT" => root.as_str(),
-                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => crate::spare_addr(),
                 "OSS_CLUSTER_SETTINGS_POLL_MS" => "50",
                 "OSS_EXTENSIONS_PERCENT" => "20",
                 "OSS_PLUGINS" => policy,

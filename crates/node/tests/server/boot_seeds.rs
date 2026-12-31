@@ -20,7 +20,7 @@ fn boot(root: &str, id: &str, seeds: Option<&str>) -> Node {
                 "OSS_NODE_ID" => id,
                 "OSS_STORE" => "fs",
                 "OSS_FS_ROOT" => root,
-                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => crate::spare_addr(),
                 "OSS_MEMBERSHIP_PROVIDER" if seeds.is_some() => "seeds",
                 "OSS_DISCOVERY_SEED_HOSTS" => seeds?,
                 _ => return None,
