@@ -1,0 +1,207 @@
+case first_put_dynamic_text
+merged 1 {"_doc":{"properties":{"title":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}}}}}
+end
+case add_long
+existing_out {"_doc":{"properties":{"title":{"type":"text"}}}}
+merged 1 {"_doc":{"properties":{"n":{"type":"long"},"title":{"type":"text"}}}}
+error IllegalArgumentException mapper [n] cannot be changed from type [long] to [integer]
+error IllegalArgumentException Mapper for [title] conflicts with existing mapper:\n\tCannot update parameter [index] from [true] to [false]
+end
+case unchanged_update
+existing_out {"_doc":{"properties":{"a":{"type":"keyword"}}}}
+merged 0 {"_doc":{"properties":{"a":{"type":"keyword"}}}}
+merged 0 {"_doc":{"properties":{"a":{"type":"keyword"}}}}
+merged 0 {"_doc":{"properties":{"a":{"type":"keyword"}}}}
+merged 0 {"_doc":{"properties":{"a":{"type":"keyword"}}}}
+end
+case unwrapped_and_odd_roots
+merged 1 {"_doc":{"dynamic":"strict","properties":{"x":{"type":"long"}}}}
+merged 1 {"_doc":{"dynamic":"strict","properties":{"x":{"type":"long"},"y":{"type":"long"}}}}
+error MapperParsingException Root mapping definition has unsupported parameters:  [unknown_root : 1] [also : [1, 2]]
+error MapperParsingException Root mapping definition has unsupported parameters:  [type : object]
+end
+case dynamic_values
+existing_out {"_doc":{"dynamic":"strict","properties":{"o":{"dynamic":"false","properties":{"x":{"type":"long"}}}}}}
+merged 1 {"_doc":{"dynamic":"true","properties":{"o":{"dynamic":"false","properties":{"x":{"type":"long"}}}}}}
+merged 1 {"_doc":{"dynamic":"strict_allow_templates","properties":{"o":{"dynamic":"false","properties":{"x":{"type":"long"}}}}}}
+error MapperParsingException No type specified for field [o]
+error IllegalArgumentException Could not convert [dynamic.dynamic] to boolean
+merged 1 {"_doc":{"dynamic":"true","properties":{"o":{"dynamic":"false","properties":{"x":{"type":"long"}}}}}}
+end
+case keyword_params
+merged 1 {"_doc":{"properties":{"k":{"type":"keyword","index":false,"doc_values":false,"store":true,"null_value":"NULL","eager_global_ordinals":true,"ignore_above":10,"index_options":"freqs","norms":true,"similarity":"boolean","normalizer":"lowercase","split_queries_on_whitespace":true,"boost":2.0,"meta":{"b":"x","unit":"none"}}}}}
+merged 1 {"_doc":{"properties":{"k":{"type":"keyword","index":false,"doc_values":false,"store":true,"null_value":"NULL","ignore_above":20,"index_options":"freqs","similarity":"boolean","normalizer":"lowercase","boost":1.5,"meta":{"a":"1"}}}}}
+error IllegalArgumentException Mapper for [k] conflicts with existing mapper:\n\tCannot update parameter [index] from [false] to [true]\n\tCannot update parameter [doc_values] from [false] to [true]\n\tCannot update parameter [store] from [true] to [false]\n\tCannot update parameter [null_value] from [NULL] to [null]\n\tCannot update parameter [index_options] from [freqs] to [docs]\n\tCannot update parameter [norms] from [false] to [true]\n\tCannot update parameter [similarity] from [boolean] to [null]\n\tCannot update parameter [normalizer] from [lowercase] to [default]
+error MapperParsingException normalizer [standard] not found for field [k]
+end
+case keyword_bad_values
+error MapperParsingException Unknown value [positions] for field [index_options] - accepted values are [docs, freqs]
+error NumberFormatException For input string: "x"
+merged 1 {"_doc":{"properties":{"k":{"type":"keyword"}}}}
+error MapperParsingException unknown parameter [bogus] on mapper [k] of type [keyword]
+error MapperParsingException Unknown Similarity type [nope] for field [k]
+error IllegalArgumentException Failed to parse value [maybe] as only [true] or [false] are allowed.
+error MapperParsingException [meta] values can only be strings, but got Integer[1] for field [k]
+error MapperParsingException [meta] must be an object, got String[x] for field [k]
+merged 1 {"_doc":{"properties":{"k":{"type":"keyword","copy_to":["other"]}}}}
+end
+case text_params
+merged 1 {"_doc":{"properties":{"t":{"type":"text","boost":3.0,"store":true,"meta":{"z":"1"},"index_options":"offsets","term_vector":"with_positions_offsets","norms":false,"analyzer":"whitespace","search_analyzer":"standard","search_quote_analyzer":"simple","similarity":"boolean","eager_global_ordinals":true,"position_increment_gap":10,"fielddata":true,"index_phrases":true}}}}
+merged 1 {"_doc":{"properties":{"t":{"type":"text","store":true,"index_options":"offsets","term_vector":"with_positions_offsets","norms":false,"analyzer":"whitespace","search_analyzer":"keyword","similarity":"boolean","position_increment_gap":10,"index_phrases":true}}}}
+error IllegalArgumentException Mapper for [t] conflicts with existing mapper:\n\tCannot update parameter [store] from [true] to [false]\n\tCannot update parameter [index_options] from [offsets] to [positions]\n\tCannot update parameter [norms] from [false] to [true]\n\tCannot update parameter [term_vector] from [with_positions_offsets] to [no]\n\tCannot update parameter [analyzer] from [whitespace] to [english]\n\tCannot update parameter [similarity] from [boolean] to [null]\n\tCannot update parameter [position_increment_gap] from [10] to [-1]\n\tCannot update parameter [index_phrases] from [true] to [false]
+end
+case text_defaults_and_errors
+error IllegalArgumentException Cannot set position_increment_gap on field [b] without positions enabled
+error IllegalArgumentException Cannot set index_phrases on field [c] if positions are not enabled
+merged 1 {"_doc":{"properties":{"d":{"type":"text","analyzer":"default","search_analyzer":"standard"}}}}
+merged 1 {"_doc":{"properties":{"d":{"type":"text","analyzer":"default","search_analyzer":"standard"},"e":{"type":"text","analyzer":"standard"}}}}
+error MapperParsingException Unknown value [bogus] for field [term_vector] - accepted values are [no, yes, with_positions, with_offsets, with_positions_offsets, with_positions_payloads, with_positions_offsets_payloads]
+error IllegalArgumentException analyzer [nope] has not been configured in mappings
+end
+case numbers
+merged 1 {"_doc":{"properties":{"b":{"type":"byte","null_value":1},"d":{"type":"double","null_value":1.5},"f":{"type":"float","null_value":2.0},"h":{"type":"half_float","null_value":0.5},"i":{"type":"integer","null_value":12},"l":{"type":"long","index":false,"doc_values":false,"store":true,"ignore_malformed":true,"coerce":false,"null_value":7,"meta":{"u":"s"}},"s":{"type":"short","null_value":-3},"u":{"type":"unsigned_long","null_value":18446744073709551615}}}}
+error IllegalArgumentException Mapper for [l] conflicts with existing mapper:\n\tCannot update parameter [null_value] from [7] to [8]
+merged 1 {"_doc":{"properties":{"b":{"type":"byte","null_value":1},"d":{"type":"double","null_value":1.5},"f":{"type":"float","null_value":2.0},"h":{"type":"half_float","null_value":0.5},"i":{"type":"integer","null_value":12},"l":{"type":"long","index":false,"doc_values":false,"store":true,"ignore_malformed":false,"coerce":true,"null_value":7},"s":{"type":"short","null_value":-3},"u":{"type":"unsigned_long","null_value":18446744073709551615}}}}
+end
+case number_null_errors
+error IllegalArgumentException Value [300] is out of range for a byte
+error IllegalArgumentException Value [1.5] has a decimal part
+error NumberFormatException For input string: "x"
+error IllegalArgumentException [half_float] supports only finite values, but got [70000.0]
+error IllegalArgumentException [double] supports only finite values, but got [NaN]
+merged 1 {"_doc":{"properties":{"f":{"type":"float","null_value":100.0}}}}
+merged 1 {"_doc":{"properties":{"d2":{"type":"double","null_value":100.0},"f":{"type":"float","null_value":100.0}}}}
+end
+case number_settings
+merged 1 {"_doc":{"properties":{"l":{"type":"long"},"m":{"type":"long","ignore_malformed":true,"coerce":false},"n":{"type":"long","ignore_malformed":false,"coerce":true}}}}
+end
+case basics
+merged 1 {"_doc":{"properties":{"bi":{"type":"binary","store":true,"doc_values":true},"bo":{"type":"boolean","meta":{"a":"b"},"boost":2.0,"doc_values":false,"index":false,"null_value":true,"store":true},"ip":{"type":"ip","store":true,"ignore_malformed":true,"null_value":"127.0.0.1"}}}}
+error IllegalArgumentException Mapper for [bo] conflicts with existing mapper:\n\tCannot update parameter [null_value] from [true] to [false]
+error IllegalArgumentException Mapper for [bi] conflicts with existing mapper:\n\tCannot update parameter [store] from [true] to [false]\n\tCannot update parameter [doc_values] from [true] to [false]
+end
+case dates
+merged 1 {"_doc":{"properties":{"d":{"type":"date"},"f":{"type":"date","format":"yyyy-MM-dd||epoch_millis","null_value":"2020-01-01","ignore_malformed":true},"n":{"type":"date_nanos"}}}}
+merged 0 {"_doc":{"properties":{"d":{"type":"date"},"f":{"type":"date","format":"yyyy-MM-dd||epoch_millis","null_value":"2020-01-01","ignore_malformed":true},"n":{"type":"date_nanos"}}}}
+error IllegalArgumentException Mapper for [d] conflicts with existing mapper:\n\tCannot update parameter [format] from [strict_date_optional_time||epoch_millis] to [date_optional_time]
+merged 1 {"_doc":{"properties":{"d":{"type":"date"},"f":{"type":"date","format":"yyyy-MM-dd||epoch_millis","null_value":"2020-01-01","ignore_malformed":true},"g":{"type":"date"},"h":{"type":"date","index":false,"doc_values":false,"store":true,"print_format":"epoch_millis"},"n":{"type":"date_nanos"}}}}
+error IllegalArgumentException mapper [d] cannot be changed from type [date] to [date_nanos]
+end
+case date_refusals
+merged 1 {"_doc":{"properties":{"d":{"type":"date","locale":"de"}}}}
+error IllegalArgumentException Error parsing [format] on field [d]: Invalid format: [bogus_format_name]: Unknown pattern letter: b
+end
+case multi_fields
+existing_out {"_doc":{"properties":{"t":{"type":"text","fields":{"raw":{"type":"keyword"}}}}}}
+merged 1 {"_doc":{"properties":{"t":{"type":"text","fields":{"len":{"type":"integer"},"raw":{"type":"keyword"}}}}}}
+merged 1 {"_doc":{"properties":{"t":{"type":"text","fields":{"len":{"type":"integer"},"raw":{"type":"keyword","ignore_above":5}}}}}}
+error IllegalArgumentException mapper [t.raw] cannot be changed from type [keyword] to [long]
+error MapperParsingException Field name [a.b] which is a multi field of [t] cannot contain '.'
+error MapperParsingException Type [object] cannot be used in multi field
+error MapperParsingException no type specified for property [o]
+error MapperParsingException expected map for property [fields] on field [x] or [fields] but got a class java.lang.String
+error MapperParsingException illegal field [x], only fields can be specified inside fields
+end
+case copy_to
+merged 1 {"_doc":{"properties":{"a":{"type":"keyword","copy_to":["all","b"]},"all":{"type":"text"},"b":{"type":"keyword"}}}}
+merged 1 {"_doc":{"properties":{"a":{"type":"keyword","copy_to":["all"]},"all":{"type":"text"},"b":{"type":"keyword"}}}}
+error IllegalArgumentException Cannot copy to field [o] since it is mapped as an object
+error IllegalArgumentException [copy_to] may not be used to copy from a multi-field: [q.r]
+error IllegalArgumentException [copy_to] may not be used to copy to a multi-field: [all.raw]
+end
+case objects
+merged 1 {"_doc":{"properties":{"dotted":{"properties":{"name":{"properties":{"leaf":{"type":"keyword"}}}}},"e":{"type":"object","enabled":false},"o":{"type":"object"},"p":{"properties":{"q":{"type":"long"}}}}}}
+error MapperException the [enabled] parameter can't be updated for the object mapping [e]
+error IllegalArgumentException can't merge a non object mapping [o] with an object mapping
+error IllegalArgumentException can't merge a non object mapping [p.q] with an object mapping
+error IllegalArgumentException cannot change object mapping from non-nested to nested
+merged 1 {"_doc":{"properties":{"dotted":{"properties":{"name":{"properties":{"leaf":{"type":"keyword"},"other":{"type":"long"}}}}},"e":{"type":"object","enabled":false},"o":{"type":"object"},"p":{"properties":{"q":{"type":"long"}}}}}}
+error MapperParsingException No type specified for field [z]
+error MapperParsingException Expected map for property [fields] on field [z] but got a class java.lang.String
+error OpenSearchParseException properties must be a map type
+error MapperParsingException Invalid field name ..
+merged 1 {"_doc":{"properties":{"a":{"type":"long"},"dotted":{"properties":{"name":{"properties":{"leaf":{"type":"keyword"},"other":{"type":"long"}}}}},"e":{"type":"object","enabled":false},"o":{"type":"object"},"p":{"properties":{"q":{"type":"long"}}}}}}
+error MapperParsingException Mapping definition for [o2] has unsupported parameters:  [unknown : 1]
+end
+case nested
+merged 1 {"_doc":{"properties":{"n":{"type":"nested","include_in_parent":true,"include_in_root":true,"properties":{"m":{"type":"nested","include_in_parent":true,"include_in_root":true,"properties":{"x":{"type":"long"}}}}}}}}
+error MapperException the [include_in_parent] parameter can't be updated on a nested object mapping
+error IllegalArgumentException cannot change object mapping from nested to non-nested
+error MapperException the [include_in_root] parameter can't be updated on a nested object mapping
+error IllegalArgumentException Could not convert [n.include_in_parent] to boolean
+end
+case root_options
+existing_out {"_doc":{"dynamic_date_formats":["yyyy-MM-dd"],"dynamic_templates":[{"strings":{"match_mapping_type":"string","mapping":{"ignore_above":100,"type":"keyword"}}},{"longs":{"match":"l_*","unmatch":"l_x*","mapping":{"type":"long"}}},{"paths":{"path_match":"a.*","path_unmatch":"a.b.*","match_pattern":"regex","mapping":{"a":{"y":1,"b":2},"type":"{dynamic_type}","z":1}}},{"all":{"match_mapping_type":"*","mapping":{"index":false}}}],"date_detection":false,"numeric_detection":true,"properties":{"x":{"type":"long"}}}}
+merged 1 {"_doc":{"dynamic_date_formats":["yyyy-MM-dd"],"dynamic_templates":[{"strings":{"match_mapping_type":"string","mapping":{"ignore_above":100,"type":"keyword"}}},{"longs":{"match":"l_*","unmatch":"l_x*","mapping":{"type":"long"}}},{"paths":{"path_match":"a.*","path_unmatch":"a.b.*","match_pattern":"regex","mapping":{"a":{"y":1,"b":2},"type":"{dynamic_type}","z":1}}},{"all":{"match_mapping_type":"*","mapping":{"index":false}}}],"date_detection":false,"numeric_detection":true,"properties":{"x":{"type":"long"},"y":{"type":"long"}}}}
+merged 1 {"_doc":{"dynamic_date_formats":[],"dynamic_templates":[{"strings":{"match_mapping_type":"string","mapping":{"ignore_above":100,"type":"keyword"}}},{"longs":{"match":"l_*","unmatch":"l_x*","mapping":{"type":"long"}}},{"paths":{"path_match":"a.*","path_unmatch":"a.b.*","match_pattern":"regex","mapping":{"a":{"y":1,"b":2},"type":"{dynamic_type}","z":1}}},{"all":{"match_mapping_type":"*","mapping":{"index":false}}}],"date_detection":true,"numeric_detection":true,"properties":{"x":{"type":"long"},"y":{"type":"long"}}}}
+merged 1 {"_doc":{"dynamic_date_formats":[],"dynamic_templates":[],"date_detection":true,"numeric_detection":true,"properties":{"x":{"type":"long"},"y":{"type":"long"}}}}
+error IllegalArgumentException Could not convert [numeric_detection] to boolean
+error MapperParsingException Epoch [epoch_millis] is not supported as dynamic date format
+merged 1 {"_doc":{"dynamic_date_formats":["yyyy/MM/dd"],"dynamic_templates":[],"date_detection":true,"numeric_detection":true,"properties":{"x":{"type":"long"},"y":{"type":"long"}}}}
+end
+case dynamic_template_errors
+error MapperParsingException template must have match, path_match or match_mapping_type set {mapping={}}
+error MapperParsingException template must have mapping set
+error IllegalArgumentException Illegal dynamic template parameter: [bogus]
+error MapperParsingException A dynamic template must be defined with a name
+error MapperParsingException Dynamic template syntax error. An array of named objects is expected.
+error IllegalArgumentException No matching pattern matched on [glob]
+merged 1 {"_doc":{"dynamic_templates":[{"a":{"match":"x","mapping":{"type":"keyword"}}}]}}
+end
+case meta_order
+merged 1 {"_doc":{"_meta":{"zeta":1,"mid":{"z":1,"a":2},"c":null,"version":2.5,"beta":[1,"x"],"alpha":"a"}}}
+merged 1 {"_doc":{"_meta":{"only":true}}}
+merged 1 {"_doc":{"_meta":{"only":true},"properties":{"q":{"type":"long"}}}}
+merged 1 {"_doc":{"_meta":{"bb":2,"dd":4,"ff":6,"hh":8,"jj":10,"ll":12,"nn":14,"aa":1,"cc":3,"ee":5,"gg":7,"ii":9,"kk":11,"mm":13},"properties":{"q":{"type":"long"}}}}
+end
+case metadata_fields
+merged 1 {"_doc":{"_field_names":{"enabled":true},"_routing":{"required":true},"_source":{"includes":["c"],"excludes":["a.*","b"]}}}
+error IllegalArgumentException Mapper for [_source] conflicts with existing mapper:\n\tCannot update parameter [includes] from [[c]] to [[]]\n\tCannot update parameter [excludes] from [[a.*, b]] to [[a.*]]
+error IllegalArgumentException Mapper for [_routing] conflicts with existing mapper:\n\tCannot update parameter [required] from [true] to [false]
+merged 1 {"_doc":{"_field_names":{"enabled":false},"_routing":{"required":true},"_source":{"includes":["c"],"excludes":["a.*","b"]}}}
+error IllegalArgumentException Mapper for [_source] conflicts with existing mapper:\n\tCannot update parameter [enabled] from [true] to [false]\n\tCannot update parameter [includes] from [[c]] to [[]]\n\tCannot update parameter [excludes] from [[a.*, b]] to [[]]
+error MapperParsingException _id is not configurable
+error MapperParsingException unknown parameter [bogus] on mapper [_source] of type [null]
+error IllegalArgumentException [_parent] must be an object containing [type]
+error IllegalArgumentException Mapper for [_data_stream_timestamp] conflicts with existing mapper:\n\tCannot update parameter [enabled] from [false] to [true]\n\tCannot update parameter [timestamp_field] from [org.opensearch.cluster.metadata.DataStream$TimestampField@15a570f5] to [org.opensearch.cluster.metadata.DataStream$TimestampField@e9e]
+error IllegalArgumentException Mapper for [_data_stream_timestamp] conflicts with existing mapper:\n\tCannot update parameter [enabled] from [false] to [true]\n\tCannot update parameter [timestamp_field] from [org.opensearch.cluster.metadata.DataStream$TimestampField@15a570f5] to [org.opensearch.cluster.metadata.DataStream$TimestampField@6527f2f]
+error IllegalArgumentException Mapper for [_source] conflicts with existing mapper:\n\tCannot update parameter [includes] from [[c]] to [[]]\n\tCannot update parameter [excludes] from [[a.*, b]] to [[]]\n\tCannot update parameter [recovery_source_enabled] from [true] to [false]\n\tCannot update parameter [recovery_source_includes] from [[]] to [[x]]\n\tCannot update parameter [recovery_source_excludes] from [[]] to [[y]]
+end
+case metadata_names_as_fields
+error MapperParsingException Field [_id] is defined more than once
+error MapperParsingException Field [_source] is defined both as an object and a field
+end
+case limits
+existing_out {"_doc":{"properties":{"a":{"type":"long"},"b":{"type":"long"},"c":{"type":"long"},"d":{"type":"long"}}}}
+error IllegalArgumentException Limit of total fields [3] has been exceeded
+end
+case limits_on_update
+merged 1 {"_doc":{"properties":{"a":{"type":"text","fields":{"k":{"type":"keyword"}}},"b":{"type":"long"}}}}
+merged 1 {"_doc":{"properties":{"a":{"type":"text","fields":{"k":{"type":"keyword"}}},"b":{"type":"long"},"c":{"type":"long"}}}}
+error IllegalArgumentException Limit of total fields [4] has been exceeded
+error IllegalArgumentException Limit of total fields [4] has been exceeded
+end
+case name_length
+merged 1 {"_doc":{"properties":{"abcdefghijklmnopqrstuv":{"type":"long"}}}}
+error IllegalArgumentException Field name [abcdefghijklmnopqrstuvw] is longer than the limit of [22] characters
+error IllegalArgumentException Field name [abcdefghijklmnopqrstuvwx] is longer than the limit of [22] characters
+end
+case limits_more
+error IllegalArgumentException Limit of nested fields [1] has been exceeded
+error IllegalArgumentException Limit of mapping depth [2] has been exceeded due to object field [o1.o2]
+end
+case partitioned
+existing_out {"_doc":{"_routing":{"required":true},"properties":{"a":{"type":"long"}}}}
+merged 1 {"_doc":{"_routing":{"required":true},"properties":{"a":{"type":"long"},"b":{"type":"long"}}}}
+error IllegalArgumentException Mapper for [_routing] conflicts with existing mapper:\n\tCannot update parameter [required] from [true] to [false]
+end
+case custom_analysis
+merged 1 {"_doc":{"properties":{"k":{"type":"keyword","similarity":"my_sim","normalizer":"my_norm"},"t":{"type":"text","analyzer":"my_an"},"u":{"type":"text","analyzer":"default"}}}}
+end
+case refusals
+merged 1 {"_doc":{"properties":{"g":{"type":"geo_point"}}}}
+error MapperParsingException Invalid [path] value [x] for field alias [a]: an alias must refer to an existing field in the mappings.
+merged 1 {"_doc":{"dynamic_properties":{"x*":{"type":"keyword"}},"properties":{"g":{"type":"geo_point"}}}}
+merged 1 {"_doc":{"dynamic_properties":{"x*":{"type":"keyword"}},"properties":{"g":{"type":"geo_point"},"t":{"type":"text","index_prefixes":{"min_chars":2,"max_chars":5}}}}}
+error IllegalArgumentException mapper [g] cannot be changed from type [geo_point] to [text]
+end
