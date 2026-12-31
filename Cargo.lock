@@ -2493,6 +2493,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oss-stock-mapping"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "oss-doc",
+ "oss-stock-cluster-state",
+ "oss-transport",
+]
+
+[[package]]
 name = "oss-stock-tls"
 version = "0.1.0"
 dependencies = [
