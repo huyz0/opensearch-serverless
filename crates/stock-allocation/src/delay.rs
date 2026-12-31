@@ -58,6 +58,20 @@ impl DelayClock {
         Self::default()
     }
 
+    /// The time of every unassigned copy of `state`, read at `read_nanos`:
+    /// a manager that takes over a state it did not make counts each copy
+    /// from then, as Java's resets the time of a state it reads, and keeps
+    /// that time across its rounds.
+    ///
+    /// # Errors
+    ///
+    /// [`AllocationError::Inconsistent`] for a routing table that
+    /// contradicts itself.
+    pub fn read(state: &ClusterState, read_nanos: i64) -> Result<Self, AllocationError> {
+        let nodes = crate::nodes::RoutingNodes::new(state, &Self::new(), read_nanos)?;
+        Ok(Self::of(nodes.unassigned().iter().chain(nodes.ignored())))
+    }
+
     /// The time of each unassigned copy in `copies`.
     pub(crate) fn of<'a>(copies: impl Iterator<Item = &'a Copy>) -> Self {
         let mut clock = Self::new();
