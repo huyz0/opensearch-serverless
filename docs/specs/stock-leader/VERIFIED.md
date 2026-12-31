@@ -112,3 +112,9 @@ A code review (subagent) found no blocking issue and confirmed the 43 examples m
 
 - AC-28: `a_leader_answers_the_term_and_version_of_the_state_it_applied`, `a_member_that_does_not_lead_tells_the_sender_to_retry`, `a_term_answer_past_the_frame_is_refused` in crates/node/src/stock/manager/serve_term_tests.rs; `a_leader_refuses_an_unserved_action_by_name`, `only_an_eligible_member_answers_unknown_actions_itself`, `the_handler_answers_by_the_mode_the_driver_set` in handing_on_tests.rs. Rig: with a member leading, a Java data node answered `_cluster/state` (naming the member as manager), `_cat/shards` and get mapping, and a create was refused naming `indices:admin/create`. The first run showed `_cat/indices` also needs `indices:monitor/settings/get`, which a Java node forwards to the manager; it is listed with the actions still refused.
 
+## The term check answers the newest committed state
+
+2026-12-31, on the branch of its PR. `cargo test -p oss-node --all-features --lib stock::`: 753 passed. Clippy with `-D warnings` clean.
+
+- AC-28: `only_a_newer_term_or_version_replaces_the_one_held` and `a_leader_answers_the_term_and_version_of_the_newest_state_it_committed` in crates/node/src/stock/manager/serve_term_tests.rs; `a_java_joiner_is_validated_published_answered_and_handed_the_role` in stand_lead_tests.rs checks, through its joining helper, that the committed term and version reach the driver before the commit is sent.
+

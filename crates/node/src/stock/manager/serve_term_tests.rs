@@ -29,13 +29,12 @@ fn ask(check: &TermCheck) -> Result<Vec<u8>, RemoteException> {
 }
 
 #[test]
-fn a_leader_answers_the_term_and_version_of_the_state_it_applied() {
+fn a_leader_answers_the_term_and_version_of_the_newest_state_it_committed() {
     let check = TermCheck {
         mode: Arc::new(Answering::default()),
-        committed: Arc::new(Committed::default()),
     };
     check.mode.set(Unserved::Leading);
-    check.committed.applied(Arc::new(state()));
+    check.mode.newest.offer(TermVersion::of(&state()));
     let bytes = ask(&check).unwrap();
     let mut input = Input::new(&bytes);
     assert_eq!(input.string("name").unwrap(), "rig");
@@ -54,9 +53,8 @@ fn a_leader_answers_the_term_and_version_of_the_state_it_applied() {
 fn a_member_that_does_not_lead_tells_the_sender_to_retry() {
     let check = TermCheck {
         mode: Arc::new(Answering::default()),
-        committed: Arc::new(Committed::default()),
     };
-    check.committed.applied(Arc::new(state()));
+    check.mode.newest.offer(TermVersion::of(&state()));
     for mode in [Unserved::NotFound, Unserved::HandingOn] {
         check.mode.set(mode);
         let e = ask(&check).unwrap_err();
@@ -69,7 +67,6 @@ fn a_member_that_does_not_lead_tells_the_sender_to_retry() {
     }
     let leading_with_nothing = TermCheck {
         mode: Arc::new(Answering::default()),
-        committed: Arc::new(Committed::default()),
     };
     leading_with_nothing.mode.set(Unserved::Leading);
     let e = ask(&leading_with_nothing).unwrap_err();
@@ -85,10 +82,9 @@ fn a_member_that_does_not_lead_tells_the_sender_to_retry() {
 fn a_term_answer_past_the_frame_is_refused() {
     let check = TermCheck {
         mode: Arc::new(Answering::default()),
-        committed: Arc::new(Committed::default()),
     };
     check.mode.set(Unserved::Leading);
-    check.committed.applied(Arc::new(state()));
+    check.mode.newest.offer(TermVersion::of(&state()));
     let variable = VariableHeader::default();
     let request = Request {
         action: TERM,
@@ -99,4 +95,30 @@ fn a_term_answer_past_the_frame_is_refused() {
     let mut bytes = Vec::new();
     let mut out = Output::new(&mut bytes, 4);
     assert!(check.handle(&request, &mut out).is_err());
+}
+
+#[test]
+fn only_a_newer_term_or_version_replaces_the_one_held() {
+    let newest = Newest::default();
+    assert_eq!(newest.get(), None);
+    let at = |term, version| TermVersion {
+        cluster_name: "rig".to_owned(),
+        cluster_uuid: "uuid-1".to_owned(),
+        term,
+        version,
+    };
+    newest.offer(at(7, 42));
+    newest.offer(at(7, 41));
+    assert_eq!(newest.get(), Some(at(7, 42)), "an older version is late");
+    newest.offer(at(7, 42));
+    newest.offer(at(7, 43));
+    assert_eq!(newest.get(), Some(at(7, 43)));
+    newest.offer(at(6, 99));
+    assert_eq!(newest.get(), Some(at(7, 43)), "an older term is late");
+    newest.offer(at(8, 1));
+    assert_eq!(
+        newest.get(),
+        Some(at(8, 1)),
+        "a new term wins at any version"
+    );
 }
