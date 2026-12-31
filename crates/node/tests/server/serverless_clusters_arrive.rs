@@ -112,10 +112,11 @@ fn a_target_lands_a_sealed_index_and_serves_it_after_the_flip() {
         .duration_since(std::time::UNIX_EPOCH)
         .expect("clock")
         .as_millis();
+    let gained = now - 4_000_000;
     maps(
         [&a, &b],
         &origins,
-        &format!("4;_;0-5000=b@{now};5001-16383=a"),
+        &format!("4;_;0-5000=b@{gained};5001-16383=a"),
     );
     for node in [&a, &b] {
         let r = call(node, "GET", "/tenant-42_x/_count", None);
@@ -149,6 +150,51 @@ fn a_target_lands_a_sealed_index_and_serves_it_after_the_flip() {
         None,
     );
     assert_eq!(json(&r)["count"], 1, "{}", r.text());
+
+    // AC-37: the source retires its sealed copy once the hold passed. The
+    // flip above said b gained the slot 4,000 s ago; a week's hold has not
+    // passed.
+    let hold = |seconds: u32| {
+        let body =
+            format!(r#"{{"persistent":{{"serverless.clusters.retire_hold_seconds":{seconds}}}}}"#);
+        let r = call(&a, "PUT", "/_cluster/settings", Some(&body));
+        assert_eq!(r.status, 200, "{}", r.text());
+    };
+    let retire = "/_serverless/slot_moves/_retire?index=tenant-42_x";
+    hold(604_800);
+    let r = post(&a, retire);
+    assert_eq!(r.status, 409, "{}", r.text());
+    assert_eq!(
+        kind(&r),
+        "serverless_slot_retire_held_exception",
+        "{}",
+        r.text()
+    );
+    hold(3_900);
+    let r = post(&a, "/_serverless/slot_moves/_retire?index=globex_x");
+    assert_eq!(r.status, 409, "{}", r.text());
+    // The source lists its copy among the names the target owns.
+    let names = "/_serverless/slot_moves/_names?target=b&lo=3554&hi=3554";
+    let r = call(&a, "GET", names, None);
+    assert_eq!(
+        json(&r)["names"],
+        serde_json::json!(["tenant-42_x"]),
+        "{}",
+        r.text()
+    );
+    let r = post(&a, retire);
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(json(&r)["retired"], true, "{}", r.text());
+    let r = post(&a, retire);
+    assert_eq!(json(&r)["retired"], false, "{}", r.text());
+    // The listing is of raw catalog names, a deleted one until swept.
+    let r = call(&a, "GET", "/_cat/indices?format=json", None);
+    assert!(!r.text().contains("tenant-42_x"), "{}", r.text());
+    // The target serves on, through either cluster.
+    for node in [&a, &b] {
+        let r = call(node, "GET", "/tenant-42_x/_count", None);
+        assert_eq!(json(&r)["count"], 27, "{}", r.text());
+    }
 }
 
 // AC-26, AC-34, AC-36
@@ -247,6 +293,26 @@ fn a_move_called_off_drops_the_targets_copy_and_lifts_the_seal() {
     // The name was b's copy only on b: a's index is untouched, b holds none.
     let r = call(&b, "GET", "/_cat/indices?format=json", None);
     assert!(!r.text().contains("tenant-42_x"), "{}", r.text());
+
+    // AC-37: a copy that no move sealed is never retired, even once the
+    // map gives its slot away.
+    let retire = "/_serverless/slot_moves/_retire?index=tenant-42_x";
+    let r = post(&a, retire);
+    assert_eq!(r.status, 409, "{}", r.text());
+    maps([&a, &b], &origins, "6;_;0-5000=a>b;5001-16383=a");
+    maps([&a, &b], &origins, "7;_;0-5000=a>b!;5001-16383=a");
+    maps([&a, &b], &origins, "8;_;0-5000=b@1;5001-16383=a");
+    let r = post(&a, retire);
+    assert_eq!(r.status, 409, "{}", r.text());
+    assert!(r.text().contains("not sealed"), "{}", r.text());
+    assert_eq!(
+        kind(&r),
+        "serverless_slot_unsealed_exception",
+        "{}",
+        r.text()
+    );
+    let r = call(&a, "GET", "/_cat/indices?format=json", None);
+    assert!(r.text().contains("tenant-42_x"), "{}", r.text());
 }
 
 /// Waits until the target's follow ended its first copy, by its record.

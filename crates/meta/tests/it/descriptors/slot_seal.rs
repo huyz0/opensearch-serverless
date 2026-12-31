@@ -286,3 +286,53 @@ fn adding_a_sealed_index_to_an_alias_leaves_the_alias_as_it_was() {
         assert_eq!(after.alias.indices, before.alias.indices);
     }
 }
+
+#[test]
+fn a_retire_deletes_only_a_sealed_index_whatever_the_change_check_says() {
+    for b in all() {
+        for (mode, n) in [(DeleteMode::Conditional, "c"), (DeleteMode::Tombstone, "t")] {
+            let (logs, open) = (format!("moving-logs-{n}"), format!("moving-open-{n}"));
+            let check = Arc::new(Frozen(AtomicBool::new(true)));
+            let d = b
+                .descriptors(mode)
+                .check_changes_with(Arc::clone(&check) as Arc<dyn oss_meta::CreateCheck>);
+            check.0.store(false, Ordering::Relaxed);
+            sealed_index(&d, &logs);
+            d.create(&IndexRecord::new(&open, "u", 1), NOW, &mut vec![0u8; 4096])
+                .unwrap();
+            check.0.store(true, Ordering::Relaxed);
+            let q = queue(&b.store);
+            let mut l = lifecycle(&d, &q, &NoHeads, &NO_PINS);
+            assert!(is_sealed_refusal(&l.delete_index(&logs, None, NOW)));
+            let (refused, sent) = counted(b.meter(), || {
+                l.retire_index_with(&open, None, NOW, |_, _| {})
+            });
+            assert!(
+                matches!(refused, Err(MetaError::Refused { status: 409, .. })),
+                "{refused:?}"
+            );
+            assert!(sent.iter().all(|(op, _)| *op != Put), "{sent:?}");
+            assert!(
+                l.retire_index_with(&logs, Some("other"), NOW, |_, _| {})
+                    .unwrap()
+                    .is_none(),
+                "another incarnation is not retired"
+            );
+            let mut told = false;
+            let gone = l
+                .retire_index_with(&logs, Some("u"), NOW, |_, _| told = true)
+                .unwrap();
+            assert!(gone.is_some() && told, "{:?} {mode:?}", b.kind);
+            assert!(
+                d.get(&logs, &mut vec![0u8; 4096]).unwrap().is_none(),
+                "{:?} {mode:?}",
+                b.kind
+            );
+            assert!(
+                l.retire_index_with(&logs, None, NOW, |_, _| {})
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    }
+}
