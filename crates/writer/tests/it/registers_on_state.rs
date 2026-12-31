@@ -117,6 +117,7 @@ fn a_takeover_settles_a_head_held_in_state() {
         lease_expires_at_millis: 1_000_000,
         index_uuid: Some("u1".to_owned()),
         writers: vec!["node-0".to_owned(), "node-1".to_owned()],
+        sealed: false,
     };
     let key = shard_head_key("", "logs", 0);
     mem.create(&key, &head.to_bytes().unwrap()).unwrap();

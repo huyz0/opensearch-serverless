@@ -54,6 +54,7 @@ pub(crate) fn put_head(store: &Store, shard: u32, head: &Head<'_>) {
         lease_expires_at_millis: if head.owner.is_some() { i64::MAX } else { 0 },
         index_uuid: Some(head.uuid.to_owned()),
         writers: head.writers.iter().map(|w| (*w).to_owned()).collect(),
+        sealed: false,
     }
     .to_bytes()
     .expect("encodes");

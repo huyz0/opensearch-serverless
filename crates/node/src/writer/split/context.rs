@@ -209,6 +209,7 @@ mod tests {
             lease_expires_at_millis: 1,
             index_uuid: Some("u".to_owned()),
             writers: Vec::new(),
+            sealed: false,
         };
         let key = oss_cluster::heads::shard_head_key("", "i", 0);
         state

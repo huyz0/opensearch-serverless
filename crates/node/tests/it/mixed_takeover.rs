@@ -60,6 +60,7 @@ fn load(c: &Cluster) {
         lease_expires_at_millis: 0,
         index_uuid: Some(UUID.to_owned()),
         writers: Vec::new(),
+        sealed: false,
     };
     c.store
         .create_register(

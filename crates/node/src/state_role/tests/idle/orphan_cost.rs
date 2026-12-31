@@ -46,6 +46,7 @@ fn shard(state: &dyn StateStore, index: &str, uuid: &str) {
         lease_expires_at_millis: 0,
         index_uuid: Some(uuid.to_owned()),
         writers: vec!["n1".to_owned()],
+        sealed: false,
     };
     let mut buf = vec![0u8; 4096];
     let len = head.write(&mut buf).expect("head");

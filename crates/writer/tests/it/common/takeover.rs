@@ -41,6 +41,7 @@ pub fn head(n: u32, term: i64, writers: &[&str]) -> ShardHead {
         lease_expires_at_millis: 1_000_000,
         index_uuid: Some(format!("uuid-{n}")),
         writers: writers.iter().map(|w| (*w).to_owned()).collect(),
+        sealed: false,
     }
 }
 

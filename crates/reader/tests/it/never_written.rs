@@ -103,6 +103,7 @@ fn head_of(uuid: &str) -> Vec<u8> {
         lease_expires_at_millis: 0,
         index_uuid: Some(uuid.into()),
         writers: Vec::new(),
+        sealed: false,
     }
     .to_bytes()
     .expect("head")
@@ -158,6 +159,7 @@ fn put_owned_head<S: oss_blob::BlobStore>(store: &PooledStore<S>, uuid: &str, le
         lease_expires_at_millis: lease,
         index_uuid: Some(uuid.into()),
         writers: Vec::new(),
+        sealed: false,
     };
     put(
         store,

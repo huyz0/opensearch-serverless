@@ -6,7 +6,9 @@
 //! `XContentBuilder`: `index`, `shard`, `term`, the owner's node and
 //! ephemeral ids (null when unowned), the stamp, then `index_uuid` and
 //! `writers` only when set. Unknown fields are skipped, for a head written
-//! by a newer node.
+//! by a newer node. A head sealed for a slot move carries
+//! `serverless_sealed: true`, which the Java skips and drops when it
+//! rewrites the head.
 //!
 //! Where the Java coerces a JSON type it never writes there (a number as
 //! text), or keeps the last of a repeated field, this refuses: such a head
@@ -48,6 +50,10 @@ pub struct ShardHead {
     /// The nodes whose logs may hold the shard's unpublished records,
     /// oldest first.
     pub writers: Vec<String>,
+    /// The shard is sealed for a move to another serverless cluster: every
+    /// write it was acknowledged is published, and it takes no more. Every
+    /// take of the same incarnation keeps it.
+    pub sealed: bool,
 }
 
 impl ShardHead {
@@ -113,6 +119,9 @@ impl ShardHead {
             }
             out.end_array();
         }
+        if self.sealed {
+            out.bool_field("serverless_sealed", true);
+        }
         out.end_object();
         out.finish(WHAT)
     }
@@ -161,7 +170,7 @@ impl ShardHead {
 /// The fields read so far.
 #[derive(Default)]
 struct Fields {
-    seen: u8,
+    seen: u16,
     index: Option<String>,
     shard: Option<i64>,
     term: i64,
@@ -170,9 +179,10 @@ struct Fields {
     expires: i64,
     uuid: Option<String>,
     writers: Vec<String>,
+    sealed: bool,
 }
 
-const FIELDS: [&str; 8] = [
+const FIELDS: [&str; 9] = [
     "index",
     "shard",
     "term",
@@ -181,6 +191,7 @@ const FIELDS: [&str; 8] = [
     "lease_expires_at_millis",
     "index_uuid",
     "writers",
+    "serverless_sealed",
 ];
 
 impl Fields {
@@ -188,7 +199,7 @@ impl Fields {
         let Some(at) = FIELDS.iter().position(|f| *f == field) else {
             return json.skip_value();
         };
-        let bit = 1u8 << at;
+        let bit = 1u16 << at;
         if self.seen & bit != 0 {
             return Err(json.error("a shard head field is repeated"));
         }
@@ -201,7 +212,13 @@ impl Fields {
             4 => self.ephemeral = text_or_null(json)?,
             5 => self.expires = int(json)?,
             6 => self.uuid = text_or_null(json)?,
-            _ => self.writers = writers(json)?,
+            7 => self.writers = writers(json)?,
+            _ => {
+                self.sealed = match json.expect_token()? {
+                    Token::Bool(b) => b,
+                    _ => return Err(json.error("a shard head's seal is a boolean")),
+                }
+            }
         }
         Ok(())
     }
@@ -225,6 +242,7 @@ impl Fields {
             lease_expires_at_millis: self.expires,
             index_uuid: self.uuid,
             writers: self.writers,
+            sealed: self.sealed,
         })
     }
 }

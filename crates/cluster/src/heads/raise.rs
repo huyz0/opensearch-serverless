@@ -45,7 +45,7 @@ pub fn raise_unowned(
     term: i64,
 ) -> Result<(), ClusterError> {
     let key = shard_head_key(base, index, shard);
-    let raised = |term: i64, writers: Vec<String>| ShardHead {
+    let raised = |term: i64, writers: Vec<String>, sealed: bool| ShardHead {
         // ALLOC: one head a raise.
         index: index.to_owned(),
         shard,
@@ -56,13 +56,14 @@ pub fn raise_unowned(
         // ALLOC: as above.
         index_uuid: Some(index_uuid.to_owned()),
         writers,
+        sealed,
     };
     // ALLOC: one head's bytes a raise, at most MAX_SHARD_HEAD_BYTES.
     let mut buf = vec![0u8; MAX_SHARD_HEAD_BYTES];
     let read = state.read(&key, &mut buf)?;
     let outcome = match read {
         // ALLOC: one empty list, which allocates nothing.
-        None => state.create(&key, &raised(term, Vec::new()).to_bytes()?)?,
+        None => state.create(&key, &raised(term, Vec::new(), false).to_bytes()?)?,
         Some(read) => {
             let head = ShardHead::parse(buf.get(..read.len).unwrap_or_default())?;
             // A head an earlier index of the name left: its owner and
@@ -71,7 +72,7 @@ pub fn raise_unowned(
             if head.index_uuid.as_deref().is_some_and(|u| u != index_uuid) {
                 let at = head.term.max(term);
                 // ALLOC: one empty list, which allocates nothing.
-                let fresh = raised(at, Vec::new()).to_bytes()?;
+                let fresh = raised(at, Vec::new(), false).to_bytes()?;
                 return match state.swap(&key, read.generation, &fresh)? {
                     SwapOutcome::Applied(_) => Ok(()),
                     SwapOutcome::Conflict(_) => Err(ClusterError::Contended),
@@ -86,7 +87,7 @@ pub fn raise_unowned(
             state.swap(
                 &key,
                 read.generation,
-                &raised(term, head.writers).to_bytes()?,
+                &raised(term, head.writers, head.sealed).to_bytes()?,
             )?
         }
     };

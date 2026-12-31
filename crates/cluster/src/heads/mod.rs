@@ -11,6 +11,7 @@ mod bucket;
 mod descriptor;
 mod raise;
 mod registers;
+mod seal;
 mod store;
 
 pub use bucket::{BucketHeads, Member, bucket_head_index};
@@ -19,6 +20,7 @@ pub use descriptor::{
 };
 pub use raise::raise_unowned;
 pub use registers::{HeadAt, HeadRegisters};
+pub use seal::Sealing;
 pub use store::{Acquisition, ShardHeadStore, TransferRead};
 
 use crate::placement::murmur3;

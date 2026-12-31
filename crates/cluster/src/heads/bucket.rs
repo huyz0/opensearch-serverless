@@ -72,6 +72,8 @@ impl Member {
             // ALLOC: as above.
             index_uuid: Some(self.index_uuid.clone()),
             writers: stored.writers.clone(),
+            // A member's seal is kept in the bucket's manifest entry.
+            sealed: false,
         }
     }
 
@@ -90,6 +92,7 @@ impl Member {
             index_uuid: None,
             // ALLOC: none until a writer is named.
             writers: Vec::new(),
+            sealed: false,
         }
     }
 }
