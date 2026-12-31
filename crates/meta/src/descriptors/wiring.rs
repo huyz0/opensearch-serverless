@@ -238,4 +238,11 @@ pub trait CreateCheck: Send + Sync {
     ///
     /// The refusal, as [`crate::MetaError::Refused`] or any other.
     fn check(&self, name: &str) -> Result<(), crate::MetaError>;
+
+    /// Whether a change check may meet a sealed record: true while slots
+    /// can move, when a change asks first about the names it changes
+    /// later, at one read each.
+    fn moves(&self) -> bool {
+        false
+    }
 }

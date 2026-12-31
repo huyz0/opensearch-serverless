@@ -171,7 +171,7 @@ fn set_source_settings(r: &crate::snapshot_restore::Rig, settings: &str) {
     let mut out = vec![0u8; 1 << 16];
     assert!(
         r.descriptors
-            .update(&record, generation, &mut out)
+            .update(oss_meta::HeldAt::unsealed(generation), &record, &mut out)
             .unwrap()
             .is_some()
     );

@@ -162,7 +162,7 @@ mod tests {
         large.mapping = Some(Cow::Borrowed(&mapping));
         assert!(
             descriptors
-                .update(&large, version, &mut scratch)
+                .update(oss_meta::HeldAt::unsealed(version), &large, &mut scratch)
                 .expect("concurrent update")
                 .is_some()
         );

@@ -400,7 +400,7 @@ mod tests {
             let generation = descriptors.resolve(&name, buf).expect("reads").generation;
             assert!(
                 descriptors
-                    .delete_if_unchanged(&name, generation, 1_234_567)
+                    .delete_if_unchanged(&name, oss_meta::HeldAt::unsealed(generation), 1_234_567)
                     .expect("deleted")
             );
         };

@@ -16,8 +16,8 @@ use oss_meta::{DescriptorStore, MetaError, Target};
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 
 mod access;
-mod block;
-pub(crate) use block::drop_follower_mark;
+pub(crate) mod block;
+pub(crate) use block::drop_copy_marks;
 mod follow_guard;
 
 use crate::metadata_block;
@@ -421,8 +421,8 @@ impl SettingsService {
             next.settings_version = next.settings_version.saturating_add(1);
             if self
                 .descriptors
-                .update(&next, held.generation, write)
-                .map_err(|e| failed(&e.to_string()))?
+                .update(oss_meta::HeldAt::of(&record, held.generation), &next, write)
+                .map_err(|e| crate::route_util::meta_failed(&e, 500, "settings_update_failure"))?
                 .is_some()
             {
                 if let Some(role) = &self.role {

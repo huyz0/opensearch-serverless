@@ -162,12 +162,13 @@ fn losing(lose: u32) -> (Rig, Arc<AtomicU64>) {
                 .expect("mapping")
                 .merge(&field(&format!("rival_{n}")))
                 .expect("merges");
+            let at = oss_meta::HeldAt::of(&record, found.generation);
             let mut updated = record.clone();
             updated.mapping = Some(merged.to_json().into());
             updated.mapping_version = updated.mapping_version.saturating_add(1);
             let mut out = vec![0u8; 1 << 16];
             rival
-                .update(&updated, found.generation, &mut out)
+                .update(at, &updated, &mut out)
                 .expect("rival updates")
                 .expect("rival wins");
         }

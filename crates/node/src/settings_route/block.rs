@@ -112,12 +112,13 @@ impl SettingsService {
             let Some(text) = super::apply(record.settings, &requested, false)? else {
                 return Ok(true);
             };
+            let at = oss_meta::HeldAt::of(&record, held.generation);
             let mut next = record.clone();
             next.settings = text.as_bytes();
             next.settings_version = next.settings_version.saturating_add(1);
             if self
                 .descriptors
-                .update(&next, held.generation, &mut write)
+                .update(at, &next, &mut write)
                 .map_err(|e| e.to_string())?
                 .is_some()
             {
@@ -158,36 +159,58 @@ impl SettingsService {
     }
 }
 
-/// `settings` without a follower's mark (`FOLLOWER_KEY`), for an index a
-/// clone or a restore makes from one: only a follow's start marks an index,
-/// and a copy has no follow whose stop would remove it. Settings that carry
-/// no mark come back as they were, and so do settings that do not parse,
+/// `settings` without a follower's mark (`FOLLOWER_KEY`) or a slot move's
+/// seal (`SLOT_SEALED_KEY`), for an index a clone or a restore makes from
+/// one: only a follow's start and a seal mark an index, and a copy has no
+/// follow whose stop, nor a move whose lift, would remove them. Settings
+/// that carry no mark come back as they were, and so do settings that do not parse,
 /// which no route reads a mark from either; the copy's own checks refuse
 /// them.
-pub(crate) fn drop_follower_mark(settings: Option<Vec<u8>>) -> Option<Vec<u8>> {
+pub(crate) fn drop_copy_marks(settings: Option<Vec<u8>>) -> Option<Vec<u8>> {
     let bytes = settings?;
-    let requested: [super::Setting; 1] = [(oss_writer::bulk::FOLLOWER_KEY.to_owned(), None)];
+    let requested: [super::Setting; 2] = [
+        (oss_writer::bulk::FOLLOWER_KEY.to_owned(), None),
+        (oss_format::SLOT_SEALED_KEY.to_owned(), None),
+    ];
     match super::apply(&bytes, &requested, false) {
         Ok(Some(text)) => Some(text.into_bytes()),
         Ok(None) | Err(_) => Some(bytes),
     }
 }
 
+/// `settings`, stored settings text, after `requested`, as a settings
+/// update merges them; `None` when nothing changes.
+///
+/// # Errors
+///
+/// Stored settings that do not parse.
+pub(crate) fn merged(
+    settings: &[u8],
+    requested: &[super::Setting],
+) -> Result<Option<String>, String> {
+    super::apply(settings, requested, false)
+}
+
 #[cfg(test)]
 mod mark_tests {
-    use super::drop_follower_mark;
+    use super::drop_copy_marks;
 
     #[test]
     fn a_copy_of_a_follower_drops_the_mark_and_keeps_the_rest() {
         let follower = br#"{"index.blocks.write":"true","index.plugins.replication.follower.leader_index":"east:one"}"#;
-        let copied = drop_follower_mark(Some(follower.to_vec())).expect("settings");
+        let copied = drop_copy_marks(Some(follower.to_vec())).expect("settings");
         let text = String::from_utf8(copied).unwrap();
         assert!(!text.contains("follower.leader_index"), "{text}");
         assert!(text.contains("index.blocks.write"), "{text}");
         let plain = br#"{"index.refresh_interval":"5s"}"#.to_vec();
-        assert_eq!(drop_follower_mark(Some(plain.clone())), Some(plain));
-        assert_eq!(drop_follower_mark(None), None);
+        assert_eq!(drop_copy_marks(Some(plain.clone())), Some(plain));
+        assert_eq!(drop_copy_marks(None), None);
+        let sealed = br#"{"index.serverless.slot_sealed":"true","index.refresh_interval":"5s"}"#;
+        let copied = drop_copy_marks(Some(sealed.to_vec())).expect("settings");
+        let text = String::from_utf8(copied).unwrap();
+        assert!(!text.contains("slot_sealed"), "{text}");
+        assert!(text.contains("refresh_interval"), "{text}");
         let damaged = br#"{"index.blocks.write""#.to_vec();
-        assert_eq!(drop_follower_mark(Some(damaged.clone())), Some(damaged));
+        assert_eq!(drop_copy_marks(Some(damaged.clone())), Some(damaged));
     }
 }

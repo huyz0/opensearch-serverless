@@ -305,3 +305,9 @@ pub use wal_record::{
 /// Independent access restriction stored in the index settings by REST close.
 /// Opening removes this key without lifting any manually configured blocks.
 pub const CLOSED_KEY: &str = "index.serverless.closed";
+
+/// Marks an index sealed for a slot move in its settings: the catalog
+/// refuses every change of an index whose stored record holds it, so a node
+/// whose map is behind cannot change what the move copied. Only the seal
+/// route writes it.
+pub const SLOT_SEALED_KEY: &str = "index.serverless.slot_sealed";

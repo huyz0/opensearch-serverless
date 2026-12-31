@@ -5,8 +5,6 @@ use std::sync::{Mutex, PoisonError};
 use oss_meta::{Grow, GrowBuf, MetaError};
 use oss_rest::RestError;
 
-use super::refuse;
-
 /// The breaker a refused growth names, as a refused request body does.
 pub(super) const BREAKER_LABEL: &str = "<http_request>";
 
@@ -27,7 +25,7 @@ pub(super) fn failed(
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take()
-            .unwrap_or_else(|| refuse(500, kind, e.to_string()))
+            .unwrap_or_else(|| crate::route_util::meta_failed(&e, 500, kind))
     }
 }
 

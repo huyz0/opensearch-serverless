@@ -6,7 +6,7 @@ use oss_blob::BlobStore;
 use oss_blob::S3Op::{Delete, Get, GetRange, Put};
 use oss_format::IndexRecord;
 use oss_meta::ChangeKind::{Changed, Deleted, PendingDelete};
-use oss_meta::{ChangeStripes, DeleteMode, DescriptorStore, MetaError, STRIPES, Snapshot};
+use oss_meta::{ChangeStripes, DeleteMode, DescriptorStore, HeldAt, MetaError, STRIPES, Snapshot};
 
 use crate::descriptors::probe::{Quirk, Quirky};
 use crate::descriptors::{BASE, Backend, all, counted};
@@ -232,7 +232,9 @@ fn an_applied_update_is_recorded_and_a_refused_one_is_not() {
         let record = IndexRecord::new("alpha", "u", 1);
         let g = d.create(&record, NOW, &mut buf).unwrap();
         assert_eq!(read(&s, "alpha").generation, 0, "a create is not recorded");
-        let (moved, sent) = counted(b.meter(), || d.update(&record, g, &mut buf).unwrap());
+        let (moved, sent) = counted(b.meter(), || {
+            d.update(HeldAt::unsealed(g), &record, &mut buf).unwrap()
+        });
         assert!(moved.is_some());
         assert_eq!(
             sent,
@@ -242,7 +244,10 @@ fn an_applied_update_is_recorded_and_a_refused_one_is_not() {
         );
         let r = read(&s, "alpha");
         assert_eq!((r.generation, r.changed["alpha"]), (1, 1));
-        assert_eq!(d.update(&record, g, &mut buf).unwrap(), None);
+        assert_eq!(
+            d.update(HeldAt::unsealed(g), &record, &mut buf).unwrap(),
+            None
+        );
         assert_eq!(read(&s, "alpha").generation, 1, "{:?}", b.kind);
     }
 }
@@ -256,6 +261,7 @@ fn a_delete_is_recorded_pending_then_finished() {
             let g = d
                 .create(&IndexRecord::new("alpha", "u", 1), NOW, &mut buf)
                 .unwrap();
+            let g = HeldAt::unsealed(g);
             let (deleted, sent) = counted(b.meter(), || {
                 d.delete_if_unchanged("alpha", g, NOW).unwrap()
             });
@@ -317,7 +323,7 @@ fn a_delete_whose_pending_entry_fails_is_refused() {
         )
         .unwrap();
     assert!(matches!(
-        d.delete_if_unchanged("alpha", g, NOW),
+        d.delete_if_unchanged("alpha", HeldAt::unsealed(g), NOW),
         Err(MetaError::Blob(_))
     ));
     let mut buf = vec![0u8; 4096];
@@ -354,6 +360,7 @@ fn a_delete_whose_finished_entry_fails_still_answers() {
             &mut vec![0u8; 4096],
         )
         .unwrap();
+    let g = HeldAt::unsealed(g);
     assert!(d.delete_if_unchanged("alpha", g, NOW).unwrap());
     let s = ChangeStripes::new(Arc::clone(&store.inner), BASE).unwrap();
     // Left pending, so the stripe never confirms the name: safe.
@@ -364,7 +371,11 @@ fn a_delete_whose_finished_entry_fails_still_answers() {
     let mut buf = vec![0u8; 4096];
     let record = IndexRecord::new("alpha", "u", 1);
     let g = d.create(&record, NOW, &mut buf).unwrap();
-    assert!(d.update(&record, g, &mut buf).unwrap().is_some());
+    assert!(
+        d.update(HeldAt::unsealed(g), &record, &mut buf)
+            .unwrap()
+            .is_some()
+    );
     // The unconditional delete as well: the create, the pending bump's
     // read and create, the delete, then the finished bump's read.
     let (d, _) = recording_quirky(Quirk::FailRequest(5));
@@ -401,7 +412,7 @@ fn a_failed_delete_is_still_finished_in_its_stripe() {
         )
         .unwrap();
     assert!(matches!(
-        d.delete_if_unchanged("alpha", g, NOW),
+        d.delete_if_unchanged("alpha", HeldAt::unsealed(g), NOW),
         Err(MetaError::Blob(_))
     ));
     let s = ChangeStripes::new(Arc::clone(&store.inner), BASE).unwrap();

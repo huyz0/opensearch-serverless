@@ -76,6 +76,7 @@ pub(crate) fn swap_layout(
         };
         let written = layout_bytes(&next)?;
         // ALLOC: one copy of the record to change its layout, a swap.
+        let at = oss_meta::HeldAt::of(&record, found.generation);
         let mut updated = record.clone();
         updated.unit_layout = Some(&written);
         // The shard count is the layout's slots: a reserved half is a
@@ -84,7 +85,7 @@ pub(crate) fn swap_layout(
         // ALLOC: the written record, at most a register, a swap.
         let mut out = vec![0u8; MAX_REGISTER_BYTES];
         let swapped = descriptors
-            .update(&updated, found.generation, &mut out)
+            .update(at, &updated, &mut out)
             // ALLOC: error path; one message.
             .map_err(|e| e.to_string())?;
         if swapped.is_some() {

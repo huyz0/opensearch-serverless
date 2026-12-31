@@ -3,7 +3,7 @@
 use oss_blob::S3Op::{Get, List};
 use oss_blob::{BlobStore, Emulator, SliceSource, SwapOutcome};
 use oss_format::IndexRecord;
-use oss_meta::{DeleteMode, DescriptorStore, MetaError, NameRule};
+use oss_meta::{DeleteMode, DescriptorStore, HeldAt, MetaError, NameRule};
 
 use std::sync::Arc;
 
@@ -22,7 +22,7 @@ fn create(d: &DescriptorStore, name: &str) -> u64 {
 
 /// Creates `name` and deletes it, leaving a tombstone.
 fn tombstone(d: &DescriptorStore, name: &str) {
-    let g = create(d, name);
+    let g = HeldAt::unsealed(create(d, name));
     assert!(d.delete_if_unchanged(name, g, NOW).unwrap());
 }
 

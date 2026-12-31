@@ -124,6 +124,25 @@ const FIELDS: [&str; 13] = [
 ];
 
 impl<'a> IndexRecord<'a> {
+    /// Whether the settings hold [`crate::SLOT_SEALED_KEY`] set true, flat
+    /// or nested. A byte scan first, so a record without it is not parsed.
+    /// Settings the parser refuses (past its size, or lists it does not
+    /// take) are read by the scan alone: sealed when a `"slot_sealed"` key
+    /// is set true anywhere, so a seal never fails open.
+    #[must_use]
+    pub fn slot_sealed(&self) -> bool {
+        if !contains(self.settings, b"slot_sealed") {
+            return false;
+        }
+        match crate::ClusterSettings::parse(self.settings) {
+            Ok(settings) => matches!(
+                settings.get(crate::SLOT_SEALED_KEY),
+                Some(crate::Setting::Value(v)) if v.trim() == "true"
+            ),
+            Err(_) => set_true(self.settings, b"slot_sealed\""),
+        }
+    }
+
     /// A record with the given identity and every other field at its
     /// default: no mapping, versions 1, nothing recorded, empty settings.
     pub fn new(name: &'a str, uuid: &'a str, number_of_shards: u32) -> Self {
@@ -345,4 +364,35 @@ fn strings<'a>(json: &mut Reader<'a>) -> Result<Vec<Cow<'a, str>>, FormatError> 
             _ => return Err(json.error("aliased_by holds strings")),
         }
     }
+}
+
+/// Whether `needle` occurs in `haystack`.
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+/// Whether `key_end` (a key's last bytes and its closing quote), as the
+/// whole key or after `serverless.` or `index.serverless.`, is followed
+/// anywhere by `:` and `true` or `"true"`, spaces allowed.
+fn set_true(text: &[u8], key_end: &[u8]) -> bool {
+    let whole_key = |at: usize| {
+        let before = text.get(..at).unwrap_or(&[]);
+        [&b"\""[..], b"\"serverless.", b"\"index.serverless."]
+            .iter()
+            .any(|start| before.ends_with(start))
+    };
+    let skip =
+        |from: &[u8]| -> usize { from.iter().take_while(|b| b.is_ascii_whitespace()).count() };
+    text.windows(key_end.len())
+        .enumerate()
+        .filter(|(at, w)| *w == key_end && whole_key(*at))
+        .any(|(at, _)| {
+            let rest = text.get(at.saturating_add(key_end.len())..).unwrap_or(&[]);
+            let rest = rest.get(skip(rest)..).unwrap_or(&[]);
+            let Some(rest) = rest.strip_prefix(b":") else {
+                return false;
+            };
+            let value = rest.get(skip(rest)..).unwrap_or(&[]);
+            value.starts_with(b"true") || value.starts_with(b"\"true\"")
+        })
 }

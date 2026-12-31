@@ -27,7 +27,8 @@ fn a_change_that_moved_the_register_is_kept_and_the_mark_still_goes() {
     let mut buf = vec![0u8; 4096];
     let mut current = d.get("logs2", &mut buf).unwrap().unwrap();
     current.aliased_by = vec![Cow::Borrowed("everything")];
-    d.update(&current, generation, &mut vec![0u8; 4096])
+    let at = crate::HeldAt::of(&current, generation);
+    d.update(at, &current, &mut vec![0u8; 4096])
         .unwrap()
         .unwrap();
     SnapshotRestorer::unmark(

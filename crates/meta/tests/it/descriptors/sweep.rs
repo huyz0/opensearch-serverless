@@ -23,7 +23,10 @@ fn tombstoned(b: &Backend, name: &'static str, at: i64) {
     let g = d
         .create(&IndexRecord::new(name, "u", 1), at, &mut buf)
         .unwrap();
-    assert!(d.delete_if_unchanged(name, g, at).unwrap());
+    assert!(
+        d.delete_if_unchanged(name, oss_meta::HeldAt::unsealed(g), at)
+            .unwrap()
+    );
 }
 
 fn markers(store: &dyn BlobStore) -> Vec<String> {
@@ -180,8 +183,12 @@ fn stale_markers_are_dropped_without_touching_the_register() {
             )
             .unwrap();
         assert!(
-            t.delete_if_unchanged("again", g, T0 + 2 * BUCKET_MILLIS)
-                .unwrap()
+            t.delete_if_unchanged(
+                "again",
+                oss_meta::HeldAt::unsealed(g),
+                T0 + 2 * BUCKET_MILLIS
+            )
+            .unwrap()
         );
         let live = register(&*b.store, "live");
 

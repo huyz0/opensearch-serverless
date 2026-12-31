@@ -47,7 +47,11 @@ fn omit_stored_engine(root: &std::path::Path) {
     record.mapping = Some(Cow::Owned(mapping.to_string()));
     assert!(
         descriptors
-            .update(&record, held.generation, &mut vec![0; 1 << 16])
+            .update(
+                oss_meta::HeldAt::unsealed(held.generation),
+                &record,
+                &mut vec![0; 1 << 16]
+            )
             .unwrap()
             .is_some()
     );

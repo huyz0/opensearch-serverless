@@ -78,7 +78,11 @@ fn a_search_of_an_index_with_a_read_block_is_forbidden_and_lifting_it_opens_it()
     let mut out = vec![0u8; 1 << 16];
     assert!(
         descriptors
-            .update(&lifted, held.generation, &mut out)
+            .update(
+                oss_meta::HeldAt::unsealed(held.generation),
+                &lifted,
+                &mut out
+            )
             .expect("swaps")
             .is_some()
     );

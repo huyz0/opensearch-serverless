@@ -228,7 +228,11 @@ fn a_hinted_addition_is_swapped_again_to_fence_a_removal() {
     };
     record.aliased_by.push("al".into());
     let stale = d
-        .update(&record, current.generation, &mut buf)
+        .update(
+            oss_meta::HeldAt::unsealed(current.generation),
+            &record,
+            &mut buf,
+        )
         .unwrap()
         .unwrap();
     m.update_alias(&before, &AliasRecord::new("al", &["a", "b"]), g)
@@ -237,6 +241,10 @@ fn a_hinted_addition_is_swapped_again_to_fence_a_removal() {
     // The preparation swapped `b` though its hint was there, so the
     // removal's swap from what it read loses.
     record.aliased_by.clear();
-    assert_eq!(d.update(&record, stale, &mut buf).unwrap(), None);
+    assert_eq!(
+        d.update(oss_meta::HeldAt::unsealed(stale), &record, &mut buf)
+            .unwrap(),
+        None
+    );
     assert_eq!(hints(&d, "b"), ["al"]);
 }
