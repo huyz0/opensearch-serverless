@@ -161,7 +161,7 @@ pub(crate) fn role() -> NodeRole {
 pub(crate) fn announce(node: &mut DiscoveryNode) {
     node.roles.push(role());
     // Another caretaker never hands this one the role.
-    let (key, value) = oss_stock_manager::caretaker::CARETAKER_ATTRIBUTE;
+    let (key, value) = oss_stock_manager::abdication::CARETAKER_ATTRIBUTE;
     // ALLOC: one attribute, once.
     node.attributes.push((key.to_owned(), value.to_owned()));
 }

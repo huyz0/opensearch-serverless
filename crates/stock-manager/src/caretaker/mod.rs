@@ -39,9 +39,10 @@
 mod admit;
 mod effects;
 mod follow;
+mod handover;
 
-pub use admit::{CARETAKER_ATTRIBUTE, is_caretaker};
 pub use effects::Effect;
+pub use handover::Handover;
 
 use std::collections::VecDeque;
 
