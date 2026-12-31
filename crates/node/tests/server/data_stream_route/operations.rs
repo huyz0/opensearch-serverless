@@ -122,7 +122,11 @@ fn stream_ops_shard_cursor_counts_backing_once() {
     };
     record.number_of_shards = 2;
     r.descriptors()
-        .update(&record, at.generation, &mut vec![0; BUF])
+        .update(
+            oss_meta::HeldAt::unsealed(at.generation),
+            &record,
+            &mut vec![0; BUF],
+        )
         .unwrap()
         .unwrap();
     for shard in 0..2 {

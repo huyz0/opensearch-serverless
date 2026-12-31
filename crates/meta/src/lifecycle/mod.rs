@@ -57,7 +57,7 @@ pub struct IndexLifecycle<'a> {
 
 /// An index's identity, copied out of the buffer it was read through.
 struct Read {
-    generation: u64,
+    held: crate::HeldAt,
     uuid: String,
     shards: u32,
     bucket: Option<String>,
@@ -202,6 +202,9 @@ impl<'a> IndexLifecycle<'a> {
         if expected_uuid.is_some_and(|uuid| uuid != read.uuid) {
             return Ok(None);
         }
+        // Before the heads are read and the intent filed: a sealed or
+        // frozen index costs a refused delete nothing.
+        self.descriptors.check_held(name, read.held)?;
         let conditional = self.descriptors.deletes == DeleteMode::Conditional;
         let owned = if conditional {
             self.heads.read_all_of(name, read.shards, &read.uuid)?
@@ -223,7 +226,7 @@ impl<'a> IndexLifecycle<'a> {
         }
         if !self
             .descriptors
-            .delete_if_unchanged(name, read.generation, now_millis)?
+            .delete_if_unchanged(name, read.held, now_millis)?
         {
             return Ok(None);
         }
@@ -332,7 +335,7 @@ impl<'a> IndexLifecycle<'a> {
                 return Ok(None);
             };
             Ok(Some(Read {
-                generation: resolved.generation,
+                held: crate::HeldAt::of(&index, resolved.generation),
                 uuid: index.uuid.into_owned(),
                 shards: index.number_of_shards,
                 bucket: index.bucket.as_deref().map(str::to_owned),

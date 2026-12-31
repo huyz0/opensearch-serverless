@@ -60,14 +60,22 @@ fn script(d: &DescriptorStore, sweeper: &DescriptorStore, c: &ClusterConfig) -> 
     d.create(&IndexRecord::new("other", "u3", 1), T0, &mut buf)
         .unwrap();
     let moved = d
-        .update(&IndexRecord::new("logs-1", "u1", 3), g, &mut buf)
+        .update(
+            oss_meta::HeldAt::unsealed(g),
+            &IndexRecord::new("logs-1", "u1", 3),
+            &mut buf,
+        )
         .unwrap();
     lines.push(format!("update applied {}", moved.is_some()));
     lines.push(format!(
         "stale update applied {}",
-        d.update(&IndexRecord::new("logs-1", "u1", 4), g, &mut buf)
-            .unwrap()
-            .is_some()
+        d.update(
+            oss_meta::HeldAt::unsealed(g),
+            &IndexRecord::new("logs-1", "u1", 4),
+            &mut buf
+        )
+        .unwrap()
+        .is_some()
     ));
     let alias = d
         .create_alias(&AliasRecord::new("logs", &["logs-1"]), T0, &mut buf)
@@ -92,7 +100,8 @@ fn script(d: &DescriptorStore, sweeper: &DescriptorStore, c: &ClusterConfig) -> 
     let g2 = d.resolve("logs-2", &mut buf).unwrap().generation;
     lines.push(format!(
         "tombstoned {}",
-        d.delete_if_unchanged("logs-2", g2, T0).unwrap()
+        d.delete_if_unchanged("logs-2", oss_meta::HeldAt::unsealed(g2), T0)
+            .unwrap()
     ));
     lines.push(format!(
         "gone {}",

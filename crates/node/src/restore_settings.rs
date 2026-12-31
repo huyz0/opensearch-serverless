@@ -23,7 +23,7 @@ pub(crate) fn apply(
     shards: u32,
 ) -> Result<Option<Vec<u8>>, RestError> {
     // A restored follower is no follower: its mark goes.
-    let captured = crate::settings_route::drop_follower_mark(captured);
+    let captured = crate::settings_route::drop_copy_marks(captured);
     let restored = if change.is_empty() {
         captured
     } else {

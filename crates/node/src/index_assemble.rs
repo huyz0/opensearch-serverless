@@ -288,9 +288,31 @@ pub(crate) fn alias_routes(
     let router = crate::alias_route::routes(router, Arc::clone(&aliases))
         .map_err(crate::assemble::AssembleError::Route)?;
     let router = migration_route::mount(router, config, store, role, &aliases)?;
-    let router = slot_seal_route::mount(router, role, &config.live.clusters)
-        .map_err(crate::assemble::AssembleError::Route)?;
+    let router = slot_seal_route::mount(
+        router,
+        role,
+        &config.live.clusters,
+        (seal_descriptors(config, store)?, config.pit_buffer_bytes),
+    )
+    .map_err(crate::assemble::AssembleError::Route)?;
     Ok((router, aliases))
+}
+
+/// The catalog a slot seal writes its record in, recording changes in the
+/// same stripes as the index routes.
+fn seal_descriptors(
+    config: &crate::assemble::Config,
+    store: &Arc<dyn BlobStore>,
+) -> Result<oss_meta::DescriptorStore, crate::assemble::AssembleError> {
+    let stripes = config
+        .registers
+        .stripes(Arc::clone(store), &config.base)
+        .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?;
+    Ok(config
+        .registers
+        .descriptors(Arc::clone(store), &config.base, config.delete_mode)
+        .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?
+        .record_changes_in(stripes))
 }
 
 /// The alias service over the same descriptors and change stripes as the

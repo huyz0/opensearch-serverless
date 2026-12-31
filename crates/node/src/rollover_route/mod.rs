@@ -414,8 +414,7 @@ fn max_docs_refusal() -> Refusal {
 }
 
 fn lookup_failed(e: MetaError) -> RestError {
-    // ALLOC: error path; one message.
-    refuse(500, "rollover_failure", e.to_string())
+    crate::route_util::meta_failed(&e, 500, "rollover_failure")
 }
 
 /// A target name that is no pattern, list or reserved word.

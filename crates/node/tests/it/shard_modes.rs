@@ -240,7 +240,11 @@ fn swap_layout(
     updated.number_of_shards = next.next_unit_id();
     let mut out = vec![0u8; 1 << 20];
     descriptors
-        .update(&updated, found.generation, &mut out)
+        .update(
+            oss_meta::HeldAt::unsealed(found.generation),
+            &updated,
+            &mut out,
+        )
         .expect("updates")
         .expect("the swap lands");
     (

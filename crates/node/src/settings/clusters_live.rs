@@ -225,6 +225,28 @@ impl LiveClusters {
         }
     }
 
+    /// Whether `name`'s slot is frozen moving away from this cluster, by the
+    /// map as last read: the source's index changes wait for the move.
+    /// Unlike [`Self::frozen_here`], a slot another cluster owns is not,
+    /// so the target's own follow writes go on.
+    pub(crate) fn frozen_away(&self, name: &str) -> bool {
+        if is_local(name) {
+            return false;
+        }
+        match &self
+            .seen
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .held
+        {
+            Held::Map(mapped) => {
+                let placed = mapped.map().place_name(name);
+                placed.frozen && placed.owner == mapped.this()
+            }
+            Held::None | Held::Unread(_) => false,
+        }
+    }
+
     /// The requests a node sends to other clusters at once.
     pub(crate) fn max_forwards(&self) -> usize {
         self.max_forwards.load(Ordering::Relaxed).max(1)
@@ -336,6 +358,38 @@ impl CreateCheck for SlotCheck {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
         self.live.may_create(name, now_ms)
+    }
+}
+
+/// The check a node's catalog asks before it changes or deletes a name.
+pub(crate) struct FrozenCheck {
+    live: Arc<LiveClusters>,
+}
+
+impl FrozenCheck {
+    /// The check of the map `live` follows.
+    pub(crate) fn new(live: Arc<LiveClusters>) -> Self {
+        Self { live }
+    }
+}
+
+impl CreateCheck for FrozenCheck {
+    fn check(&self, name: &str) -> Result<(), MetaError> {
+        if !self.live.frozen_away(name) {
+            return Ok(());
+        }
+        Err(MetaError::Refused {
+            status: 503,
+            kind: crate::writer::migrate::moving::FROZEN,
+            // ALLOC: error path; one message.
+            reason: format!(
+                "[{name}] is frozen for a move to another cluster; retry once it moved"
+            ),
+        })
+    }
+    fn moves(&self) -> bool {
+        // Before the settings register first answers, a map may be set.
+        !self.live.answered.load(Ordering::Acquire) || self.live.routing().is_some()
     }
 }
 

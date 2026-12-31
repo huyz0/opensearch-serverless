@@ -70,7 +70,7 @@ impl Rig {
         let mut record = oss_format::IndexRecord::new(name, &uuid, 4);
         record.settings = settings.as_bytes();
         self.writer
-            .update(&record, generation, &mut buf)
+            .update(oss_meta::HeldAt::unsealed(generation), &record, &mut buf)
             .expect("updated")
             .expect("not moved");
     }

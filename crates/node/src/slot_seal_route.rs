@@ -8,6 +8,10 @@
 //! A shard placed on another live node is sealed there, asked over the
 //! transport; the answer is 503 while any shard failed. Asking again once
 //! sealed writes nothing.
+//!
+//! The index's own record is sealed before its shards and unsealed after
+//! them (`index.serverless.slot_sealed`), so a node whose map is behind is
+//! refused every catalog change of it: one GET and one swap each way.
 
 use std::io::Write as _;
 use std::sync::Arc;
@@ -15,6 +19,8 @@ use std::sync::Arc;
 use oss_rest::{
     Exception, JSON, Method, Request, Response, RestError, RouteError, Router, write_json_str,
 };
+
+use oss_meta::{DescriptorStore, Target};
 
 use crate::settings::clusters_live::{LiveClusters, is_local};
 use crate::writer::WriterRole;
@@ -36,6 +42,9 @@ const MAX_REASON_BYTES: usize = 512;
 struct Seal {
     role: Arc<WriterRole>,
     live: Arc<LiveClusters>,
+    descriptors: DescriptorStore,
+    /// The bytes a descriptor is read and written in.
+    buffer_bytes: usize,
 }
 
 impl Seal {
@@ -104,6 +113,9 @@ impl Seal {
                 info.name
             )));
         }
+        if !lift {
+            self.mark(req, &info.name, &info.uuid, true)?;
+        }
         // ALLOC: one entry a shard that failed, at most the index's shards.
         let mut failed: Vec<(u32, String)> = Vec::new();
         let deadline = std::time::Instant::now()
@@ -135,9 +147,128 @@ impl Seal {
             out.push(b'}');
         }
         out.extend_from_slice(b"]}");
+        // Unsealed only once every shard is: a shard still sealed keeps
+        // the record sealed, for the caller to ask again.
+        if lift && failed.is_empty() {
+            self.mark(req, &info.name, &info.uuid, false)?;
+        }
         let status = if failed.is_empty() { 200 } else { 503 };
         resp.send(status, JSON, &out)
     }
+}
+
+impl Seal {
+    /// Sets (`sealed`) or clears the slot seal in `name`'s record while it
+    /// is the incarnation `uuid`; a record already so writes nothing. Read
+    /// in 64 KiB buffers first, in `buffer_bytes` ones only for a record
+    /// that does not fit.
+    fn mark(
+        &self,
+        req: &mut Request<'_>,
+        name: &str,
+        uuid: &str,
+        sealed: bool,
+    ) -> Result<(), RestError> {
+        for bytes in [FIRST_BUFFER_BYTES.min(self.buffer_bytes), self.buffer_bytes] {
+            req.body().reserve(bytes.saturating_mul(2))?;
+            // ALLOC: two descriptor buffers, reserved above.
+            let mut read = vec![0u8; bytes];
+            let mut write = vec![0u8; bytes];
+            match self.mark_in((name, uuid, sealed), &mut read, &mut write) {
+                Err(Failed::Store(e)) if e.is_short_buffer() && bytes < self.buffer_bytes => {
+                    req.body().release(bytes.saturating_mul(2));
+                }
+                Err(Failed::Store(e)) => return Err(unavailable(&e.to_string())),
+                Err(Failed::Refused(e)) => return Err(e),
+                Ok(()) => return Ok(()),
+            }
+        }
+        Err(unavailable("the record does not fit a descriptor buffer"))
+    }
+
+    fn mark_in(
+        &self,
+        (name, uuid, sealed): (&str, &str, bool),
+        read: &mut [u8],
+        write: &mut [u8],
+    ) -> Result<(), Failed> {
+        // ALLOC: one setting, the key and its value.
+        let requested = [(
+            oss_format::SLOT_SEALED_KEY.to_owned(),
+            sealed.then(|| "true".to_owned()),
+        )];
+        for _ in 0..MARK_ATTEMPTS {
+            let held = self
+                .descriptors
+                .resolve(name, read)
+                .map_err(Failed::Store)?;
+            let Target::Index(record) = held.target else {
+                return Err(Failed::Refused(refuse(format!(
+                    "[{name}] was deleted while it was sealed"
+                ))));
+            };
+            if record.uuid != uuid {
+                return Err(Failed::Refused(refuse(format!(
+                    "[{name}] was replaced while it was sealed"
+                ))));
+            }
+            if record.slot_sealed() == sealed {
+                return Ok(());
+            }
+            // ALLOC: the record's settings once more, bounded by the record.
+            let merged = crate::settings_route::block::merged(record.settings, &requested)
+                .map_err(|why| Failed::Refused(refuse(why)))?;
+            // ALLOC: one copy of the record to change its settings.
+            let mut next = record.clone();
+            if let Some(text) = &merged {
+                next.settings = text.as_bytes();
+            }
+            // Written only when it reads back as asked: settings the key
+            // cannot be set in or cleared from are never swapped in.
+            if merged.is_none() || next.slot_sealed() != sealed {
+                return Err(Failed::Refused(RestError::exception(
+                    500,
+                    Exception::new(
+                        "serverless_slot_move_exception",
+                        // ALLOC: error path; one message.
+                        format!("the seal of [{name}] does not read back from its settings"),
+                    ),
+                )));
+            }
+            next.settings_version = next.settings_version.saturating_add(1);
+            if self
+                .descriptors
+                .update_slot_seal(&next, held.generation, write)
+                .map_err(Failed::Store)?
+                .is_some()
+            {
+                return Ok(());
+            }
+        }
+        Err(Failed::Refused(unavailable(&format!(
+            "the record of [{name}] kept changing while it was sealed; retry"
+        ))))
+    }
+}
+
+/// Why a seal's record was not marked.
+enum Failed {
+    Store(oss_meta::MetaError),
+    Refused(RestError),
+}
+
+/// The tries a seal makes at its record while other changes land first.
+const MARK_ATTEMPTS: usize = 4;
+
+/// The buffers a record is first read in.
+const FIRST_BUFFER_BYTES: usize = 64 << 10;
+
+fn unavailable(why: &str) -> RestError {
+    RestError::exception(
+        503,
+        // ALLOC: error path; one message.
+        Exception::new("serverless_slot_unavailable_exception", why.to_owned()),
+    )
 }
 
 fn refuse(reason: String) -> RestError {
@@ -147,7 +278,8 @@ fn refuse(reason: String) -> RestError {
     )
 }
 
-/// `router` with the seal route over `role` and the map `live` follows.
+/// `router` with the seal route over `role`, the map `live` follows and
+/// the catalog `descriptors`, read in buffers of `buffer_bytes`.
 ///
 /// # Errors
 ///
@@ -156,11 +288,14 @@ pub(crate) fn mount(
     router: Router,
     role: &Arc<WriterRole>,
     live: &Arc<LiveClusters>,
+    (descriptors, buffer_bytes): (DescriptorStore, usize),
 ) -> Result<Router, RouteError> {
     // ALLOC: once a node.
     let seal = Arc::new(Seal {
         role: Arc::clone(role),
         live: Arc::clone(live),
+        descriptors,
+        buffer_bytes,
     });
     router.route(
         Method::Post,

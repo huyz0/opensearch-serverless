@@ -85,9 +85,13 @@ fn this_nodes_own_changes_route_at_once() {
             .create(&IndexRecord::new("logs", "u1", 1), NOW, &mut buf)
             .unwrap();
         assert_eq!(uuid(&cache, &d, "logs", NOW).as_deref(), Some("u1"));
-        d.update(&IndexRecord::new("logs", "u2", 1), g, &mut buf)
-            .unwrap()
-            .unwrap();
+        d.update(
+            oss_meta::HeldAt::unsealed(g),
+            &IndexRecord::new("logs", "u2", 1),
+            &mut buf,
+        )
+        .unwrap()
+        .unwrap();
         let (now, sent) = counted(b.meter(), || uuid(&cache, &d, "logs", NOW));
         assert_eq!(
             (now.as_deref(), sent),
@@ -113,7 +117,11 @@ fn another_nodes_change_routes_within_the_window() {
         .unwrap();
     assert_eq!(uuid(&cache, &here, "logs", NOW).as_deref(), Some("u1"));
     there
-        .update(&IndexRecord::new("logs", "u2", 1), g, &mut buf)
+        .update(
+            oss_meta::HeldAt::unsealed(g),
+            &IndexRecord::new("logs", "u2", 1),
+            &mut buf,
+        )
         .unwrap()
         .unwrap();
     assert_eq!(uuid(&cache, &here, "logs", NOW + 1).as_deref(), Some("u1"));
@@ -140,20 +148,34 @@ fn every_applied_change_is_told_and_no_other() {
             .is_err()
     );
     let g = d
-        .update(&IndexRecord::new("a", "v", 1), g, &mut buf)
+        .update(
+            oss_meta::HeldAt::unsealed(g),
+            &IndexRecord::new("a", "v", 1),
+            &mut buf,
+        )
         .unwrap()
         .unwrap();
     assert_eq!(
-        d.update(&IndexRecord::new("a", "w", 1), g + 1, &mut buf)
-            .unwrap(),
+        d.update(
+            oss_meta::HeldAt::unsealed(g + 1),
+            &IndexRecord::new("a", "w", 1),
+            &mut buf
+        )
+        .unwrap(),
         None
     );
     let al = AliasRecord::new("al", &["a"]);
     let ga = d.create_alias(&al, NOW, &mut buf).unwrap();
     let ga = d.update_alias(&al, ga, &mut buf).unwrap().unwrap();
     assert_eq!(d.update_alias(&al, ga + 1, &mut buf).unwrap(), None);
-    assert!(!d.delete_if_unchanged("al", ga + 1, NOW).unwrap());
-    assert!(d.delete_if_unchanged("al", ga, NOW).unwrap());
+    assert!(
+        !d.delete_if_unchanged("al", oss_meta::HeldAt::unsealed(ga + 1), NOW)
+            .unwrap()
+    );
+    assert!(
+        d.delete_if_unchanged("al", oss_meta::HeldAt::unsealed(ga), NOW)
+            .unwrap()
+    );
     // A create over the alias's tombstone is a change too.
     d.create(&IndexRecord::new("al", "u", 1), NOW, &mut buf)
         .unwrap();
@@ -429,8 +451,14 @@ fn a_conditional_delete_is_told_only_when_it_applies() {
     let g = d
         .create(&IndexRecord::new("a", "u", 1), NOW, &mut buf)
         .unwrap();
-    assert!(!d.delete_if_unchanged("a", g + 1, NOW).unwrap());
-    assert!(d.delete_if_unchanged("a", g, NOW).unwrap());
+    assert!(
+        !d.delete_if_unchanged("a", oss_meta::HeldAt::unsealed(g + 1), NOW)
+            .unwrap()
+    );
+    assert!(
+        d.delete_if_unchanged("a", oss_meta::HeldAt::unsealed(g), NOW)
+            .unwrap()
+    );
     assert_eq!(*told.lock().unwrap(), ["a", "a"]);
 }
 

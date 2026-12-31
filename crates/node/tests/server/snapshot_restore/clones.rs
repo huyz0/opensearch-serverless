@@ -73,7 +73,11 @@ fn bounded_clone_copy_budget_and_independent_target() {
     };
     record.settings = br#"{"index.blocks.write":"true"}"#;
     r.descriptors
-        .update(&record, at.generation, &mut vec![0; 65536])
+        .update(
+            oss_meta::HeldAt::unsealed(at.generation),
+            &record,
+            &mut vec![0; 65536],
+        )
         .unwrap()
         .unwrap();
     let puts = r.store.meter().count(S3Op::Put);
@@ -108,7 +112,11 @@ fn bounded_clone_failed_copy_removes_only_its_target() {
     };
     record.settings = br#"{"index.blocks.write":"true"}"#;
     r.descriptors
-        .update(&record, at.generation, &mut vec![0; 65536])
+        .update(
+            oss_meta::HeldAt::unsealed(at.generation),
+            &record,
+            &mut vec![0; 65536],
+        )
         .unwrap()
         .unwrap();
     let at = ShardRef {

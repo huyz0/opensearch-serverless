@@ -48,6 +48,7 @@ pub struct MetaRegisters {
     /// Asked by every catalog these registers make before every create,
     /// whichever check the create asks.
     places: Option<Arc<dyn oss_meta::CreateCheck>>,
+    changes: Option<Arc<dyn oss_meta::CreateCheck>>,
 }
 
 impl fmt::Debug for MetaRegisters {
@@ -80,6 +81,7 @@ impl MetaRegisters {
             shards: Some(state),
             creates: None,
             places: None,
+            changes: None,
         }
     }
 
@@ -184,6 +186,10 @@ impl MetaRegisters {
             Some(check) => made.place_creates_with(Arc::clone(check)),
             None => made,
         };
+        let made = match &self.changes {
+            Some(check) => made.check_changes_with(Arc::clone(check)),
+            None => made,
+        };
         // The shards' registers it names live in their own home.
         Ok(match &self.shards {
             Some(held) => made.with_shard_registers(Arc::clone(held)),
@@ -209,6 +215,10 @@ impl MetaRegisters {
     pub(crate) fn routing_creates(mut self, live: &crate::plugin_gates::PluginGates) -> Self {
         // ALLOC: once a node, at assembly.
         self.places = Some(Arc::new(crate::settings::clusters_live::SlotCheck::new(
+            Arc::clone(&live.clusters),
+        )));
+        // ALLOC: once a node, at assembly.
+        self.changes = Some(Arc::new(crate::settings::clusters_live::FrozenCheck::new(
             Arc::clone(&live.clusters),
         )));
         let this = self;

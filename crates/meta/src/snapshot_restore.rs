@@ -288,7 +288,13 @@ impl SnapshotRestorer {
         let mut record = restored_record(source, target, uuid, now_millis);
         record.settings = own;
         if descriptors
-            .update(&record, generation, record_buf)?
+            .update(
+                // The restore's own create held these settings with the
+                // restoring mark added, so it is sealed exactly when they are.
+                crate::HeldAt::of(&record, generation),
+                &record,
+                record_buf,
+            )?
             .is_some()
         {
             return Ok(());
@@ -308,11 +314,9 @@ impl SnapshotRestorer {
                     "the index was replaced while it was restored",
                 ));
             }
+            let at = crate::HeldAt::of(&current, held.generation);
             current.settings = own;
-            if descriptors
-                .update(&current, held.generation, record_buf)?
-                .is_some()
-            {
+            if descriptors.update(at, &current, record_buf)?.is_some() {
                 return Ok(());
             }
         }

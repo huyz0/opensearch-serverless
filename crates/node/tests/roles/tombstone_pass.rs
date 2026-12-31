@@ -87,7 +87,10 @@ impl Rig {
         let g = d
             .create(&IndexRecord::new(name, "u", 1), at, &mut buf)
             .expect("created");
-        assert!(d.delete_if_unchanged(name, g, at).expect("deleted"));
+        assert!(
+            d.delete_if_unchanged(name, oss_meta::HeldAt::unsealed(g), at)
+                .expect("deleted")
+        );
     }
 
     fn advance(&self, millis: i64) {
