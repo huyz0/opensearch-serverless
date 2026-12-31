@@ -1938,3 +1938,4 @@ src/replication_route/moving.rs	new		the target's follow and land of an index wh
 src/stock/stock_shards/merging.rs	new		the merge settings and gate of the stock copies held here: the hybrid writer's tiered merge after a refresh, one gate a member; Java merges each shard on its own threads under the index's TieredMergePolicy
 src/stock/stock_shards/search_refresh_tests.rs	new		tests of how a stock copy's search reads its refresh interval, split from search_tests.rs
 src/replication_route/moving_ends.rs	new		the target's read of a move's follow and its drop of a move called off; no Java counterpart
+src/replication_route/retire.rs	new		the source's retire of the copy a move sealed and ended at another cluster; no Java counterpart

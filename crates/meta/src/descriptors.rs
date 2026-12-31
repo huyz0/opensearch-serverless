@@ -18,6 +18,7 @@
 mod admission;
 mod changes;
 mod wiring;
+pub(crate) use changes::not_sealed;
 pub use changes::{HeldAt, SLOT_SEALED, UNTIL_MOVED};
 use std::sync::Arc;
 pub use wiring::CreateCheck;
@@ -410,6 +411,10 @@ impl DescriptorStore {
         now_millis: i64,
     ) -> Result<bool, MetaError> {
         self.check_delete_held(name, held)?;
+        self.delete_held(name, held, now_millis)
+    }
+
+    fn delete_held(&self, name: &str, held: HeldAt, now_millis: i64) -> Result<bool, MetaError> {
         let expected = held.generation;
         let key = self.existing_key(name)?;
         self.about_to_delete(name)?;
