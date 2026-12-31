@@ -319,6 +319,14 @@ impl WriterRole {
         if !self.lease_standing() {
             return Self::lapsed_results(group);
         }
+        // Before any shard is opened or woken: a refused write costs nothing.
+        if let Some(reason) = self.splits.guards.frozen.refusal(&index.name) {
+            // ALLOC: one outcome an item of the group.
+            let refused = group
+                .iter()
+                .map(|_| Err(Failure::Unavailable(reason.clone())));
+            return items_of(refused.collect(), index, shard);
+        }
         // A unit a split here retired: its halves take the group.
         if let Some(split) = self.splits.get(&index.uuid, shard) {
             return self.apply_split(index, split, group);
@@ -422,6 +430,8 @@ fn unavailable_kind(reason: &str) -> &'static str {
         "extension_replay_failed"
     } else if reason.starts_with("extension_unavailable") {
         "extension_unavailable"
+    } else if reason.starts_with(super::migrate::moving::FROZEN) {
+        super::migrate::moving::FROZEN
     } else {
         "node_log_exception"
     }

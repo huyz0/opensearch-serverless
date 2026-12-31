@@ -148,6 +148,8 @@ pub(in crate::writer) struct Guards {
     migrating: Arc<Mutex<HashMap<String, usize>>>,
     /// The targets' seals, read before a migration bulk is applied.
     pub(in crate::writer) seals: super::seal::Seals,
+    /// The slots moving away frozen, read before any group is applied.
+    pub(in crate::writer) frozen: super::moving::Frozen,
 }
 
 /// One migration of an index counted as running until dropped.

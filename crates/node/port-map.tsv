@@ -1718,6 +1718,7 @@ src/writer/memory_tests.rs	new		tests of the writer_shards charge, refusals and 
 src/writer/opener/open_held.rs	new		opening a shard once its head is held: hand-over, restore or takeover, with the commit bytes to reserve
 src/writer/merging_tests.rs	new		tests of the node merge gate and merge settings
 src/writer/migrate/mod.rs	new		online index migration (ADR 0220), no Java counterpart: the Java shell has none and stock needs a plugin (AOSC)
+src/writer/migrate/moving.rs	new		the writer's refusal of writes into a slot frozen moving to another serverless cluster; no Java counterpart
 src/writer/migrate/nudge.rs	new		the in-memory seats through which another node tells a running migration its record changed (ADR 0220); no Java counterpart
 src/writer/migrate/bucket.rs	new		the registry of migration runs in fixed-count bucket registers (ADR 0220 item 13); no Java counterpart
 src/writer/migrate/bucket_read.rs	new		the migration registry's bucket count and the active runs of one bucket; no Java counterpart

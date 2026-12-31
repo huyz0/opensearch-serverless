@@ -9,6 +9,7 @@ mod divert;
 pub mod follow;
 pub(super) mod followed;
 pub mod guard;
+pub(in crate::writer) mod moving;
 pub mod nudge;
 pub mod plan;
 pub mod record;
