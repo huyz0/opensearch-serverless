@@ -247,6 +247,26 @@ impl LiveClusters {
         }
     }
 
+    /// Whether `name`'s slot is this cluster's and moves to another, frozen
+    /// or not, by the map as last read.
+    pub(crate) fn moving_away(&self, name: &str) -> bool {
+        if is_local(name) {
+            return false;
+        }
+        match &self
+            .seen
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .held
+        {
+            Held::Map(mapped) => {
+                let placed = mapped.map().place_name(name);
+                placed.target.is_some() && placed.owner == mapped.this()
+            }
+            Held::None | Held::Unread(_) => false,
+        }
+    }
+
     /// How `name`'s slot moves to this cluster, by the map as last read:
     /// `None` when it does not (no map, a map that does not read, or a
     /// slot whose target is not this cluster), else whether it is frozen.
@@ -413,8 +433,31 @@ impl CreateCheck for FrozenCheck {
             kind: crate::writer::migrate::moving::FROZEN,
             // ALLOC: error path; one message.
             reason: format!(
-                "[{name}] is frozen for a move to another cluster; retry once it moved"
+                "[{name}] is frozen for a move to another cluster; {}",
+                oss_meta::UNTIL_MOVED
             ),
+        })
+    }
+    // A delete is refused from the move's start, not its freeze: a name the
+    // target follows must still be there to seal and land, or the target
+    // would serve an index deleted here.
+    fn check_delete(&self, name: &str) -> Result<(), MetaError> {
+        self.check(name)?;
+        // Before the settings register first answers, a map may move it.
+        let unread = !self.live.answered.load(Ordering::Acquire) && !is_local(name);
+        if !unread && !self.live.moving_away(name) {
+            return Ok(());
+        }
+        let why = if unread {
+            "is not deleted before this node reads its slot map"
+        } else {
+            "moves to another cluster and is not deleted meanwhile"
+        };
+        Err(MetaError::Refused {
+            status: 503,
+            kind: crate::writer::migrate::moving::FROZEN,
+            // ALLOC: error path; one message.
+            reason: format!("[{name}] {why}; {}", oss_meta::UNTIL_MOVED),
         })
     }
     fn moves(&self) -> bool {

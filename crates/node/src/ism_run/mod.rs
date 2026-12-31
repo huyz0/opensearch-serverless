@@ -98,6 +98,9 @@ fn wait(action: &Value, consumed: u64) -> i64 {
     delay.saturating_mul(times)
 }
 
+/// How long an action a slot move holds waits before it is asked again.
+const MOVE_WAIT_MILLIS: i64 = 60_000;
+
 /// Runs the action at position `at` of the state, once, and records how it went.
 fn run_action(record: &Value, action: &Value, at: usize, now: i64, backend: &dyn Backend) -> Step {
     let mut out = record.clone();
@@ -113,6 +116,17 @@ fn run_action(record: &Value, action: &Value, at: usize, now: i64, backend: &dyn
         return pending;
     }
     let (step, result) = actions::perform(name, action, index, record, backend);
+    if let Err(why) = &result
+        && why.ends_with(oss_meta::UNTIL_MOVED)
+    {
+        // A slot move holds the index: asked again later, spending no retry.
+        let mut out = record.clone();
+        out["info"] = json!({"message": why});
+        return Step {
+            record: out,
+            next_eval: Some(now.saturating_add(MOVE_WAIT_MILLIS)),
+        };
+    }
     let failed = result.is_err();
     let (status, message) = match result {
         Ok(m) => ("completed", m),

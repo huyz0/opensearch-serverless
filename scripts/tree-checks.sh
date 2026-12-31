@@ -51,6 +51,7 @@ stock-rig/selftest.py
 stock-rig/bench/selftest.py
 stock-placement/selftest.py
 stock-switch/selftest.py
+slot-move/selftest.py
 "
 
 quiet=false

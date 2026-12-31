@@ -13,6 +13,8 @@ fn ev(record: &Value, policy: &Value, now: i64) -> Step {
 struct Fake {
     asked: std::sync::Mutex<Vec<(String, bool)>>,
     refuse: bool,
+    /// Deletes refused as a slot move refuses them.
+    moving: bool,
 }
 
 impl Backend for Fake {
@@ -28,6 +30,12 @@ impl Backend for Fake {
     }
 
     fn delete(&self, index: &str) -> Result<(), String> {
+        if self.moving {
+            return Err(format!(
+                "[{index}] moves to another cluster and is not deleted meanwhile; {}",
+                oss_meta::UNTIL_MOVED
+            ));
+        }
         if self.refuse {
             return Err("index [logs] is missing".to_owned());
         }
@@ -458,4 +466,24 @@ fn a_changed_policy_is_taken_up_and_a_state_it_lacks_falls_to_its_default() {
     let s = evaluate(&r, &p, 8000, &Fake::default());
     assert_eq!(s.record["state"]["name"], "a", "the default state");
     assert_eq!(s.next_eval, Some(8000));
+}
+
+#[test]
+fn a_step_a_slot_move_holds_waits_without_spending_a_retry() {
+    let retry = json!({"count":1,"backoff":"constant","delay":"1m"});
+    let p = acting(json!([{"delete":{},"retry":retry}]));
+    let moving = Fake {
+        moving: true,
+        ..Fake::default()
+    };
+    let s = evaluate(&started(), &p, 7000, &moving);
+    assert_eq!(s.next_eval, Some(67_000));
+    assert_ne!(s.record["step"]["step_status"], "failed");
+    assert_ne!(s.record["failed"], true);
+    assert!(s.record["action_index"].is_null(), "still to run");
+    // Asked again and again, it never runs out of retries.
+    let again = evaluate(&s.record, &p, 67_000, &moving);
+    let again = evaluate(&again.record, &p, 127_000, &moving);
+    assert_eq!(again.next_eval, Some(187_000));
+    assert_ne!(again.record["failed"], true);
 }

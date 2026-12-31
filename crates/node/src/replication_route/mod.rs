@@ -12,6 +12,7 @@
 mod bootstrap;
 mod mark;
 mod moving;
+mod moving_ends;
 mod pause;
 pub(crate) mod settings;
 mod start;
@@ -49,6 +50,8 @@ pub(crate) struct ReplicationService {
     /// This node's S3 endpoint and credentials, for an `s3` remote.
     s3: Option<SourceS3>,
     indices: Arc<IndexService>,
+    /// Drops a move's copy when the move is called off.
+    deletes: Arc<crate::index_delete::DeleteService>,
     descriptors: DescriptorStore,
     /// Lifts the follower's block at `_stop`.
     settings: Arc<SettingsService>,
@@ -172,9 +175,10 @@ pub(crate) fn mount(
     router: Router,
     config: &crate::assemble::Config,
     store: &Arc<dyn BlobStore>,
-    (indices, settings, budget, role): (
+    (indices, settings, deletes, budget, role): (
         &Arc<IndexService>,
         &Arc<SettingsService>,
+        &Arc<crate::index_delete::DeleteService>,
         &MemoryBudget,
         &Arc<crate::writer::WriterRole>,
     ),
@@ -203,6 +207,7 @@ pub(crate) fn mount(
         ),
         s3: config.stock_s3.clone(),
         indices: Arc::clone(indices),
+        deletes: Arc::clone(deletes),
         descriptors,
         settings: Arc::clone(settings),
         budget: budget.clone(),
@@ -228,7 +233,8 @@ fn routes(router: Router, service: Arc<ReplicationService>) -> Result<Router, Ro
         Arc::clone(&service),
         Arc::clone(&service),
     );
-    let (follow_move, land) = (Arc::clone(&service), service);
+    let (follow_move, land) = (Arc::clone(&service), Arc::clone(&service));
+    let (followed, drop) = (Arc::clone(&service), service);
     router
         .route(
             Method::Post,
@@ -243,6 +249,18 @@ fn routes(router: Router, service: Arc<ReplicationService>) -> Result<Router, Ro
             "/_serverless/slot_moves/_land",
             &moving::PARAMS[..1],
             move |req: &mut Request<'_>, resp: &mut Response<'_>| land.land(req, resp),
+        )?
+        .route(
+            Method::Get,
+            "/_serverless/slot_moves/_follow",
+            &moving::PARAMS[..1],
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| followed.followed(req, resp),
+        )?
+        .route(
+            Method::Post,
+            "/_serverless/slot_moves/_drop",
+            &moving::PARAMS[..1],
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| drop.drop_copy(req, resp),
         )?
         .route(
             Method::Put,
