@@ -13,5 +13,7 @@ mod shard_get;
 mod shard_growth;
 mod shard_knn;
 mod shard_percolator;
+mod shard_read_ahead;
 mod shard_replay;
+mod shard_taken_flush;
 mod wildcard_merge;

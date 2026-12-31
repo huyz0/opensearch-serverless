@@ -50,3 +50,4 @@ src/recovery/source/ops.rs	port	server/src/main/java/org/opensearch/indices/reco
 src/recovery/messages.rs	new		the values a recovery source decides and sends; the node maps them to the wire
 src/engine/schema.rs	new		the mapping, segment format and analyzers a shard writes by, which the index's settings give and a reopen keeps
 src/engine/periodic.rs	port	server/src/main/java/org/opensearch/index/engine/InternalEngine.java@b9f09249	shouldPeriodicallyFlush, shouldRollGeneration, rollTranslogGeneration
+src/engine/taken.rs	new		taken flushes on a stock shard: a failed build fails the engine (failEngine)
