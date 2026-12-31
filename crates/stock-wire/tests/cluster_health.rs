@@ -144,3 +144,28 @@ fn a_truncated_or_padded_message_is_refused() {
         assert!(short, "{kind} short");
     }
 }
+
+#[test]
+fn shards_past_the_bound_are_refused_and_up_to_it_read() {
+    use oss_stock_wire::cluster_health::{IndexHealth, MAX_ENTRIES, ShardHealth};
+    let mut answer =
+        ClusterHealthResponse::read(&mut Input::new(&row("health_response_shards"))).unwrap();
+    let shard = answer.state.indices[0].shards[0].clone();
+    let index: &mut IndexHealth = &mut answer.state.indices[0];
+    index.shards = vec![ShardHealth { ..shard }; MAX_ENTRIES];
+    let mut bytes = Vec::new();
+    answer.write(&mut Output::new(&mut bytes, 1 << 26)).unwrap();
+    let read = ClusterHealthResponse::read(&mut Input::new(&bytes)).unwrap();
+    assert_eq!(
+        read.state.indices[0].shards.len(),
+        MAX_ENTRIES,
+        "at the bound"
+    );
+    answer.state.indices[0].shards.push(shard);
+    let mut bytes = Vec::new();
+    answer.write(&mut Output::new(&mut bytes, 1 << 26)).unwrap();
+    assert!(
+        ClusterHealthResponse::read(&mut Input::new(&bytes)).is_err(),
+        "past it"
+    );
+}
