@@ -400,6 +400,9 @@ class Move:
             if answer == "unsealed":
                 left.append(name)
                 continue
+            if not (answer or {}).get("retired"):
+                say(f"[{name}] was not retired on [{source}]: gone already, or changed meanwhile")
+                continue
             if answer.get("aliases_left"):
                 say(f"[{name}]: {answer['aliases_left']} aliases still name it on [{source}]")
             say(f"retired [{name}] on [{source}]")

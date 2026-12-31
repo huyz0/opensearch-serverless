@@ -21,12 +21,11 @@
 //! and the purge), nothing when refused by the map; a sealed refusal reads
 //! the descriptor once.
 
+use oss_coordinator::indices::admin::BACKING_INDEX_PREFIX;
 use oss_rest::{JSON, Request, Response, RestError};
 
 use super::moving::named;
 use super::{ReplicationService, refuse};
-use oss_coordinator::indices::admin::BACKING_INDEX_PREFIX;
-
 use crate::settings::clusters_live::{LiveClusters, Mapped, is_local};
 
 /// What the map says of a retire of a name.
