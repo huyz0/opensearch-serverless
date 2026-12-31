@@ -346,7 +346,7 @@ class Move:
             self.check_progress(plan.progress(where, self.to))
             if todo == "done":
                 if self.record:
-                    record.mark(self, "flipped")
+                    record.bring(self, "flipped")
                 else:
                     record.finish(self, "flipped")
                 say(f"slots {self.lo}-{self.hi} are [{self.to}]'s")
@@ -355,8 +355,9 @@ class Move:
             if self.record is None:
                 if todo == "start":
                     record.check_not_back(self)
-                if record.take(self, source)["step"] == "calling_off":
+                if record.being_called_off(self, source):
                     raise plan.Refused("the move is being called off: run --abort again")
+                record.take(self, source)
             if todo == "start":
                 self.write(plan.with_span(current, self.lo, self.hi, source, self.to), source)
                 continue

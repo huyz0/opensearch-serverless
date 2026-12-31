@@ -221,8 +221,9 @@ impl ReplicationService {
     /// run moves its move to `step`. `frozen` waits until this node's map
     /// freezes the span to its target (or gave it to the target already),
     /// `flipped` until it gives the target the span, `called_off` until it
-    /// gives the source the span back (409, asked again); `calling_off` is
-    /// refused once the target owns a slot of it. An ended move leaves
+    /// gives the source the span back (409, asked again); `calling_off`
+    /// waits until the source owns every slot of it, so a span the target
+    /// owns is never called off. An ended move leaves
     /// the open register for its own record; a step asked again after its
     /// answer was lost is answered from that record.
     pub(super) fn step_move(
@@ -273,8 +274,7 @@ impl ReplicationService {
             // Frozen, or flipped already: a run stopped after the flip
             // brings its record through the freeze it missed.
             Step::Frozen => span_stands(mapped, entry.lo, entry.hi, |at| {
-                (at.owner == source && at.target == Some(target) && at.frozen)
-                    || (at.owner == target && at.target.is_none())
+                (at.owner == source && at.target == Some(target) && at.frozen) || at.owner == target
             }),
             // The target owns the span, whatever came after the flip.
             Step::Flipped => span_stands(mapped, entry.lo, entry.hi, |at| at.owner == target),
@@ -297,7 +297,9 @@ impl ReplicationService {
 
     /// Writes an ended move's own record, once: one conditional create. A
     /// record already there must be this one, written by an earlier call
-    /// from the same entry; any other answers 503.
+    /// from the same entry; any other answers 503, and keeps answering it
+    /// for every change of the open moves until an administrator mends
+    /// the registers.
     fn write_ended(&self, entry: &Entry) -> Result<(), RestError> {
         let body = entry.to_json();
         let outcome = self
@@ -324,8 +326,10 @@ impl ReplicationService {
         req: &mut Request<'_>,
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
-        let (open, _) = self.read_open()?;
+        let (mut open, _) = self.read_open()?;
         let Some(id) = req.param("id") else {
+            // An ended entry not yet taken out is no open move.
+            open.retain(|e| !e.step.ends());
             return resp.send(200, JSON, open_json(&open).as_bytes());
         };
         let entry = match open.into_iter().find(|e| e.id() == id) {

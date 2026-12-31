@@ -17,7 +17,7 @@ def abort_once(move):
                 # The move ended at its flip: its record follows the map.
                 record.finish(move, "flipped")
             elif move.record:
-                record.mark(move, "called_off")
+                record.bring(move, "called_off")
             else:
                 record.finish(move, "called_off")
             say(f"slots {move.lo}-{move.hi} are [{where[1]}]'s; no move to call off")

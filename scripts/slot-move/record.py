@@ -31,7 +31,8 @@ def open_moves(move, cid):
     def read():
         status, answer = move.clusters[cid].call("GET", RECORD)
         if status == 200:
-            return (answer or {}).get("moves", []), None
+            moves = (answer or {}).get("moves", [])
+            return [m for m in moves if m.get("step") not in ("retired", "called_off")], None
         return None, (status, answer)
     return move.retry(f"[{cid}] GET {RECORD}", read)
 
@@ -96,10 +97,27 @@ def finish(move, last):
         if cid == move.to:
             continue
         for entry in open_moves(move, cid):
-            if same_span(move, entry):
+            # Taken only when it has steps to go: a record already at its
+            # end is left to the run that drives it (a retire, say).
+            if same_span(move, entry) and rest_of(entry["step"], last):
                 entry = take(move, cid)
                 for step in rest_of(entry["step"], last):
                     mark(move, step)
+
+
+def bring(move, last):
+    """Brings this run's own record to `last`, from wherever it stands (a
+    run that flipped the span while this one's record lagged)."""
+    source, record_id = move.record
+    held = [m for m in open_moves(move, source) if m.get("id") == record_id]
+    for step in rest_of(held[0]["step"], last) if held else [last]:
+        mark(move, step)
+
+
+def being_called_off(move, source):
+    """Whether the source's record of the span is being called off."""
+    return any(same_span(move, m) and m.get("step") == "calling_off"
+               for m in open_moves(move, source))
 
 
 def check_not_back(move):
