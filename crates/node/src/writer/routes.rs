@@ -159,6 +159,20 @@ pub trait Routes: Send + Sync {
         Err("no transport to tell another node".to_owned())
     }
 
+    /// Asks node `node`, a leader bucket's poller, for the members that
+    /// moved. A route with no transport asks no one.
+    ///
+    /// # Errors
+    ///
+    /// The node not reached.
+    fn leader_poll_remote(
+        &self,
+        _node: &str,
+        _ask: &oss_transport::actions::leader_poll::LeaderPollRequest,
+    ) -> Result<oss_transport::actions::leader_poll::LeaderPollResponse, String> {
+        Err("no transport to ask another node".to_owned())
+    }
+
     /// Asks node `node` to resume migration `id`, whose node is gone:
     /// whether its run now runs there. A route with no transport asks no
     /// one.

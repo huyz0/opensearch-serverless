@@ -10,6 +10,8 @@
 //! follows, and [`step`] for a step.
 
 mod held;
+mod poller;
+mod pull;
 mod registry;
 mod settle;
 mod step;
@@ -88,6 +90,10 @@ pub(crate) struct Stream {
     /// Each remote's store and base, with the settings snapshot it was
     /// resolved from: resolved again once the snapshot changes.
     leaders: Mutex<HashMap<String, Leader>>,
+    /// The leader buckets this node answers other nodes' asks for.
+    polled: poller::Polled,
+    /// The leader pollers this node could not ask lately.
+    unreached: pull::Unreached,
 }
 
 /// A resolved remote.
@@ -135,6 +141,17 @@ pub(super) fn start(service: &Arc<ReplicationService>) {
         .role
         .migration_nudges()
         .set_follow(Box::new(move |follower: &str| told.nudged(follower)));
+    let asked = Arc::downgrade(service);
+    service
+        .role
+        .migration_nudges()
+        .set_leader_poll(Box::new(move |ask| match asked.upgrade() {
+            Some(service) => service.leader_poll(ask),
+            None => oss_transport::actions::leader_poll::LeaderPollResponse::ReadYourself(
+                // ALLOC: one reason an answer, once the service is gone.
+                "replication is not running on the poller".to_owned(),
+            ),
+        }));
     if let Some(fleet) = &service.fleet {
         let watched = Arc::downgrade(&stream);
         // Told only when the live processes change, not at each renewal.
@@ -171,6 +188,12 @@ fn work(service: &Weak<ReplicationService>, stream: &Stream) {
         // A node whose own lease does not stand waits, keeping what it was
         // told, until it stands again.
         let standing = service.role.lease_standing();
+        // The poller's reads nobody asks about any longer go, with no request.
+        let idle = tuning.idle_max.saturating_mul(2);
+        service
+            .stream
+            .polled
+            .prune(crate::clock::now_millis(), idle);
         let wait = if standing {
             service.round(&tuning, &mut buf);
             service.wait_millis(&tuning)

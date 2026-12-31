@@ -163,6 +163,11 @@ impl Table {
                         names.remove(&follow.follower);
                     }
                     self.leaders.retain(|_, names| !names.is_empty());
+                    // What a step saw of the old leader register says
+                    // nothing of the new one.
+                    for shard in &mut held.shards {
+                        shard.seen = Seen::default();
+                    }
                     if let Some(key) = now_key {
                         // ALLOC: one name a held follow of a leader bucket.
                         self.leaders

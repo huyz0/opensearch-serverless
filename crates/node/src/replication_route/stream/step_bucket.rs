@@ -2,7 +2,8 @@
 //! (docs/specs/replication AC-22): the bucket's manifest holds every
 //! member's commit, so one read of it steps each follow this node holds of
 //! the bucket. A member whose commit is the one its follow last saw costs
-//! nothing more, however often the other members publish.
+//! nothing more, however often the other members publish. Where the
+//! bucket's poller answers (AC-23), its answer stands in for the read.
 
 use std::sync::Arc;
 
@@ -10,20 +11,38 @@ use oss_meta::{LeaderBucket, RestoreError, Seen};
 
 use super::super::ReplicationService;
 use super::super::settings::Tuning;
+use super::held::Came;
+use super::pull::Found;
 use super::step::{self, Job, Outcome};
 use crate::doc_route::scratch::{Detached, Scratch};
 use crate::writer::migrate::follow::Follow;
 
 impl ReplicationService {
-    /// Reads `job`'s leader bucket once and steps `job` and every other
-    /// follow held of that bucket from it, charging the budget one request
-    /// for the read and one for each follower manifest a step read. A mate
-    /// whose member moved steps only while the budget allows; the rest
-    /// cost nothing and are stepped whatever it holds.
+    /// Asks the bucket's poller for `job`'s leader bucket, or reads it once
+    /// here, and steps `job` and every other follow held of that bucket
+    /// from the answer, charging the budget one request for a read here and
+    /// one for each follower manifest a step read.
     pub(super) fn poll_bucket(self: &Arc<Self>, job: &Job, buf: &mut [u8], tuning: &Tuning) {
         let Some(bucket) = job.follow.leader_bucket.as_deref() else {
             return;
         };
+        let now = crate::clock::now_millis();
+        let mates = self
+            .stream
+            .lock()
+            .table
+            .bucket_mates(&job.follow.follower, now);
+        // The bucket's poller answers from its own read when it can.
+        let (pulled, requests) = self.pull(job, &mates, tuning.leader_poller);
+        if requests > 0 {
+            self.stream.lock().budget.spend(requests, tuning.rate);
+        }
+        if let Some(pulled) = pulled {
+            self.step_bucket(job, mates, (buf, tuning), |follow| {
+                pulled.of(&follow.leader_uuid)
+            });
+            return;
+        }
         let read = job.copy.read_leader_bucket(bucket, buf);
         self.stream.lock().budget.spend(1, tuning.rate);
         let read = match read {
@@ -58,21 +77,31 @@ impl ReplicationService {
                 return;
             }
         };
-        let now = crate::clock::now_millis();
-        let mates = self
-            .stream
-            .lock()
-            .table
-            .bucket_mates(&job.follow.follower, now);
-        let commit = member(read.as_ref(), &job.follow);
-        self.step_member(job, commit, buf, tuning);
+        self.step_bucket(job, mates, (buf, tuning), |follow| {
+            Found::Commit(member(read.as_ref(), follow))
+        });
+    }
+
+    /// Steps `job` and each of its `mates` from what `found` says of its
+    /// member. A mate whose member moved steps only while the budget
+    /// allows; the rest cost nothing and are stepped whatever it holds.
+    fn step_bucket(
+        self: &Arc<Self>,
+        job: &Job,
+        mates: Vec<(Arc<Follow>, Seen)>,
+        (buf, tuning): (&mut [u8], &Tuning),
+        found: impl Fn(&Follow) -> Found,
+    ) {
+        self.step_found(job, found(&job.follow), buf, tuning);
         for (follow, seen) in mates {
-            let commit = member(read.as_ref(), &follow);
+            let found = found(&follow);
             let budget = || {
                 let now = crate::clock::now_millis();
                 self.stream.lock().budget.may_poll(now, tuning.rate)
             };
-            if !may_step(&commit, &seen, budget) {
+            if let Found::Commit(commit) = &found
+                && !may_step(commit, &seen, budget)
+            {
                 continue;
             }
             let mate = Job {
@@ -81,7 +110,19 @@ impl ReplicationService {
                 shard: 0,
                 seen,
             };
-            self.step_member(&mate, commit, buf, tuning);
+            self.step_found(&mate, found, buf, tuning);
+        }
+    }
+
+    /// Steps `job` from `found`: a member the poller found unchanged since
+    /// the step before is idle, read no further.
+    fn step_found(self: &Arc<Self>, job: &Job, found: Found, buf: &mut [u8], tuning: &Tuning) {
+        match found {
+            Found::Unchanged => {
+                let outcome = Outcome::Came(Came::Idle);
+                self.settle(&job.follow, job.shard, outcome, job.seen, tuning);
+            }
+            Found::Commit(commit) => self.step_member(job, commit, buf, tuning),
         }
     }
 

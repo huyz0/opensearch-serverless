@@ -3,7 +3,7 @@
 //! settings feed at each round with no request. None is read from the
 //! environment.
 
-use oss_types::settings::{LongSetting, Scope, Setting, Source};
+use oss_types::settings::{BoolSetting, LongSetting, Scope, Setting, Source};
 
 /// `serverless.replication.poll_millis`: the wait before a shard that just
 /// landed a step is read again.
@@ -77,6 +77,17 @@ pub(crate) const MAX_FOLLOWED_SHARDS: LongSetting = LongSetting::new(
 )
 .dynamic();
 
+/// `serverless.replication.leader_poller`: whether a follower node pulls a
+/// shared leader bucket from the bucket's poller node rather than reading
+/// it itself.
+pub(crate) const LEADER_POLLER: BoolSetting = BoolSetting::new(
+    "serverless.replication.leader_poller",
+    true,
+    Scope::Node,
+    "Whether a node following members of a shared leader bucket pulls the members that moved from the node that polls the bucket, so the bucket is read about once a poll interval for the cluster; off, each node reads the bucket itself.",
+)
+.dynamic();
+
 /// Every stream worker setting, for the node's registry.
 pub(crate) static SETTINGS: &[&Setting] = &[
     POLL_MILLIS.setting(),
@@ -85,6 +96,7 @@ pub(crate) static SETTINGS: &[&Setting] = &[
     MAX_COPIES.setting(),
     REGISTRY_READ_MILLIS.setting(),
     MAX_FOLLOWED_SHARDS.setting(),
+    LEADER_POLLER.setting(),
 ];
 
 /// The worker's settings as one read of them found them.
@@ -96,6 +108,7 @@ pub(crate) struct Tuning {
     pub(crate) copies: usize,
     pub(crate) registry: u64,
     pub(crate) max_shards: usize,
+    pub(crate) leader_poller: bool,
 }
 
 impl Tuning {
@@ -114,6 +127,9 @@ impl Tuning {
             copies: usize::try_from(get(&MAX_COPIES)).unwrap_or(1),
             registry: get(&REGISTRY_READ_MILLIS),
             max_shards: usize::try_from(get(&MAX_FOLLOWED_SHARDS)).unwrap_or(usize::MAX),
+            leader_poller: values
+                .and_then(|v| LEADER_POLLER.get(v).ok())
+                .unwrap_or(LEADER_POLLER.default()),
         }
     }
 }
@@ -124,7 +140,7 @@ mod tests {
 
     #[test]
     fn every_setting_is_dynamic_and_named_under_replication() {
-        assert_eq!(SETTINGS.len(), 6);
+        assert_eq!(SETTINGS.len(), 7);
         for s in SETTINGS {
             assert!(s.key.starts_with("serverless.replication."), "{}", s.key);
             assert!(s.dynamic, "{} is not dynamic", s.key);
@@ -141,18 +157,20 @@ mod tests {
                 t.rate,
                 t.copies,
                 t.registry,
-                t.max_shards
+                t.max_shards,
+                t.leader_poller
             ),
-            (10_000, 300_000, 50, 2, 1_800_000, 100_000)
+            (10_000, 300_000, 50, 2, 1_800_000, 100_000, true)
         );
         let values: std::collections::BTreeMap<String, String> = [
             ("serverless.replication.poll_millis", "5000"),
             ("serverless.replication.idle_max_millis", "1000"),
+            ("serverless.replication.leader_poller", "false"),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
         .collect();
         let t = Tuning::of(Some(&values));
-        assert_eq!((t.poll, t.idle_max), (5_000, 5_000));
+        assert_eq!((t.poll, t.idle_max, t.leader_poller), (5_000, 5_000, false));
     }
 }

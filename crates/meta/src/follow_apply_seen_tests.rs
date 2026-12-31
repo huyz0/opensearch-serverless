@@ -95,6 +95,7 @@ fn a_failed_step_forgets_what_it_saw() {
     let mut seen = Seen {
         leader: Some([9; 16]),
         follower: Some((1, 1)),
+        generation: None,
     };
     let copy = copier(&leader, &follower).with_leader_bucket(Some("b1"));
     // A bucket member past shard 0 is refused: an error.
@@ -112,4 +113,22 @@ fn a_failed_step_forgets_what_it_saw() {
     );
     assert!(refused.is_err());
     assert_eq!(seen, Seen::default());
+}
+
+#[test]
+fn a_step_from_no_commit_remembers_no_read_generation() {
+    let (leader, follower) = stores();
+    let mut seen = Seen {
+        generation: Some(40),
+        ..Seen::default()
+    };
+    assert_eq!(
+        seen_step(&copier(&leader, &follower), &mut seen, false).unwrap(),
+        Followed::NoCommit
+    );
+    assert_eq!(seen.generation, None);
+    // A step from a commit remembers the generation it was read at.
+    publish(&leader, 3, &[("_0.cfs", b"compound")]);
+    seen_step(&copier(&leader, &follower), &mut seen, true).unwrap();
+    assert!(seen.generation.is_some(), "{seen:?}");
 }
