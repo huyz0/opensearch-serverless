@@ -18,6 +18,7 @@ mod handing_on;
 mod health_waits;
 mod leader_settings;
 mod serve_health;
+mod serve_pending;
 mod serve_term;
 mod stand;
 

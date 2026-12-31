@@ -43,3 +43,11 @@ java -cp "$CP:out" org.opensearch.indices.recovery.RecoveryRecordings > crates/s
 
 `cluster-health.txt` is `cluster:monitor/health` as a stock 3.10.0 cluster sent it from a node that was not the manager, and the manager's answers, recorded by `scripts/stock-rig/rig.py up --nodes 3 --record DIR` around five `GET _cluster/health` calls (each row's description names the call): the message after the frame's variable header, in hex. `crates/stock-wire/tests/cluster_health.rs` reads every row and writes it back to the same bytes.
 
+`pending-tasks.txt` is what 3.10.0 writes for `cluster:monitor/task`: the pending cluster tasks request (plain, and with a parent, a timeout and `local`) and its answer (empty, and two tasks, one executing and one with a non-ASCII source). Every row was read back and written again to the same bytes. `PendingTasksRecordings.java` writes it, with the same class path as above:
+
+```bash
+javac -proc:none -nowarn -cp "$CP" -d out crates/stock-wire/tests/fixtures/PendingTasksRecordings.java
+java -cp "$CP:out" org.opensearch.action.admin.cluster.tasks.PendingTasksRecordings > crates/stock-wire/tests/fixtures/pending-tasks.txt
+```
+
+`crates/stock-wire/tests/cluster_tasks.rs` reads every row and writes it back.

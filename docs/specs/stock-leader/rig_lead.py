@@ -176,6 +176,9 @@ def reads(port, leader):
         fail(f"_cluster/health from the leader: {health}")
     if sorted(health["indices"]["kept"]["shards"]) != ["0", "1"]:
         fail(f"_cluster/health shards of kept: {health['indices']['kept']}")
+    pending = read(port, "/_cluster/pending_tasks")
+    if not isinstance(pending.get("tasks"), list):
+        fail(f"_cluster/pending_tasks from the leader: {pending}")
     try:
         late = get(port, "/_cluster/health?wait_for_nodes=9&timeout=1s")
         fail(f"a wait for nine nodes did not time out: {late}")
@@ -190,7 +193,7 @@ def reads(port, leader):
         body = e.read().decode()
         if "does not serve [indices:admin/create] yet" not in body:
             fail(f"create refused without the name: {e.code} {body[:300]}")
-    print("   _cluster/state, _cat/shards, GET _mapping and _cluster/health answered; create refused by name")
+    print("   _cluster/state, _cat/shards, GET _mapping, _cluster/health and _cluster/pending_tasks answered; create refused by name")
 
 
 def main():

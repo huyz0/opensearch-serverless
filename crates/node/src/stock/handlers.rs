@@ -74,7 +74,7 @@ impl Handler for ToFollower {
 }
 
 /// The handlers of every action the follower answers, and on an eligible
-/// member of joins and shard reports, which its standing machine takes;
+/// member of joins, shard reports and the pending tasks list, which its standing machine takes;
 /// the bodies waiting for it bounded by `bound` bytes.
 pub(crate) fn handlers(events: &SyncSender<Event>, bound: usize, eligible: bool) -> Handlers {
     let to_follower = Arc::new(ToFollower {
@@ -88,6 +88,7 @@ pub(crate) fn handlers(events: &SyncSender<Event>, bound: usize, eligible: bool)
             oss_stock_coordination::actions::JOIN,
             oss_stock_wire::cluster_shard::actions::STARTED,
             oss_stock_wire::cluster_shard::actions::FAILURE,
+            oss_stock_wire::cluster_tasks::actions::PENDING,
         ]
     } else {
         &[]
