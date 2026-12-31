@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::sync::Arc;
 
 use oss_stock_cluster_state::ClusterState;
@@ -248,4 +249,37 @@ fn same_host_takes_only_true_or_false() {
         let answer = same_shard::SameShard.can_allocate_on(&unassigned, n4, &round);
         assert_eq!(answer.is_ok(), ok, "{value}");
     }
+}
+
+#[test]
+fn index_filters_are_read_once_a_round_but_afresh_for_metadata_not_the_rounds() {
+    let state = decided("no_settings");
+    let nodes = RoutingNodes::new(&state, &DelayClock::new(), 0).unwrap();
+    let round = RoutingAllocation::new(&nodes, &state, &Default::default(), 0);
+    let n1 = nodes.node("n1").unwrap();
+    let own = state.metadata.indices.get("i").unwrap().as_ref();
+    let ask = |index| {
+        filter::Filter
+            .can_allocate_index_on(index, n1, &round)
+            .unwrap()
+            .kind()
+    };
+    assert_eq!(ask(own), Kind::Yes);
+    let mut excluded = state.clone();
+    set_index(
+        &mut excluded,
+        "index.routing.allocation.exclude._name",
+        "n1",
+    );
+    let other = excluded.metadata.indices.get("i").unwrap().as_ref();
+    assert_eq!(ask(other), Kind::No);
+    assert_eq!(ask(own), Kind::Yes);
+    assert!(Rc::ptr_eq(
+        &round.index_filters(own),
+        &round.index_filters(own)
+    ));
+    assert!(!Rc::ptr_eq(
+        &round.index_filters(other),
+        &round.index_filters(other)
+    ));
 }
