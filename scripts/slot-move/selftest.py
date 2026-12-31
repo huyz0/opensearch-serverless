@@ -7,6 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import move  # noqa: E402
 import plan  # noqa: E402
+import record  # noqa: E402
 
 
 class FakeCluster:
@@ -165,6 +166,12 @@ def main():
     assert plan.kind_of("x", None) == "gone"
     assert plan.origin_ids("a=http://h:1,b=https://g") == {"a", "b"}
     assert plan.origin_ids("") == set()
+    # A record left behind by a stopped run follows the map to its end.
+    assert record.rest_of("moving", "flipped") == ["frozen", "flipped"]
+    assert record.rest_of("calling_off", "flipped") == ["flipped"]
+    assert record.rest_of("retiring", "flipped") == []
+    assert record.rest_of("frozen", "called_off") == ["calling_off", "called_off"]
+    assert record.rest_of("flipped", "called_off") == []
     racing_runs_leave_one_map_an_epoch()
     a_lost_step_is_asked_again_unless_the_span_went_back()
     print("selftest: ok")

@@ -355,7 +355,8 @@ class Move:
             if self.record is None:
                 if todo == "start":
                     record.check_not_back(self)
-                record.take(self, source)
+                if record.take(self, source)["step"] == "calling_off":
+                    raise plan.Refused("the move is being called off: run --abort again")
             if todo == "start":
                 self.write(plan.with_span(current, self.lo, self.hi, source, self.to), source)
                 continue

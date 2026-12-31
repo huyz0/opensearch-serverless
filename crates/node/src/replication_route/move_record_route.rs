@@ -6,11 +6,15 @@
 //! writes the registers.
 //!
 //! Cost: taking a move or stepping it is one GET of the open register and
-//! one conditional PUT (another GET and PUT a lost race); a step that ends
-//! the move adds one conditional create of the ended record. Reading is
-//! one GET (two for an ended move's id). Nothing runs between calls. An
-//! ended move's record is created before its entry leaves the open
-//! register, so a move never ends unrecorded.
+//! one conditional PUT when it changes anything (none when it does not;
+//! another GET and PUT a lost race); a step that ends the move writes it
+//! ended there first, then creates the ended record (one conditional
+//! create) and takes the entry out (one GET and one PUT more). Reading is
+//! one GET (two for an ended move's id). Nothing runs between calls. The
+//! ended record is made from the entry as the open register holds it, so
+//! any call that finds an ended entry left there (a call stopped between
+//! the steps) writes the same record and takes it out: a move never ends
+//! unrecorded, and a run that lost its swap writes nothing.
 
 use oss_blob::register::SwapOutcome;
 use oss_format::Placement;
@@ -127,16 +131,22 @@ impl ReplicationService {
         Ok(matches!(outcome, SwapOutcome::Applied(_)))
     }
 
-    /// Reads the open moves, changes them by `change`, and writes them,
-    /// asked again from a fresh read when another call moved them first.
+    /// Reads the open moves, changes them by `change`, and writes them
+    /// when anything changed, asked again from a fresh read when another
+    /// call moved them first. Ended moves found there get their records
+    /// and are taken out on the way.
     fn change_open<T>(
         &self,
         mut change: impl FnMut(&mut Vec<Entry>) -> Result<T, RestError>,
     ) -> Result<T, RestError> {
         for _ in 0..TRIES {
             let (mut open, generation) = self.read_open()?;
+            let before = open_json(&open);
+            for ended in move_record::take_ended(&mut open) {
+                self.write_ended(&ended)?;
+            }
             let done = change(&mut open)?;
-            if self.write_open(&open, generation)? {
+            if open_json(&open) == before || self.write_open(&open, generation)? {
                 return Ok(done);
             }
         }
@@ -175,8 +185,10 @@ impl ReplicationService {
         let (target, run) = (text(req, "target")?, text(req, "run")?);
         let mapped = self.mapped()?;
         let this = mapped.this();
-        if target == this {
-            return Err(RestError::illegal_argument("[target] is another cluster"));
+        if target == this || mapped.origin(&target).is_none() {
+            return Err(RestError::illegal_argument(
+                "[target] is another cluster with an origin",
+            ));
         }
         let named = Named {
             lo,
@@ -200,18 +212,17 @@ impl ReplicationService {
                 )));
             }
             // ALLOC: one entry a request.
-            Ok(open.get(i).cloned())
+            open.get(i).cloned().ok_or_else(|| store_failed("a taken move vanished"))
         })?;
-        let body = entry.map_or_else(|| "{}".to_owned(), |e| e.to_json());
-        resp.send(200, JSON, body.as_bytes())
+        resp.send(200, JSON, entry.to_json().as_bytes())
     }
 
     /// `POST /_serverless/slot_moves/_record/_step?id=&run=&step=`: the
     /// run moves its move to `step`. `frozen` waits until this node's map
     /// freezes the span to its target (or gave it to the target already),
-    /// `flipped` until it gives the target the span with a gained time,
-    /// `called_off` until it gives the source the span back (409, asked
-    /// again). An ended move leaves
+    /// `flipped` until it gives the target the span, `called_off` until it
+    /// gives the source the span back (409, asked again); `calling_off` is
+    /// refused once the target owns a slot of it. An ended move leaves
     /// the open register for its own record; a step asked again after its
     /// answer was lost is answered from that record.
     pub(super) fn step_move(
@@ -231,20 +242,22 @@ impl ReplicationService {
             };
             // A stale run is told so before the map is judged.
             if entry.run != run {
+                // ALLOC: error path; one run id.
                 return Err(refusal(&Refusal::Taken(entry.run.clone()), &id));
             }
             self.check_map(&mapped, entry, next)?;
-            let stepped = move_record::step(open, &id, &run, next, mapped.map().epoch(), now)
-                .map_err(|why| refusal(&why, &id))?;
-            // The ended record first: a move never leaves the open register
-            // without one.
-            if stepped.step.ends() {
-                self.write_ended(&stepped)?;
-            }
-            Ok(Some(stepped))
+            move_record::step(open, &id, &run, next, mapped.map().epoch(), now)
+                .map(Some)
+                .map_err(|why| refusal(&why, &id))
         })?;
         let entry = match moved {
-            Some(entry) => entry,
+            Some(entry) => {
+                if entry.step.ends() {
+                    // Its record, then out of the open moves.
+                    self.change_open(|_| Ok(()))?;
+                }
+                entry
+            }
             None => match self.read_ended(&id)? {
                 Some(ended) if ended.run == run && ended.step == next => ended,
                 _ => return Err(refusal(&Refusal::NotOpen, &id)),
@@ -263,9 +276,10 @@ impl ReplicationService {
                 (at.owner == source && at.target == Some(target) && at.frozen)
                     || (at.owner == target && at.target.is_none())
             }),
-            Step::Flipped => span_stands(mapped, entry.lo, entry.hi, |at| {
-                at.owner == target && at.target.is_none() && at.gained_ms.is_some()
-            }),
+            // The target owns the span, whatever came after the flip.
+            Step::Flipped => span_stands(mapped, entry.lo, entry.hi, |at| at.owner == target),
+            // A move is called off only while the source still owns it.
+            Step::CallingOff => span_stands(mapped, entry.lo, entry.hi, |at| at.owner == source),
             Step::CalledOff => span_stands(mapped, entry.lo, entry.hi, |at| {
                 at.owner == source && at.target.is_none()
             }),
@@ -281,14 +295,26 @@ impl ReplicationService {
         )))
     }
 
-    /// Writes an ended move's own record, once: one conditional create (a
-    /// record already there is the same move's, from an earlier try).
+    /// Writes an ended move's own record, once: one conditional create. A
+    /// record already there must be this one, written by an earlier call
+    /// from the same entry; any other answers 503.
     fn write_ended(&self, entry: &Entry) -> Result<(), RestError> {
         let body = entry.to_json();
-        self.store
+        let outcome = self
+            .store
             .create_register(&self.ended_key(&entry.id()), body.as_bytes())
             .map_err(store_failed)?;
-        Ok(())
+        if matches!(outcome, SwapOutcome::Applied(_)) {
+            return Ok(());
+        }
+        match self.read_ended(&entry.id())? {
+            Some(held) if held == *entry => Ok(()),
+            // ALLOC: error path; one message.
+            _ => Err(store_failed(format!(
+                "slot move [{}] has another ended record",
+                entry.id()
+            ))),
+        }
     }
 
     /// `GET /_serverless/slot_moves/_record[?id=]`: the open moves, or the

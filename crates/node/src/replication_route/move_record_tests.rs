@@ -17,7 +17,7 @@ fn a_span_opens_once_and_a_second_run_takes_it_over() {
         take(&mut open, &named(0, 99, "b", "r1"), 7, 100),
         Ok((0, true))
     );
-    assert_eq!(open[0].id(), "0-99-b-7");
+    assert_eq!(open[0].id(), "0-99-b-7-100");
     // The same span and target: taken over, the start kept.
     assert_eq!(
         take(&mut open, &named(0, 99, "b", "r2"), 9, 200),
@@ -26,7 +26,7 @@ fn a_span_opens_once_and_a_second_run_takes_it_over() {
     assert_eq!((open[0].run.as_str(), open[0].start_epoch), ("r2", 7));
     // The run it was taken from is refused at its next step.
     assert_eq!(
-        step(&mut open, "0-99-b-7", "r1", Step::Frozen, 9, 300),
+        step(&mut open, "0-99-b-7-100", "r1", Step::Frozen, 9, 300),
         Err(Refusal::Taken("r2".into()))
     );
     // Overlapping spans, or the same span to another target, are refused;
@@ -34,7 +34,7 @@ fn a_span_opens_once_and_a_second_run_takes_it_over() {
     for (lo, hi, target) in [(50, 150, "b"), (0, 99, "c"), (99, 99, "b")] {
         assert_eq!(
             take(&mut open, &named(lo, hi, target, "r3"), 9, 300),
-            Err(Refusal::Overlaps("0-99-b-7".into()))
+            Err(Refusal::Overlaps("0-99-b-7-100".into()))
         );
     }
     assert_eq!(
@@ -51,7 +51,7 @@ fn a_span_opens_once_and_a_second_run_takes_it_over() {
 fn steps_only_go_forward_and_an_ended_move_leaves_the_open_ones() {
     let mut open = Vec::new();
     take(&mut open, &named(0, 99, "b", "r"), 7, 100).unwrap();
-    let id = "0-99-b-7";
+    let id = "0-99-b-7-100";
     assert_eq!(
         step(&mut open, id, "r", Step::Flipped, 8, 150),
         Err(Refusal::Order(Step::Moving, Step::Flipped))
@@ -72,6 +72,12 @@ fn steps_only_go_forward_and_an_ended_move_leaves_the_open_ones() {
     }
     let ended = step(&mut open, id, "r", Step::Retired, 10, 400).unwrap();
     assert_eq!((ended.step, ended.ended_ms), (Step::Retired, Some(400)));
+    // Ended, it stays until its record is written; asked again, the same.
+    assert_eq!(
+        step(&mut open, id, "r", Step::Retired, 11, 500),
+        Ok(ended.clone())
+    );
+    assert_eq!(take_ended(&mut open), vec![ended]);
     assert!(open.is_empty());
     assert_eq!(
         step(&mut open, id, "r", Step::Retired, 10, 400),
@@ -83,17 +89,34 @@ fn steps_only_go_forward_and_an_ended_move_leaves_the_open_ones() {
 fn a_move_called_off_ends_and_frees_its_span() {
     let mut open = Vec::new();
     take(&mut open, &named(0, 99, "b", "r"), 7, 100).unwrap();
-    step(&mut open, "0-99-b-7", "r", Step::Frozen, 8, 150).unwrap();
-    step(&mut open, "0-99-b-7", "r", Step::CallingOff, 8, 200).unwrap();
+    step(&mut open, "0-99-b-7-100", "r", Step::Frozen, 8, 150).unwrap();
+    step(&mut open, "0-99-b-7-100", "r", Step::CallingOff, 8, 200).unwrap();
     assert_eq!(
-        step(&mut open, "0-99-b-7", "r", Step::Frozen, 8, 200),
+        step(&mut open, "0-99-b-7-100", "r", Step::Frozen, 8, 200),
         Err(Refusal::Order(Step::CallingOff, Step::Frozen))
     );
-    step(&mut open, "0-99-b-7", "r", Step::CalledOff, 8, 250).unwrap();
+    step(&mut open, "0-99-b-7-100", "r", Step::CalledOff, 8, 250).unwrap();
+    // An ended move left in the register holds no slot.
     assert_eq!(
         take(&mut open, &named(0, 99, "c", "s"), 9, 300),
-        Ok((0, true))
+        Ok((1, true))
     );
+    assert_eq!(take_ended(&mut open).len(), 1);
+    // Opened again at the same epoch, a move is another one.
+    take(&mut open, &named(200, 299, "b", "r"), 7, 100).unwrap();
+    let again = take(&mut open, &named(300, 399, "b", "r"), 7, 101)
+        .unwrap()
+        .0;
+    assert_ne!(open[again].id(), open[again - 1].id());
+}
+
+#[test]
+fn a_move_being_called_off_follows_a_flip_the_map_shows() {
+    let mut open = Vec::new();
+    take(&mut open, &named(0, 99, "b", "r"), 7, 100).unwrap();
+    step(&mut open, "0-99-b-7-100", "r", Step::CallingOff, 8, 150).unwrap();
+    let flipped = step(&mut open, "0-99-b-7-100", "r", Step::Flipped, 9, 200).unwrap();
+    assert_eq!(flipped.step, Step::Flipped);
 }
 
 #[test]

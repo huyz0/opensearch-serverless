@@ -2,8 +2,8 @@
 //! move from this cluster stands and which run drives it. The moves still
 //! open live in one register, `<base>slot-moves/open`, each entry moved by
 //! compare-and-swap; a move that ended is written once to
-//! `<base>slot-moves/<lo>-<hi>-<target>-<start epoch>` and leaves the open
-//! register. Reading every open move is one GET, with no LIST.
+//! `<base>slot-moves/<id>` and then leaves the open register. Reading every
+//! open move is one GET, with no LIST.
 //!
 //! A run takes a move by naming it; another run naming the same span and
 //! target takes it over (a resumed run, or one calling the move off), and
@@ -75,7 +75,10 @@ impl Step {
 
     /// Whether a move may go from `self` to `next`. A step asked again is
     /// allowed, so a run whose answer was lost asks it again; nothing goes
-    /// back, and a flipped move is never called off.
+    /// back, and a flipped move is never called off. A move being called
+    /// off may still be found flipped, when the map shows the flip (a run
+    /// flipped it and stopped before its record said so): the record
+    /// follows the map.
     fn may_go_to(self, next: Self) -> bool {
         self == next
             || matches!(
@@ -84,7 +87,7 @@ impl Step {
                     | (Self::Frozen, Self::Flipped | Self::CallingOff)
                     | (Self::Flipped, Self::Retiring | Self::Retired)
                     | (Self::Retiring, Self::Retired)
-                    | (Self::CallingOff, Self::CalledOff)
+                    | (Self::CallingOff, Self::CalledOff | Self::Flipped)
             )
     }
 }
@@ -113,12 +116,13 @@ pub(super) struct Entry {
 }
 
 impl Entry {
-    /// The move's id: its span, target and start epoch.
+    /// The move's id: its span, target, start epoch and start time, so a
+    /// move opened again at the same epoch after one ended is another.
     pub(super) fn id(&self) -> String {
         // ALLOC: one id a call, a few dozen bytes.
         format!(
-            "{}-{}-{}-{}",
-            self.lo, self.hi, self.target, self.start_epoch
+            "{}-{}-{}-{}-{}",
+            self.lo, self.hi, self.target, self.start_epoch, self.started_ms
         )
     }
 
@@ -303,7 +307,7 @@ pub(super) fn take(
 ) -> Result<(usize, bool), Refusal> {
     check_run(named.run)?;
     for (i, entry) in open.iter_mut().enumerate() {
-        if !entry.overlaps(named.lo, named.hi) {
+        if entry.step.ends() || !entry.overlaps(named.lo, named.hi) {
             continue;
         }
         if (entry.lo, entry.hi) != (named.lo, named.hi) || entry.target != named.target {
@@ -340,14 +344,15 @@ fn check_run(run: &str) -> Result<(), Refusal> {
 }
 
 /// Moves the open move `id`, driven by `run`, to `next`, stamped with this
-/// node's `epoch` and clock. The entry as moved; when `next` ends the move
-/// it is taken out of `open`, for the caller to write as the ended record.
+/// node's `epoch` and clock: the entry as moved. An ended move stays in
+/// `open` at its last step until [`take_ended`] takes it out, once its
+/// ended record is written.
 ///
 /// # Errors
 ///
 /// No such move, another run drives it, or the step does not follow.
 pub(super) fn step(
-    open: &mut Vec<Entry>,
+    open: &mut [Entry],
     id: &str,
     run: &str,
     next: Step,
@@ -377,10 +382,17 @@ pub(super) fn step(
         }
         entry.step = next;
     }
-    if next.ends() {
-        return Ok(open.remove(i));
-    }
     Ok(entry.clone())
+}
+
+/// Takes the ended moves out of `open`, for the caller to write each one's
+/// record before `open` is written without them.
+pub(super) fn take_ended(open: &mut Vec<Entry>) -> Vec<Entry> {
+    let (ended, kept) = std::mem::take(open)
+        .into_iter()
+        .partition(|e| e.step.ends());
+    *open = kept;
+    ended
 }
 
 #[cfg(test)]

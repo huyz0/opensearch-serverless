@@ -21,9 +21,13 @@ def retire(move, source):
         raise plan.Refused(f"--from [{source}] is another --cluster than --to")
     move.settle_once()
     # The move's record, when its source keeps one: retiring, then retired.
-    held = any(record.same_span(move, e) for e in record.open_moves(move, source))
-    if held and record.take(move, source)["step"] == "flipped":
-        record.mark(move, "retiring")
+    if any(record.same_span(move, e) for e in record.open_moves(move, source)):
+        # A record left before the flip by a stopped run follows the map.
+        step = record.take(move, source)["step"]
+        for later in record.rest_of(step, "flipped"):
+            record.mark(move, later)
+        if step != "retiring":
+            record.mark(move, "retiring")
     src = move.clusters[source]
     left = []
     for name, kind in move.names(source, current.epoch):

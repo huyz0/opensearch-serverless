@@ -16,8 +16,9 @@ import plan
 from common import q, say
 
 RECORD = "/_serverless/slot_moves/_record"
-# Steps a move goes through before its flip.
-BEFORE_FLIP = ("moving", "frozen")
+# Steps of a move past its flip and not yet retired: its sealed copies
+# are still on its source.
+PAST_FLIP = ("flipped", "retiring")
 
 
 def new_run():
@@ -79,11 +80,12 @@ def mark(move, step):
 
 def rest_of(entry_step, last):
     """The steps a record at `entry_step` still goes through to `last`,
-    "flipped" or "called_off"."""
-    path = ["moving", "frozen", "flipped"] if last == "flipped" else ["calling_off", "called_off"]
-    if entry_step in path:
-        return path[path.index(entry_step) + 1:]
-    return path
+    "flipped" or "called_off"; none for a record past it."""
+    if last == "flipped":
+        return {"moving": ["frozen", "flipped"], "frozen": ["flipped"],
+                "calling_off": ["flipped"]}.get(entry_step, [])
+    return {"moving": ["calling_off", "called_off"], "frozen": ["calling_off", "called_off"],
+            "calling_off": ["called_off"]}.get(entry_step, [])
 
 
 def finish(move, last):
@@ -105,7 +107,7 @@ def check_not_back(move):
     slot of the span away from it, flipped and not retired: its sealed
     copies would stop the follows."""
     for entry in open_moves(move, move.to):
-        if entry.get("step") in BEFORE_FLIP or entry.get("lo") > move.hi or entry.get("hi") < move.lo:
+        if entry.get("step") not in PAST_FLIP or entry.get("lo") > move.hi or entry.get("hi") < move.lo:
             continue
         raise plan.Refused(f"[{move.to}] still holds slot move [{entry['id']}] from it "
                            f"({entry['step']}): retire it (--retire --from {move.to}) "

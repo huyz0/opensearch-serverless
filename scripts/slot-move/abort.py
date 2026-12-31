@@ -13,7 +13,10 @@ def abort_once(move):
         where = plan.state(current, move.lo, move.hi)
         move.check_progress(plan.abort_progress(where))
         if plan.abort_step(where) == "done":
-            if move.record:
+            if where[1] == move.to:
+                # The move ended at its flip: its record follows the map.
+                record.finish(move, "flipped")
+            elif move.record:
                 record.mark(move, "called_off")
             else:
                 record.finish(move, "called_off")

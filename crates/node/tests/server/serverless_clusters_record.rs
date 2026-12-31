@@ -65,11 +65,10 @@ fn a_move_record_is_taken_stepped_with_the_map_and_kept_once_ended() {
     let (status, text) = take(&a, "lo=100&hi=199&target=b&run=r1");
     assert_eq!(status, 200, "{text}");
     let opened = json(&text);
-    assert_eq!(
-        (opened["id"].as_str(), opened["step"].as_str()),
-        (Some("100-199-b-1"), Some("moving"))
-    );
-    let id = "100-199-b-1";
+    let id = opened["id"].as_str().unwrap_or_default().to_owned();
+    let id = id.as_str();
+    assert!(id.starts_with("100-199-b-1-"), "{text}");
+    assert_eq!(opened["step"], "moving", "{text}");
     // An overlapping span, or the span to another target, is refused.
     for other in [
         "lo=150&hi=250&target=b&run=r2",
@@ -134,4 +133,60 @@ fn a_move_record_is_taken_stepped_with_the_map_and_kept_once_ended() {
     // Another run names no open move.
     let (status, text) = step(&a, id, "r9", "retired");
     assert_eq!(status, 404, "{text}");
+    // A move called off ends once the source owns the span again.
+    let (status, text) = take(&a, "lo=200&hi=299&target=b&run=r5");
+    assert_eq!(status, 200, "{text}");
+    let off = json(&text)["id"].as_str().unwrap_or_default().to_owned();
+    map(
+        &a,
+        "a",
+        &origins,
+        "5;_;0-99=b;100-199=b@1000;200-299=a>b;300-16383=a",
+    );
+    let (status, text) = step(&a, &off, "r5", "calling_off");
+    assert_eq!(status, 200, "{text}");
+    let (status, text) = step(&a, &off, "r5", "called_off");
+    assert_eq!(status, 409, "{text}");
+    map(&a, "a", &origins, "6;_;0-99=b;100-199=b@1000;200-16383=a");
+    let (status, text) = step(&a, &off, "r5", "called_off");
+    assert_eq!(status, 200, "{text}");
+    let (status, text) = send(&a, "GET", &format!("{RECORD}?id={off}"), None);
+    assert_eq!(
+        (status, json(&text)["step"].as_str()),
+        (200, Some("called_off")),
+        "{text}"
+    );
+    // A move the map flipped while its record lagged is not called off;
+    // its record follows the map to the flip.
+    let (status, text) = take(&a, "lo=300&hi=399&target=b&run=r6");
+    assert_eq!(status, 200, "{text}");
+    let late = json(&text)["id"].as_str().unwrap_or_default().to_owned();
+    map(
+        &a,
+        "a",
+        &origins,
+        "7;_;0-99=b;100-199=b@1000;200-299=a;300-399=a>b;400-16383=a",
+    );
+    map(
+        &a,
+        "a",
+        &origins,
+        "8;_;0-99=b;100-199=b@1000;200-299=a;300-399=a>b!;400-16383=a",
+    );
+    map(
+        &a,
+        "a",
+        &origins,
+        "9;_;0-99=b;100-199=b@1000;200-299=a;300-399=b@2000;400-16383=a",
+    );
+    let (status, text) = step(&a, &late, "r6", "calling_off");
+    assert_eq!(status, 409, "{text}");
+    assert!(text.contains("does not show"), "{text}");
+    for next in ["frozen", "flipped"] {
+        let (status, text) = step(&a, &late, "r6", next);
+        assert_eq!(status, 200, "{next}: {text}");
+    }
+    // A target with no origin is refused.
+    let (status, text) = take(&a, "lo=500&hi=599&target=zz&run=r7");
+    assert_eq!(status, 400, "{text}");
 }
