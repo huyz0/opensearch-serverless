@@ -156,6 +156,7 @@ impl Jobs {
             result: Err(CallFailure::TimedOut),
             lost: None,
             remote: None,
+            unsent: true,
         };
         let Ok(address) = socket(&to.address) else {
             return Some(Event::Answered {
@@ -163,6 +164,7 @@ impl Jobs {
                 result: Err(CallFailure::Disconnected),
                 lost: None,
                 remote: None,
+                unsent: false,
             });
         };
         let timeout = timeout.unwrap_or(if action == JOIN {
@@ -190,6 +192,7 @@ impl Jobs {
                         result: Ok(answer.message().to_vec()),
                         lost: None,
                         remote: None,
+                        unsent: false,
                     },
                     Err(error) => {
                         if let CallError::OtherVersion(version) = &error {
@@ -212,6 +215,7 @@ impl Jobs {
                             result: Err(failure),
                             lost: gone.then(|| Box::new(to)),
                             remote,
+                            unsent: false,
                         }
                     }
                 }

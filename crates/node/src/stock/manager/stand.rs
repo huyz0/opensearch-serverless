@@ -44,7 +44,7 @@ use super::files::DirFiles;
 use super::{Voter, accepted_of};
 use crate::profile::stock::applier::StateApplier;
 
-type Keeper = Caretaker<DiskPersistedState<DirFiles>, DefaultElectionStrategy>;
+pub(super) type Keeper = Caretaker<DiskPersistedState<DirFiles>, DefaultElectionStrategy>;
 
 /// The call ids the standing machine sends under: the follower's never
 /// reach this bit.
@@ -155,6 +155,8 @@ impl Stand {
         if follower.halted().is_some() {
             self.keeper = None;
             self.lead = None;
+            // A Java joiner waits on its join with no time-out.
+            self.clear_calls();
             self.next_election = None;
             return;
         }
@@ -373,23 +375,23 @@ impl Stand {
         call: CallId,
         result: Result<&[u8], CallFailure>,
     ) {
-        self.answered_from(follower, now, call, (result, None));
+        self.answered_from(follower, now, call, (result, None, false));
     }
 
     /// As [`Stand::answered`], with the node's failure as it answered it,
-    /// when it did.
+    /// when it did, and whether the call never left for want of room.
     pub(crate) fn answered_from(
         &mut self,
         follower: &mut Follower<StateApplier>,
         now: Millis,
         call: CallId,
-        (result, remote): (Result<&[u8], CallFailure>, Option<&RemoteException>),
+        (result, remote, unsent): (Result<&[u8], CallFailure>, Option<&RemoteException>, bool),
     ) {
         let Some(purpose) = self.calls.remove(&call.0) else {
             return;
         };
         if let Purpose::Lead(lead_call) = purpose {
-            self.lead_answered(follower, now, lead_call, (result, remote));
+            self.lead_answered(follower, now, lead_call, (result, remote, unsent));
             return;
         }
         let (Some(keeper), Ok(body)) = (self.keeper.as_mut(), result) else {

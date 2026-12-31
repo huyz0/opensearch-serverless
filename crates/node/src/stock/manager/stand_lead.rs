@@ -40,7 +40,7 @@ use oss_stock_leader::{
     Bodies, CheckAnswer, CheckId, Leader, LeaderSettings, Limits, Priority, SendFailure,
     ValidationBody,
 };
-use oss_stock_manager::{DefaultElectionStrategy, DiskPersistedState, PersistedState};
+use oss_stock_manager::{DefaultElectionStrategy, DiskPersistedState};
 use oss_stock_wire::cluster_shard::actions::{FAILURE, STARTED};
 use oss_stock_wire::cluster_shard::{FailedShardEntry, StartedShardEntry};
 use oss_stock_wire::shard::ShardId;
@@ -49,7 +49,7 @@ use oss_transport::node::DiscoveryNode;
 
 use super::super::allocation::{Allocation, Bounds, Shared, Sources, answer_of};
 use super::super::files::DirFiles;
-use super::super::{Voter, accepted_of, leader_settings};
+use super::super::leader_settings;
 use super::effects::new_uuid_source;
 use super::{Out, Stand, stale, unreadable};
 use crate::profile::stock::STATE_LIMIT;
@@ -60,7 +60,7 @@ mod effects;
 #[path = "stand_lead_parts.rs"]
 mod parts;
 pub(super) use parts::is_shard_report;
-use parts::{Held, UuidIds, failure_text, read_entry, send_failure, wall_ms};
+use parts::{Held, UuidIds, failure_text, give_back, read_entry, send_failure, wall_ms};
 
 type Led = Leader<DiskPersistedState<DirFiles>, DefaultElectionStrategy, Asker>;
 
@@ -81,6 +81,9 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 /// The most states the leader holds room for at once: the one applied
 /// and the one being published, with one to spare.
 const HELD_STATES: usize = 3;
+/// How long a call the node had no room to send waits before it is sent
+/// again: a full job pool frees as calls end.
+const UNSENT_RETRY_MS: Millis = 1_000;
 /// The reason of a reroute a gateway answer asks for.
 const FETCH_REROUTE: &str = "async_shard_batch_fetch";
 /// The reason of the reroute of delayed copies.
@@ -108,8 +111,16 @@ pub(crate) enum LeadCall {
         request: Box<JoinRequest>,
         call: Asker,
     },
-    Check(CheckId),
+    Check(Box<Check>),
     Fetch(Box<Fetch>),
+}
+
+/// A follower check, kept to be sent again when it never left.
+pub(crate) struct Check {
+    pub(super) id: CheckId,
+    pub(super) to: DiscoveryNode,
+    pub(super) term: i64,
+    pub(super) timeout_ms: u64,
 }
 
 /// One leadership.
@@ -124,6 +135,12 @@ pub(super) struct Lead {
     pub(super) delayed_at: Option<Millis>,
     /// A delayed reroute ran: time the next once the leader is idle.
     pub(super) recheck: bool,
+    /// When calls that never left are sent again; no fetch goes out
+    /// before then.
+    pub(super) retry_at: Option<Millis>,
+    /// Follower checks that never left, sent again at `retry_at`: one per
+    /// node at most, as each node has one check out.
+    unsent_checks: Vec<Check>,
 }
 
 impl Lead {
@@ -161,7 +178,7 @@ impl Stand {
 
     pub(super) fn lead_wake(&self) -> Option<Millis> {
         let lead = self.lead.as_ref()?;
-        [lead.leader.next_wake_ms(), lead.delayed_at]
+        [lead.leader.next_wake_ms(), lead.delayed_at, lead.retry_at]
             .into_iter()
             .flatten()
             .min()
@@ -170,10 +187,20 @@ impl Stand {
     /// Hands the caretaker's state to a full leader once it can: it leads
     /// a committed state with nothing of its own or the host's in flight.
     pub(super) fn take_lead(&mut self, follower: &mut Follower<StateApplier>, now: Millis) {
-        if self.publish_deadline.is_some() {
+        if self.publish_deadline.is_some()
+            || !matches!(
+                self.keeper.as_ref().map(super::Keeper::mode),
+                Some(super::Standing::Leader)
+            )
+        {
             return;
         }
         let Some(keeper) = self.keeper.take_if(|keeper| keeper.can_hand_over()) else {
+            // It leads its committed state with nothing out, yet cannot
+            // hand over: it saw a later term. The follower takes the term
+            // back and stands again above it, as the Java's leader does
+            // (`updateMaxTermSeen`).
+            self.hand_back(follower);
             return;
         };
         let handover = match keeper.hand_over() {
@@ -223,6 +250,8 @@ impl Stand {
                     settings,
                     delayed_at,
                     recheck: false,
+                    retry_at: None,
+                    unsent_checks: Vec::new(),
                 }));
                 self.lead_drain(follower, now);
             }
@@ -334,12 +363,24 @@ impl Stand {
         follower: &mut Follower<StateApplier>,
         now: Millis,
         call: LeadCall,
-        (result, remote): (Result<&[u8], CallFailure>, Option<&RemoteException>),
+        (result, remote, unsent): (Result<&[u8], CallFailure>, Option<&RemoteException>, bool),
     ) {
         let Some(lead) = self.lead.as_mut() else {
             return;
         };
         match call {
+            // A check or fetch the node had no room to send is no answer:
+            // it goes again a moment later, and counts toward nothing.
+            LeadCall::Check(check) if unsent => {
+                lead.unsent_checks.push(*check);
+                lead.retry_at
+                    .get_or_insert(now.saturating_add(UNSENT_RETRY_MS));
+            }
+            LeadCall::Fetch(fetch) if unsent => {
+                lead.allocation().unsent(*fetch);
+                lead.retry_at
+                    .get_or_insert(now.saturating_add(UNSENT_RETRY_MS));
+            }
             LeadCall::Publish { to, version } => {
                 match result.map_err(send_failure).and_then(|body| {
                     decode(body, "a publish answer", PublishWithJoinResponse::read)
@@ -364,7 +405,8 @@ impl Stand {
                     });
                 }
             }
-            LeadCall::Check(id) => {
+            LeadCall::Check(check) => {
+                let id = check.id;
                 let answer = match result {
                     Ok(_) => CheckAnswer::Ok,
                     Err(CallFailure::Disconnected) => CheckAnswer::Unreachable,
@@ -407,6 +449,15 @@ impl Stand {
             return;
         };
         lead.leader.wake(now);
+        if lead.retry_at.is_some_and(|at| at <= now) {
+            lead.retry_at = None;
+            for check in std::mem::take(&mut lead.unsent_checks) {
+                self.follower_check(check, now);
+            }
+        }
+        let Some(lead) = self.lead.as_mut() else {
+            return;
+        };
         if lead.delayed_at.is_some_and(|at| at <= now) {
             lead.delayed_at = None;
             lead.recheck = true;
@@ -427,20 +478,6 @@ impl Stand {
             oss_obs::info!("stock cluster-manager stepped down", term = term);
         }
     }
-}
-
-/// Gives the persisted state back to the follower, as the disk holds it.
-fn give_back(
-    follower: &mut Follower<StateApplier>,
-    persisted: DiskPersistedState<DirFiles>,
-    last_join: Option<oss_stock_coordination::wire::Join>,
-) {
-    let term = persisted.current_term();
-    let accepted = accepted_of(persisted.last_accepted());
-    follower
-        .applier_mut()
-        .give_voter(Voter::from_state(persisted));
-    follower.resume(term, accepted, last_join);
 }
 
 /// A fetch came back: a reroute when the answer asks for one.

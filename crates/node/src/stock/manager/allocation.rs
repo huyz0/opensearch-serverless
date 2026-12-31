@@ -84,6 +84,9 @@ pub(crate) struct Allocation {
     out: Vec<FetchKey>,
     cap: usize,
     reroute: bool,
+    /// Rounds run, for the tests.
+    #[cfg(test)]
+    runs: u64,
 }
 
 /// The delays of a round's state, until the leader applies that state.
@@ -153,6 +156,8 @@ impl Allocation {
             out: Vec::new(),
             cap: bounds.fetches.max(1),
             reroute: false,
+            #[cfg(test)]
+            runs: 0,
         }
     }
 
@@ -184,10 +189,26 @@ impl Allocation {
         self.gateway.answer(fetch, answer)
     }
 
+    /// A sent fetch never left: the host had no room to send it. It waits
+    /// again, first in line, with no answer and no reroute.
+    pub(crate) fn unsent(&mut self, fetch: Fetch) {
+        let key = FetchKey::of(&fetch);
+        if let Some(at) = self.out.iter().position(|k| *k == key) {
+            self.out.swap_remove(at);
+            self.waiting.push_front(fetch);
+        }
+    }
+
     /// Queues `fetch` as a round would.
     #[cfg(test)]
     pub(crate) fn queue_fetch(&mut self, fetch: Fetch) {
         self.waiting.push_back(fetch);
+    }
+
+    /// The rounds run so far.
+    #[cfg(test)]
+    pub(crate) fn runs(&self) -> u64 {
+        self.runs
     }
 
     /// Whether a round since the last call asked for another reroute
@@ -255,6 +276,10 @@ impl Allocation {
         now_ms: u64,
         run: impl FnOnce(&AllocationService, &mut Host<'_>) -> Result<Outcome, AllocationError>,
     ) -> Result<Outcome, TaskFailure> {
+        #[cfg(test)]
+        {
+            self.runs = self.runs.saturating_add(1);
+        }
         let clock = Clock {
             nanos: nanos(now_ms),
             millis: (self.wall_ms)(),

@@ -8,8 +8,8 @@ use oss_stock_coordination::actions::{
     VALIDATE_COMPRESSED_JOIN,
 };
 use oss_stock_coordination::wire::{
-    LeaderCheckRequest, MAX_MESSAGE_BYTES, PublishResponse, PublishWithJoinResponse, Rejection,
-    StartJoinRequest, encode,
+    LeaderCheckRequest, MAX_MESSAGE_BYTES, PreVoteRequest, PublishResponse,
+    PublishWithJoinResponse, Rejection, StartJoinRequest, encode,
 };
 use oss_stock_coordination::{CallFailure, CallId, RequestId};
 use oss_stock_wire::cluster_shard::actions::{FAILURE, STARTED};
@@ -20,6 +20,7 @@ use oss_transport::node::{DiscoveryNode, NodeRole};
 use oss_transport::stream::{Output, TaskId};
 
 use super::super::super::Unserved;
+use super::super::super::announce;
 use super::admit::{reply, stayed};
 use super::{Out, Rig, TERM, VERSION, java, join_body, pre_vote, sent};
 
@@ -30,6 +31,18 @@ pub(super) fn data(id: &str, port: i32) -> DiscoveryNode {
     let mut node = java(id, port);
     node.roles = vec![NodeRole::data()];
     node
+}
+
+pub(super) fn pre_vote_request(term: i64) -> Vec<u8> {
+    encode(MAX_MESSAGE_BYTES, |o| {
+        PreVoteRequest {
+            parent: TaskId::EMPTY,
+            source: java("j7", 19307),
+            current_term: term,
+        }
+        .write(o)
+    })
+    .unwrap()
 }
 
 fn accepted(version: i64) -> Vec<u8> {
@@ -144,9 +157,9 @@ fn a_lone_voter_hands_over_to_a_full_leader_that_does_not_hand_on() {
         None,
         "nothing due: no follower, no delay"
     );
-    assert!(rig.ask(2, REQUEST_PRE_VOTE, &pre_vote(TERM)));
+    assert!(rig.ask(2, REQUEST_PRE_VOTE, &pre_vote_request(LED)));
     assert!(
-        matches!(reply(&rig.outs(), 2), Some(Err(_))),
+        matches!(reply(&rig.outs(), 2), Some(Err(r)) if !r.message.starts_with("failed to read")),
         "a leader refuses every other pre-voter"
     );
     let own = encode(MAX_MESSAGE_BYTES, |o| {
@@ -411,3 +424,49 @@ fn each_check_answer_goes_back_to_the_leader() {
 
 #[path = "stand_lead_fetch_tests.rs"]
 mod fetch;
+
+#[test]
+fn a_join_of_a_later_term_steps_the_leader_down_for_the_follower_to_answer() {
+    let mut rig = stayed("lead-later-join");
+    let local = rig.follower.local().clone();
+    assert!(!rig.ask(1, JOIN, &join_body(&java("j3", 19303), &local, LED + 3)));
+    assert!(!rig.stand.holds(), "the follower holds the term again");
+    assert!(rig.follower.applier().votes());
+}
+
+/// A caretaker that won with a caretaker peer's vote, which is no one to
+/// hand the role to; `later` sees a later term before its state commits.
+fn won_with_a_caretaker(tag: &str, later: bool) -> Rig {
+    let mut rig = Rig::new(tag);
+    rig.fire();
+    let pre_votes = sent(&rig.outs(), REQUEST_PRE_VOTE);
+    rig.answer(pre_votes[0], pre_vote(TERM));
+    rig.outs();
+    let local = rig.follower.local().clone();
+    let mut r1 = rig.j1.clone();
+    announce(&mut r1);
+    assert!(rig.ask(1, JOIN, &join_body(&r1, &local, LED)));
+    let publishes = sent(&rig.outs(), PUBLISH_STATE);
+    assert_eq!(publishes.len(), 1);
+    if later {
+        assert!(rig.ask(2, REQUEST_PRE_VOTE, &pre_vote_request(LED + 2)));
+        rig.outs();
+    }
+    rig.answer(publishes[0], accepted(VERSION + 1));
+    rig.outs();
+    rig
+}
+
+#[test]
+fn a_caretaker_with_no_one_to_hand_to_leads_unless_it_saw_a_later_term() {
+    let rig = won_with_a_caretaker("lead-caretaker-peer", false);
+    assert!(rig.stand.leads(), "a full leader goes on");
+    let mut rig = won_with_a_caretaker("lead-later-term", true);
+    assert!(
+        !rig.stand.holds(),
+        "the follower takes the term back to stand above it"
+    );
+    assert!(rig.follower.applier().votes());
+    rig.stand.tick(&mut rig.follower, rig.now);
+    assert!(rig.stand.next_wake().is_some(), "and stands again");
+}

@@ -172,7 +172,15 @@ impl Stand {
                 to,
                 term,
                 timeout_ms,
-            } => self.follower_check(id, *to, term, timeout_ms, now),
+            } => self.follower_check(
+                super::Check {
+                    id,
+                    to: *to,
+                    term,
+                    timeout_ms,
+                },
+                now,
+            ),
             Effect::TaskFailed { source, failure } => {
                 let failure = format!("{failure:?}");
                 oss_obs::error!(
@@ -256,35 +264,30 @@ impl Stand {
         }
     }
 
-    fn follower_check(
-        &mut self,
-        id: oss_stock_leader::CheckId,
-        to: oss_transport::node::DiscoveryNode,
-        term: i64,
-        timeout_ms: u64,
-        now: Millis,
-    ) {
+    pub(in super::super) fn follower_check(&mut self, check: super::Check, now: Millis) {
         let request = FollowerCheckRequest {
             parent: TaskId::EMPTY,
-            term,
+            term: check.term,
             sender: self.local.clone(),
         };
         match encode(MAX_MESSAGE_BYTES, |o| request.write(o)) {
             Ok(body) => {
-                let call = self.call(Some(Purpose::Lead(LeadCall::Check(id))));
+                let (to, timeout) = (check.to.clone(), Duration::from_millis(check.timeout_ms));
+                // ALLOC: one check kept per node checked, until answered.
+                let call = self.call(Some(Purpose::Lead(LeadCall::Check(Box::new(check)))));
                 self.out.push_back(Out::Send {
                     call,
                     to: Box::new(to),
                     action: FOLLOWER_CHECK,
                     // ALLOC: one small message per check.
                     body: Arc::from(body),
-                    timeout: Some(Duration::from_millis(timeout_ms)),
+                    timeout: Some(timeout),
                 });
             }
             Err(_) => {
                 if let Some(lead) = self.lead.as_mut() {
                     lead.leader
-                        .follower_check_answered(id, CheckAnswer::Failed, now);
+                        .follower_check_answered(check.id, CheckAnswer::Failed, now);
                 }
             }
         }
@@ -297,6 +300,15 @@ impl Stand {
         let Some(lead) = self.lead.as_mut() else {
             return;
         };
+        if lead.retry_at.is_some() {
+            // The job pool was full a moment ago: the reroute a round asked
+            // for still runs, the fetches wait.
+            if lead.allocation().take_reroute() {
+                lead.leader
+                    .reroute(super::FETCH_REROUTE, oss_stock_leader::Priority::High, now);
+            }
+            return;
+        }
         let (fetches, reroute) = {
             let mut allocation = lead.allocation();
             let fetches = allocation.sendable();

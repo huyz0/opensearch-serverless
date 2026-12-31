@@ -49,6 +49,8 @@ pub(crate) enum Event {
         lost: Option<Box<DiscoveryNode>>,
         /// The node's failure as it answered it, when it did.
         remote: Option<Box<RemoteException>>,
+        /// The call never left: no room to send it.
+        unsent: bool,
     },
     /// A connect and its handshake succeeded.
     Connected {
@@ -269,6 +271,7 @@ impl Run {
                 result,
                 lost,
                 remote,
+                unsent,
             } => {
                 let body;
                 let result = match result {
@@ -280,7 +283,12 @@ impl Run {
                 };
                 match self.stand.as_mut() {
                     Some(stand) if super::manager::owns(call) => {
-                        stand.answered_from(follower, now, call, (result, remote.as_deref()));
+                        stand.answered_from(
+                            follower,
+                            now,
+                            call,
+                            (result, remote.as_deref(), unsent),
+                        );
                     }
                     _ => follower.answered(now, call, result),
                 }

@@ -13,6 +13,10 @@ use oss_transport::stream::Input;
 
 use super::super::{Out, unreadable};
 use super::HELD_STATES;
+use crate::profile::stock::applier::StateApplier;
+use crate::profile::stock::manager::{DirFiles, Voter, accepted_of};
+use oss_stock_coordination::Follower;
+use oss_stock_manager::{DiskPersistedState, PersistedState};
 
 /// The room a leader reserves for the states it publishes, counted in
 /// states: each is at most the state limit.
@@ -100,9 +104,9 @@ pub(in super::super) fn exception_of(
             (kind, message)
         }
     };
-    // A JDK exception carries no metadata.
+    // Only Java's `NoLongerPrimaryShardException` is set on its shard.
     let shard = shard
-        .filter(|_| matches!(kind, ExceptionKind::OpenSearch(_)))
+        .filter(|_| kind == ExceptionKind::OpenSearch(NO_LONGER_PRIMARY))
         .map(|shard| {
             Box::new(ExceptionShard {
                 // ALLOC: the shard's names, once per answer naming it.
@@ -161,6 +165,20 @@ pub(super) fn read_entry<T>(
     input.finish(what).map_err(|e| unreadable(&e))?;
     Ok(entry)
 }
+/// Gives the persisted state back to the follower, as the disk holds it.
+pub(super) fn give_back(
+    follower: &mut Follower<StateApplier>,
+    persisted: DiskPersistedState<DirFiles>,
+    last_join: Option<oss_stock_coordination::wire::Join>,
+) {
+    let term = persisted.current_term();
+    let accepted = accepted_of(persisted.last_accepted());
+    follower
+        .applier_mut()
+        .give_voter(Voter::from_state(persisted));
+    follower.resume(term, accepted, last_join);
+}
+
 #[cfg(test)]
 mod tests {
     use oss_stock_wire::shard::Index;
