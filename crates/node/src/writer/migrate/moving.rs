@@ -69,7 +69,9 @@ impl super::super::WriterRole {
     /// Seals shard `shard` of `index` for a move, or lifts its seal
     /// (`sealed` false), holding the shard here (taken if it is not:
     /// a take replays and publishes what a dead holder logged). A shard
-    /// already so asks nothing. To seal, every write acknowledged is
+    /// already sealed asks nothing; a lift always asks the head (or the
+    /// member's entry), and clears a member's entry first when the member
+    /// opens nowhere. To seal, every write acknowledged is
     /// published, only if any is not; the head is then marked under the
     /// shard's lock, with no group in flight, and the shard takes no write
     /// after. A head swap whose outcome is not known lets the shard go, so
@@ -78,8 +80,8 @@ impl super::super::WriterRole {
     /// # Errors
     ///
     /// The shard not opening here, a split of it under way, a publish
-    /// failing, the head no longer this process's, a bucket's member
-    /// (sealed in its bucket's entry, not here), or writes landing through
+    /// failing, the head (a member's bucket head) no longer this process's,
+    /// writes a bucket seal kept from landing, or writes landing through
     /// every try.
     pub(crate) fn seal_for_move(
         &self,
@@ -103,17 +105,48 @@ impl super::super::WriterRole {
             // ALLOC: error path; one message.
             return Err(format!("[{}][{shard}] is splitting", index.name).into());
         }
-        // A refusal names the live holder, for the caller to ask it.
-        let slot = self.slot_or_open(index, shard)?;
+        // A refusal names the live holder, for the caller to ask it. A
+        // member whose log holds writes its entry's seal keeps out opens
+        // nowhere: a lift clears the entry first, then opens it.
+        let slot = match self.slot_or_open(index, shard) {
+            Err(refused)
+                if !sealed
+                    && refused.holder.is_none()
+                    && opener
+                        .lift_entry((&index.name, &index.uuid, shard))
+                        .map_err(OpenRefused::from)? =>
+            {
+                self.slot_or_open(index, shard)?
+            }
+            opened => opened?,
+        };
         // ALLOC: one key a seal.
         let key = (index.uuid.clone(), shard);
+        // A lift waits for a publish in flight, which could mark the slot
+        // sealed after the lift cleared it. Where the gate is node-wide,
+        // publishes wait behind the lift's few head and manifest requests.
+        let _gate = (!sealed).then(|| publishing.gate(&key, &index.name));
         for _ in 0..SEAL_TRIES {
             let (mut held, quiet) = super::super::pipelined::quiet_slot(&slot);
             if held.released() || held.failed() {
                 // ALLOC: error path; one message.
                 return Err(format!("[{}][{shard}] was let go meanwhile", index.name).into());
             }
-            if held.sealed() == sealed {
+            // A lift asks the head (or the member's entry) whatever the slot
+            // says: a seal can land after the slot opened.
+            if sealed && held.sealed() {
+                // QUIESCED: `quiet_slot` above holds the shard's groups back.
+                if publishing.unpublished(&key, held.max_seq_no()) {
+                    // A bucket's seal landed after this process opened the
+                    // member and took writes: they cannot land while sealed.
+                    // ALLOC: error path; one message.
+                    return Err(format!(
+                        "[{}][{shard}] took writes the seal keeps from landing: lift the seal \
+                         and seal again",
+                        index.name
+                    )
+                    .into());
+                }
                 return Ok(());
             }
             // QUIESCED: `quiet_slot` above holds the shard's groups back.
@@ -129,8 +162,8 @@ impl super::super::WriterRole {
                     held.set_sealed(sealed);
                     Ok(())
                 }
-                Ok(oss_cluster::heads::Sealing::Bucketed) => Err(format!(
-                    "[{}][{shard}] is a bucket's member, whose seal is not built yet",
+                Ok(oss_cluster::heads::Sealing::Bucketed { .. }) => Err(format!(
+                    "[{}][{shard}] is a bucket's member and buckets are off here",
                     index.name
                 )
                 .into()),

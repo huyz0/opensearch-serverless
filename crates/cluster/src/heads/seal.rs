@@ -10,15 +10,20 @@ use super::store::ShardHeadStore;
 use crate::ClusterError;
 
 /// What a seal swap found.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Sealing {
     /// The head now says `sealed` as asked (it may have said so already).
     Done,
     /// The head does not name this process at the term for the incarnation,
     /// or it moved under the swap: nothing was written.
     NotOwned,
-    /// The shard is a bucket's member, whose seal is not in a head.
-    Bucketed,
+    /// The shard is a member of `bucket`, whose head names this process at
+    /// the term: its seal is kept in the member's entry of the bucket's
+    /// manifest, not in a head.
+    Bucketed {
+        /// The bucket's id.
+        bucket: String,
+    },
 }
 
 impl ShardHeadStore {
@@ -39,8 +44,18 @@ impl ShardHeadStore {
         index_uuid: &str,
         sealed: bool,
     ) -> Result<Sealing, ClusterError> {
-        if self.member_of(index, shard, Some(index_uuid))?.is_some() {
-            return Ok(Sealing::Bucketed);
+        if let Some(member) = self.member_of(index, shard, Some(index_uuid))? {
+            let holds = self
+                .read_member(&member, index, shard)?
+                .is_some_and(|head| head.term == term && head.owned_by(owner.0, owner.1));
+            return Ok(if holds {
+                Sealing::Bucketed {
+                    // ALLOC: one bucket id a member's seal.
+                    bucket: member.bucket_id().to_owned(),
+                }
+            } else {
+                Sealing::NotOwned
+            });
         }
         let key = shard_head_key(&self.base, index, shard);
         let Some((generation, current)) = self.read_raw(&key)? else {
@@ -63,5 +78,44 @@ impl ShardHeadStore {
                 SwapOutcome::Conflict(_) => Sealing::NotOwned,
             },
         )
+    }
+
+    /// The bucket shard `shard` of `index` (uuid `index_uuid`) is a member
+    /// of, whoever holds it; none for a shard with its own head.
+    ///
+    /// # Errors
+    ///
+    /// The store failing, or a descriptor that does not parse.
+    pub fn bucket_of(
+        &self,
+        (index, shard): (&str, u32),
+        index_uuid: &str,
+    ) -> Result<Option<String>, ClusterError> {
+        Ok(self
+            .member_of(index, shard, Some(index_uuid))?
+            // ALLOC: one bucket id a lift.
+            .map(|member| member.bucket_id().to_owned()))
+    }
+
+    /// Whether the head of shard `shard` of `index` (its bucket's, for a
+    /// member) still names this process (`owner`) at `term` for incarnation
+    /// `index_uuid`: one GET. A member's seal asks it after the manifest
+    /// swap, so a take that read the manifest before the seal is seen.
+    ///
+    /// # Errors
+    ///
+    /// The store failing, or a head that does not parse.
+    pub fn holds(
+        &self,
+        (index, shard): (&str, u32),
+        owner: (&str, &str),
+        term: i64,
+        index_uuid: &str,
+    ) -> Result<bool, ClusterError> {
+        Ok(self.read(index, shard)?.is_some_and(|head| {
+            head.term == term
+                && head.owned_by(owner.0, owner.1)
+                && head.index_uuid.as_deref() == Some(index_uuid)
+        }))
     }
 }
