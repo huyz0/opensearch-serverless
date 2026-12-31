@@ -301,3 +301,140 @@ fn a_refresh_the_provider_runs_stamps_the_shared_clock() {
     assert_eq!(view.asked.lock().expect("lock").len(), 1);
     assert!(shared.since().is_some());
 }
+
+/// A provider whose start lists `ids`.
+struct Starts(Vec<&'static str>);
+
+impl MembershipProvider for Starts {
+    fn period(&self) -> Option<Duration> {
+        Some(Duration::from_secs(2))
+    }
+    fn start(&self, _: &Candidate) -> Result<Candidates, ProviderError> {
+        Ok(listing(&self.0))
+    }
+    fn poll(&self, _: Token) -> Result<Option<Candidates>, ProviderError> {
+        Ok(None)
+    }
+    fn stop(&self, _: &Candidate) {}
+}
+
+#[test]
+fn a_provider_that_starts_with_a_listing_refreshes_naming_it_at_once() {
+    let view = Arc::new(View::default());
+    let mut looping = ProviderLoop::new(
+        Arc::new(Starts(vec!["b", "c"])) as Arc<dyn MembershipProvider>,
+        Arc::clone(&view) as Arc<dyn Target>,
+        me(),
+        512,
+        reads(),
+    )
+    .expect("a loop");
+    looping.step(0);
+    let asked = view.asked.lock().expect("lock").clone();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    let mut named = asked[0].clone();
+    named.sort();
+    assert_eq!(named, ["b", "c"]);
+}
+
+/// A lease view over an empty in-process store.
+fn lease_view() -> Membership {
+    let store: Arc<dyn oss_blob::BlobStore> = Arc::new(oss_blob::Emulator::new(1 << 20, 1));
+    let config = oss_cluster::lease::LeaseConfig {
+        ttl_millis: 60_000,
+        max_members: 8,
+        conditional_deletes: false,
+    };
+    Membership::new(
+        store,
+        "d/",
+        Arc::new(oss_cluster::lease::SystemClock),
+        config,
+    )
+    .expect("made")
+}
+
+#[test]
+fn the_lease_view_refreshes_and_names_its_live_nodes() {
+    let membership = lease_view();
+    let live = Target::refresh(&membership, &["b".to_owned()]).expect("a refresh");
+    assert!(live.is_empty(), "no leases yet: {live:?}");
+}
+
+/// A config of a node on `provider`, with `more` keys.
+fn config_with(provider: &str, more: &[(&str, &str)]) -> NodeConfig {
+    let lookup = |k: &str| match k {
+        "OSS_NODE_ID" => Some("n1".to_owned()),
+        "OSS_STORE" => Some("fs".to_owned()),
+        "OSS_FS_ROOT" => Some("/data".to_owned()),
+        "OSS_MEMBERSHIP_PROVIDER" => Some(provider.to_owned()),
+        _ => more
+            .iter()
+            .find(|(key, _)| *key == k)
+            .map(|(_, v)| (*v).to_owned()),
+    };
+    NodeConfig::from_lookup(lookup).expect("valid")
+}
+
+#[test]
+fn a_provider_name_the_seam_does_not_know_is_a_boot_error() {
+    let mut config = config_with("s3-lease", &[]);
+    config.membership.provider = "nowhere".to_owned();
+    let err = build(&config, &crate::lifecycle_bus::Bus::default())
+        .err()
+        .expect("refused");
+    assert!(matches!(err, BootError::Cluster(_)), "{err}");
+}
+
+#[test]
+fn the_lease_provider_starts_no_thread() {
+    let config = config_with("s3-lease", &[]);
+    let membership = Arc::new(lease_view());
+    let bus = crate::lifecycle_bus::Bus::default();
+    let started = start(&membership, &config, "127.0.0.1:9300", &bus, &reads()).expect("starts");
+    assert!(started.is_none());
+}
+
+#[cfg(feature = "kubernetes")]
+mod kubernetes {
+    use super::*;
+
+    const SERVICE: (&str, &str) = ("OSS_MEMBERSHIP_K8S_SERVICE", "oss");
+
+    #[test]
+    fn missing_kubernetes_settings_are_a_boot_error() {
+        let mut config = config_with("kubernetes", &[SERVICE]);
+        config.membership.kubernetes = None;
+        let err = build(&config, &crate::lifecycle_bus::Bus::default())
+            .err()
+            .expect("refused");
+        assert!(err.to_string().contains("kubernetes settings"), "{err}");
+    }
+
+    #[test]
+    fn no_namespace_outside_a_pod_is_a_boot_error() {
+        let config = config_with("kubernetes", &[SERVICE]);
+        let err = build(&config, &crate::lifecycle_bus::Bus::default())
+            .err()
+            .expect("refused");
+        assert!(err.to_string().contains("namespace"), "{err}");
+    }
+
+    #[test]
+    fn the_kubernetes_provider_starts_a_thread_that_stops_when_dropped() {
+        let config = config_with(
+            "kubernetes",
+            &[
+                SERVICE,
+                ("OSS_MEMBERSHIP_K8S_NAMESPACE", "ns"),
+                ("OSS_MEMBERSHIP_K8S_API", "http://127.0.0.1:9"),
+            ],
+        );
+        let membership = Arc::new(lease_view());
+        let bus = crate::lifecycle_bus::Bus::default();
+        let started = start(&membership, &config, "127.0.0.1:9300", &bus, &reads())
+            .expect("starts")
+            .expect("a thread");
+        drop(started);
+    }
+}
