@@ -79,6 +79,15 @@ fn not_resumable(index: &str, state: State) -> RestError {
     ))
 }
 
+/// Why a follow paused because its leader was replaced cannot be resumed:
+/// its files are another index's, so it is stopped and started again.
+fn replaced(index: &str) -> RestError {
+    // ALLOC: error path; one message.
+    RestError::illegal_argument(format!(
+        "the leader index of [{index}] was replaced: stop the replication and start it again"
+    ))
+}
+
 /// Why a follow in `state` cannot be paused, as the stock plugin says it.
 fn not_pausable(index: &str, state: State) -> RestError {
     match state {
@@ -156,6 +165,9 @@ impl ReplicationService {
         else {
             return Err(not_following(&index));
         };
+        if record.state == State::Paused && record.reason_kind == Some(Why::LeaderReplaced) {
+            return Err(replaced(&index));
+        }
         if matches!(record.state, State::Paused | State::Syncing) {
             self.mark_paused(&record, false).map_err(unavailable)?;
         }
@@ -166,6 +178,9 @@ impl ReplicationService {
         }
         let resumed = self
             .move_asked(&index, |record| match record.state {
+                State::Paused if record.reason_kind == Some(Why::LeaderReplaced) => {
+                    Err((None, replaced(&index)))
+                }
                 State::Paused => Ok(record.moved(State::Syncing, None)),
                 state => Err((None, not_resumable(&index, state))),
             })
@@ -244,5 +259,6 @@ mod tests {
         assert!(text.contains("already running"), "{text}");
         let text = format!("{:?}", not_resumable("f", State::Stopped));
         assert!(text.contains("STOPPED"), "{text}");
+        assert_eq!(super::replaced("f").status(), 400);
     }
 }
