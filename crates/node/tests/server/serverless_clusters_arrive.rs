@@ -151,6 +151,104 @@ fn a_target_lands_a_sealed_index_and_serves_it_after_the_flip() {
     assert_eq!(json(&r)["count"], 1, "{}", r.text());
 }
 
+// AC-26, AC-34, AC-36
+#[test]
+fn a_move_called_off_drops_the_targets_copy_and_lifts_the_seal() {
+    let (dir_a, dir_b) = (TempDir::new("drop-a"), TempDir::new("drop-b"));
+    let roots = dir_a.path().display().to_string();
+    let a = boot(dir_a.path(), &[("OSS_NODE_ID", "na")]);
+    let b = boot(
+        dir_b.path(),
+        &[
+            ("OSS_NODE_ID", "nb"),
+            ("OSS_REPLICATION_REMOTE_ROOTS", roots.as_str()),
+        ],
+    );
+    let remote = format!(
+        r#"{{"persistent":{{"cluster.remote.src.store.type":"fs","cluster.remote.src.store.root":"{roots}"}}}}"#
+    );
+    let r = call(&b, "PUT", "/_cluster/settings", Some(&remote));
+    assert_eq!(r.status, 200, "{}", r.text());
+    let origins = format!("a=http://{},b=http://{}", a.addr(), b.addr());
+    maps([&a, &b], &origins, "1;_;0-16383=a");
+    let r = call(
+        &a,
+        "PUT",
+        "/tenant-42_x",
+        Some(r#"{"settings":{"number_of_shards":2}}"#),
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    write(&a, 0, 10);
+
+    let status = "/_serverless/slot_moves/_follow?index=tenant-42_x";
+    let drop = "/_serverless/slot_moves/_drop?index=tenant-42_x";
+    // Not moving here: nothing is dropped.
+    let r = post(&b, drop);
+    assert_eq!(r.status, 409, "{}", r.text());
+    maps([&a, &b], &origins, "2;_;0-5000=a>b;5001-16383=a");
+    // No follow made a copy yet: nothing of the move's to drop.
+    let r = post(&b, drop);
+    assert_eq!(r.status, 404, "{}", r.text());
+    // The source keeps a moving index: a delete would leave the target a
+    // copy of an index gone here.
+    let r = call(&a, "DELETE", "/tenant-42_x", None);
+    assert_eq!(r.status, 503, "{}", r.text());
+    // The listing keeps to the slots asked about: tenant-42 is slot 3554.
+    let names = "/_serverless/slot_moves/_names?target=b";
+    let r = call(&a, "GET", &format!("{names}&lo=3554&hi=3554"), None);
+    assert_eq!(
+        json(&r)["names"],
+        serde_json::json!(["tenant-42_x"]),
+        "{}",
+        r.text()
+    );
+    let r = call(&a, "GET", &format!("{names}&lo=0&hi=3553"), None);
+    assert_eq!(json(&r)["names"], serde_json::json!([]), "{}", r.text());
+    let r = call(&a, "GET", &format!("{names}&lo=9&hi=8"), None);
+    assert_eq!(r.status, 400, "{}", r.text());
+    let r = post(
+        &b,
+        "/_serverless/slot_moves/_follow?index=tenant-42_x&remote=src",
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    synced(dir_b.path());
+    // The target reads its own follow; `_status` would go to the source.
+    let r = call(&b, "GET", status, None);
+    assert_eq!(json(&r)["status"], "SYNCING", "{}", r.text());
+    maps([&a, &b], &origins, "3;_;0-5000=a>b!;5001-16383=a");
+    let r = post(&a, "/_serverless/slot_moves/_seal?index=tenant-42_x");
+    assert_eq!(r.status, 200, "{}", r.text());
+
+    // Called off: the copy goes, the seal is lifted, the slot goes back.
+    let r = post(&b, drop);
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(json(&r)["dropped"], true, "{}", r.text());
+    let r = post(&b, drop);
+    assert_eq!(json(&r)["dropped"], false, "{}", r.text());
+    let r = call(&b, "GET", status, None);
+    assert_eq!(
+        json(&r)["status"],
+        "REPLICATION NOT IN PROGRESS",
+        "{}",
+        r.text()
+    );
+    let r = post(
+        &a,
+        "/_serverless/slot_moves/_seal?index=tenant-42_x&lift=true",
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    maps([&a, &b], &origins, "4;_;0-5000=a>b;5001-16383=a");
+    maps([&a, &b], &origins, "5;_;0-16383=a");
+    write(&a, 10, 15);
+    for node in [&a, &b] {
+        let r = call(node, "GET", "/tenant-42_x/_count", None);
+        assert_eq!(json(&r)["count"], 15, "{}", r.text());
+    }
+    // The name was b's copy only on b: a's index is untouched, b holds none.
+    let r = call(&b, "GET", "/_cat/indices?format=json", None);
+    assert!(!r.text().contains("tenant-42_x"), "{}", r.text());
+}
+
 /// Waits until the target's follow ended its first copy, by its record.
 fn synced(root: &std::path::Path) {
     let record = root.join("replications").join("tenant-42_x");

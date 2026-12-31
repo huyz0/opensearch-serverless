@@ -288,6 +288,16 @@ pub trait CreateCheck: Send + Sync {
     /// The refusal, as [`crate::MetaError::Refused`] or any other.
     fn check(&self, name: &str) -> Result<(), crate::MetaError>;
 
+    /// Whether `name` may be deleted here; [`Self::check`] unless a rule
+    /// keeps deletes apart from other changes.
+    ///
+    /// # Errors
+    ///
+    /// The refusal, as [`Self::check`]'s.
+    fn check_delete(&self, name: &str) -> Result<(), crate::MetaError> {
+        self.check(name)
+    }
+
     /// Whether a change check may meet a sealed record: true while slots
     /// can move, when a change asks first about the names it changes
     /// later, at one read each.

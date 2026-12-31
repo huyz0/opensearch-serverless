@@ -14,6 +14,11 @@ use crate::MetaError;
 /// The error type a change of a sealed index answers, as a doc write does.
 pub const SLOT_SEALED: &str = "serverless_slot_sealed";
 
+/// How every refusal a slot move makes of a change ends its reason: a
+/// caller that retries on its own, such as an ISM step, waits for the move
+/// rather than counting a failure.
+pub const UNTIL_MOVED: &str = "retry once it moved";
+
 /// What a change knows of the descriptor it replaces: the generation it
 /// read and whether that record holds the slot seal.
 #[derive(Clone, Copy, Debug)]
@@ -69,6 +74,21 @@ impl DescriptorStore {
         }
     }
 
+    /// [`Self::check_held`] for a delete: the change check's delete rule.
+    ///
+    /// # Errors
+    ///
+    /// The check's refusal, or 503 [`SLOT_SEALED`].
+    pub fn check_delete_held(&self, name: &str, held: HeldAt) -> Result<(), MetaError> {
+        if held.sealed {
+            return self.check_held(name, held);
+        }
+        match &self.change_check {
+            Some(check) => check.check_delete(name),
+            None => Ok(()),
+        }
+    }
+
     /// Whether a change may meet a sealed record: the change check says
     /// slots can move.
     #[must_use]
@@ -102,9 +122,7 @@ impl DescriptorStore {
                 status: 503,
                 kind: SLOT_SEALED,
                 // ALLOC: error path; one message.
-                reason: format!(
-                    "[{name}] is sealed for a move to another cluster; retry once it moved"
-                ),
+                reason: format!("[{name}] is sealed for a move to another cluster; {UNTIL_MOVED}"),
             });
         }
         self.check_change(name)

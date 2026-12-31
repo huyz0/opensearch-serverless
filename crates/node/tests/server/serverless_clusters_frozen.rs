@@ -92,6 +92,13 @@ fn a_frozen_then_sealed_index_refuses_catalog_changes_until_lifted() {
         Some(r#"{"index":{"refresh_interval":"5s"}}"#),
     );
     assert_eq!(status, 200, "{text}");
+    // Deletes wait for the move's end, frozen or not.
+    for target in ["/tenant-42_x/_alias/tenant-42_all", "/tenant-42_x"] {
+        let (status, text) = send(&a, "DELETE", target, None);
+        assert_eq!(status, 503, "{text}");
+        assert!(text.contains("serverless_slot_frozen"), "{text}");
+    }
+    map(&a, "a", &origins, "5;_;0-16383=a");
     let (status, text) = send(&a, "DELETE", "/tenant-42_x/_alias/tenant-42_all", None);
     assert_eq!(status, 200, "{text}");
     let (status, text) = send(&a, "DELETE", "/tenant-42_x", None);
