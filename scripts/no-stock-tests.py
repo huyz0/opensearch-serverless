@@ -43,6 +43,11 @@ OFF = {"default", "stock"}
 WHOLE = ["virtual_idle", "bucket_cost", "bucket_takeover_cost", "commit_cost"]
 # The gates one test process runs at once.
 THREADS = 2
+# Gate modules that start three nodes or more: each runs alone, after the
+# others, so no other cluster shares the memory cap with it. The leader
+# poller's three nodes beside a two-node replication gate could not spawn
+# a server thread (EAGAIN) under the 3 GiB cap.
+ALONE = {"replication_leader_poller"}
 RUNNING = re.compile(r"^\s*Running (?:unittests )?(\S+)")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 RESULT = re.compile(r"^test (\S+) \.\.\. (ok|FAILED|ignored)")
@@ -243,9 +248,15 @@ def main():
     # at a time: four at once spent the 3 GiB cap on thread stacks and
     # buffers (two replication gates, five nodes between them, beside two
     # other clusters).
+    alone = sorted({f for _, mod, f in wanted if mod in ALONE})
+    together = sorted({f for _, mod, f in wanted if mod not in ALONE})
     cmds = [base + [a for t in named for a in ("--test", t)] + ["--", f"--test-threads={THREADS}"]
-            + sorted({f for _, _, f in wanted}),
-            base + [a for t in WHOLE for a in ("--test", t)]]
+            + together + [a for f in alone for a in ("--skip", f)]]
+    if alone:
+        targets_alone = sorted({t for t, mod, _ in wanted if mod in ALONE})
+        cmds.append(base + [a for t in targets_alone for a in ("--test", t)]
+                    + ["--", "--test-threads=1"] + alone)
+    cmds.append(base + [a for t in WHOLE for a in ("--test", t)])
     if "--plan" in sys.argv:
         for cmd in cmds:
             print(" ".join(cmd))

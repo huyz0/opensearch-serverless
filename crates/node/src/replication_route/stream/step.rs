@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use oss_meta::{CopyBuffers, FollowCopy, Followed, RestoreError, Seen};
+use oss_meta::{CopyBuffers, FollowCopy, Followed, NOT_A_MEMBER, RestoreError, Seen};
 
 use super::super::ReplicationService;
 use super::held::Came;
@@ -34,6 +34,13 @@ pub(super) struct Job {
 pub(super) enum Outcome {
     /// Schedule it again.
     Came(Came),
+    /// The leader shard has no commit: schedule it again as an idle step.
+    /// The first after the follow is taken on asks whether its leader is
+    /// still there.
+    NoCommit,
+    /// The leader is not a member of the bucket the follow reads, with
+    /// why: its descriptor says whether it moved, or the follow pauses.
+    NotAMember(String),
     /// Files are to copy: hand it to a copy, which may make the follower's
     /// first manifest only with `may_create`.
     Copy { may_create: bool },
@@ -96,6 +103,8 @@ pub(super) fn failed(e: RestoreError) -> Outcome {
         // a store miss too: the next step reads the newer commit.
         RestoreError::Blob(_) | RestoreError::Meta(_) => Outcome::Passing(kind::STORE),
         RestoreError::Cancelled => Outcome::Ended,
+        // ALLOC: error path; one message.
+        e @ RestoreError::Unsupported(NOT_A_MEMBER) => Outcome::NotAMember(e.to_string()),
         // ALLOC: error path; one message.
         e => Outcome::Failed(Why::StepFailed, e.to_string()),
     }
@@ -161,7 +170,8 @@ impl ReplicationService {
         // none, read only that; any other read the follower's manifest too.
         let reads = leader_read.saturating_add(follower_reads(&step, &job.seen, &seen));
         let outcome = match step {
-            Ok(Followed::NoCommit | Followed::Unchanged { .. }) => Outcome::Came(Came::Idle),
+            Ok(Followed::NoCommit) => Outcome::NoCommit,
+            Ok(Followed::Unchanged { .. }) => Outcome::Came(Came::Idle),
             Ok(Followed::Landed { .. }) => Outcome::Came(Came::Landed),
             Ok(Followed::NoFollower) => {
                 return (
@@ -303,6 +313,10 @@ mod tests {
             Outcome::Passing(kind::STORE)
         );
         assert_eq!(failed(RestoreError::Cancelled), Outcome::Ended);
+        assert!(matches!(
+            failed(RestoreError::Unsupported(oss_meta::NOT_A_MEMBER)),
+            Outcome::NotAMember(_)
+        ));
         assert!(matches!(
             failed(RestoreError::Unsupported("no")),
             Outcome::Failed(super::Why::StepFailed, _)
