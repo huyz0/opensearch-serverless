@@ -77,6 +77,9 @@ pub(crate) enum Out {
     },
     /// The state this node committed as the manager: apply it.
     Apply(Arc<ClusterState>),
+    /// A publish quorum accepted the state of this term and version: the
+    /// term check answers it, before the commits that follow go out.
+    Committed(Arc<super::TermVersion>),
 }
 
 enum Purpose {

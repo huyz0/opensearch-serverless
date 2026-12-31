@@ -132,6 +132,16 @@ pub(super) fn joined(rig: &mut Rig, joiner: &DiscoveryNode) -> Vec<Out> {
     let commits = sent(&outs, COMMIT_STATE);
     assert_eq!(commits.len(), 1, "{outs:?}");
     seen.extend(outs);
+    let committed = seen.iter().position(
+        |out| matches!(out, Out::Committed(c) if c.version == VERSION + 2 && c.term == LED),
+    );
+    let commit = seen
+        .iter()
+        .position(|out| matches!(out, Out::Send { action, .. } if *action == COMMIT_STATE));
+    assert!(
+        committed < commit && committed.is_some(),
+        "the term check first: {seen:?}"
+    );
     rig.answer(commits[0], Vec::new());
     let outs = rig.outs();
     assert!(matches!(reply(&outs, 1), Some(Ok(_))), "{outs:?}");
