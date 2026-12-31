@@ -14,12 +14,20 @@ pub(crate) type Calls = Arc<Mutex<Vec<String>>>;
 /// and fails the calls named in `fail`. Adapting also sets the routing
 /// and metadata versions to 999, which publishing patches when it sees
 /// them changed.
-struct Marking {
+pub(crate) struct Marking {
     calls: Calls,
     fail: &'static [&'static str],
 }
 
 impl Marking {
+    /// A marking allocator that fails nothing, recording into `calls`.
+    pub(crate) fn new(calls: &Calls) -> Self {
+        Self {
+            calls: std::sync::Arc::clone(calls),
+            fail: &[],
+        }
+    }
+
     fn round(
         &self,
         call: &str,

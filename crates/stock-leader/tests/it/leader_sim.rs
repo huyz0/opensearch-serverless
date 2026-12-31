@@ -223,7 +223,20 @@ pub(crate) fn handover(setup: &Setup) -> Handover<Store, DefaultElectionStrategy
     }
 }
 
+/// A leader whose first follower checks were taken and left unanswered.
 pub(crate) fn leader(setup: Setup) -> L {
+    let mut l = checked_leader(setup);
+    while let Some(effect) = l.poll() {
+        assert!(
+            matches!(effect, LeaderEffect::FollowerCheck { .. }),
+            "{effect:?}"
+        );
+    }
+    l
+}
+
+/// A leader as handed over, its first follower checks still to poll.
+pub(crate) fn checked_leader(setup: Setup) -> L {
     let handover = handover(&setup);
     let next = AtomicU64::new(1);
     let Ok(leader) = Leader::new(
@@ -231,6 +244,7 @@ pub(crate) fn leader(setup: Setup) -> L {
         rust(),
         Limits {
             queued_tasks: setup.limit,
+            lag_checks: 4,
         },
         LeaderSettings::default(),
         setup.budget,
