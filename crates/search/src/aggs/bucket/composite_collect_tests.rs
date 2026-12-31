@@ -413,3 +413,70 @@ fn a_sub_aggregation_is_reserved_with_the_keys() {
     let two = state(r#""m":{"max":{"field":"n"}},"s":{"sum":{"field":"n"}}"#);
     assert!(two > one, "{two} > {one}");
 }
+
+/// The shard of [`shard`] with `tag` stored without doc values, `k0` mapped
+/// `wildcard` and a keyword `e` no document holds.
+fn odd_shard(name: &str) -> crate::test_shard::TestShard {
+    let spec = oss_testkit::index::Spec::new(name, 40)
+        .segments_of(20)
+        .with_keywords(1)
+        .with_empty_keyword();
+    let mapping = oss_testkit::index::mapping(&spec)
+        .replace(
+            r#""tag":{"type":"keyword"}"#,
+            r#""tag":{"type":"keyword","doc_values":false}"#,
+        )
+        .replace(r#""k0":{"type":"keyword"}"#, r#""k0":{"type":"wildcard"}"#);
+    crate::test_shard::open_with(&spec, &mapping, &[])
+}
+
+// AC-5
+#[test]
+fn a_source_with_no_doc_values_or_a_wildcard_terms_is_refused() {
+    let shard = odd_shard("cp-odd");
+    // An unmapped field is no failure: the shard has no bucket for it.
+    let none = composite(
+        &shard,
+        r#"{"sources":[{"a":{"terms":{"field":"nowhere"}}}]}"#,
+    );
+    assert!(none.buckets.is_empty());
+    let cases = [
+        (
+            r#"{"sources":[{"a":{"terms":{"field":"tag"}}}]}"#,
+            "Can't load fielddata on [tag]",
+        ),
+        (
+            r#"{"sources":[{"a":{"terms":{"field":"k0"}}}]}"#,
+            "Field [k0] of type [wildcard] is not supported for aggregation [terms]",
+        ),
+        (
+            r#"{"sources":[{"a":{"histogram":{"field":"n","interval":5}}}],"after":{"a":"x"}}"#,
+            "For input string: \"x\"",
+        ),
+    ];
+    for (body, want) in cases {
+        let (status, reason) = refused(&shard, body);
+        assert_eq!(status, 400, "{body}");
+        assert!(reason.contains(want), "{body}: {reason}");
+    }
+}
+
+// AC-4
+#[test]
+fn a_missing_bucket_keys_the_documents_without_a_value_and_resumes_after_null() {
+    let shard = odd_shard("cp-missing");
+    for order in ["first", "last"] {
+        let src = format!(
+            r#""sources":[{{"e":{{"terms":{{"field":"e","missing_bucket":true,"missing_order":"{order}"}}}}}}]"#
+        );
+        let got = composite(&shard, &format!("{{{src}}}"));
+        assert_eq!(got.buckets.len(), 1, "{order}");
+        assert!(matches!(got.buckets[0].0[0], KeyPart::Missing), "{order}");
+        assert_eq!(got.buckets[0].1, 40, "{order}");
+        let after = composite(&shard, &format!(r#"{{{src},"after":{{"e":null}}}}"#));
+        assert!(
+            after.buckets.is_empty(),
+            "{order}: nothing past the missing bucket"
+        );
+    }
+}
