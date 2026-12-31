@@ -429,4 +429,10 @@ exclude_re = [
     # The precheck only spares queueing a reconfiguration that would change
     # nothing; that task runs at once and publishes nothing either way.
     "crates/stock-leader/src/leader/round.rs:.*replace \\|\\| with && in Leader<P, S, C>::schedule_reconfiguration",
+    # An empty slice, leaked or static, is the same empty slice.
+    "crates/stock-mapping/src/types/mod.rs:.*replace none -> &'static\\[&'static str\\] with Vec::leak",
+    # The key at the boundary is checked either as it is added or when its
+    # object closes, with the same message; only a later syntax error in that
+    # object could tell the two apart.
+    "crates/doc/src/mapping/json.rs:.*replace < with <= in Builder<'_>::value",
 ]
