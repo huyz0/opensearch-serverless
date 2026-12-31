@@ -125,6 +125,8 @@ mod tests {
             shards: 1,
             state: State::Bootstrapping,
             reason: None,
+            reason_kind: None,
+            epoch: 0,
             started_millis: 1,
             node: None,
             ephemeral: None,

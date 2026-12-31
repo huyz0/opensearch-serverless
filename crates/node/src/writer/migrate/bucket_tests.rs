@@ -4,7 +4,8 @@ use oss_blob::{BlobStore, Emulator, PriceClass, S3Op};
 
 use super::{
     DEFAULT_BUCKETS, Entry, Kind, MAX_PAGE_BYTES, MAX_PAGES, Page, State, bucket_of, count, fits,
-    mark_final, migrations, page_key, put, read_page, remove, replications, scan, write_page,
+    mark_final, mark_paused, migrations, page_key, put, read_page, remove, replications, scan,
+    scan_unended, write_page,
 };
 
 const BASE: &str = "base/";
@@ -355,4 +356,30 @@ fn each_registry_keeps_its_own_keys_and_the_migration_keys_are_unchanged() {
     let found = scan(&store, &replications("d/"), bucket_of("f", 4)).expect("scans");
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].kind, Kind::Replication);
+}
+
+#[test]
+fn a_paused_entry_is_kept_out_of_a_scan_of_active_runs_and_marked_back() {
+    let store = Emulator::new(1 << 20, 3);
+    let root = replications("d/");
+    let mut follow = entry("f");
+    follow.kind = Kind::Replication;
+    put(&store, &root, 4, &follow).expect("puts");
+    let b = bucket_of("f", 4);
+    // Another start's mark is not applied.
+    mark_paused(&store, &root, 4, ("f", follow.started_millis + 1), true).expect("marks");
+    assert_eq!(scan(&store, &root, b).expect("scans").len(), 1);
+    mark_paused(&store, &root, 4, ("f", follow.started_millis), true).expect("marks");
+    assert!(scan(&store, &root, b).expect("scans").is_empty());
+    let unended = scan_unended(&store, &root, b).expect("scans");
+    assert_eq!(unended.len(), 1);
+    assert_eq!(unended[0].state, State::Paused);
+    // A paused entry is not marked paused twice, and is marked active again.
+    mark_paused(&store, &root, 4, ("f", follow.started_millis), false).expect("marks");
+    assert_eq!(scan(&store, &root, b).expect("scans").len(), 1);
+    // A final entry is neither paused nor resumed, and no scan names it.
+    mark_final(&store, &root, 4, "f", follow.started_millis).expect("marks");
+    mark_paused(&store, &root, 4, ("f", follow.started_millis), true).expect("marks");
+    mark_paused(&store, &root, 4, ("f", follow.started_millis), false).expect("marks");
+    assert!(scan_unended(&store, &root, b).expect("scans").is_empty());
 }

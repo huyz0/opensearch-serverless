@@ -99,7 +99,7 @@ impl MigrationService {
                 entry.write_json(&mut out);
                 returned = returned.saturating_add(1);
                 match entry.state {
-                    State::Active => active = active.saturating_add(1),
+                    State::Active | State::Paused => active = active.saturating_add(1),
                     State::Final => ended = ended.saturating_add(1),
                 }
             }

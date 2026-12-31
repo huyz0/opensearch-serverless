@@ -31,7 +31,7 @@ pub(super) struct Shard {
     /// A copy of it runs: it is not polled meanwhile.
     pub(super) copying: bool,
     /// The kind of the failure that may pass its last step met.
-    pub(super) reason: Option<&'static str>,
+    pub(super) reason: Option<super::step::kind::Kind>,
     /// The due time of its one live queue entry, if it has one: a step
     /// that moves its due later leaves that entry to be put back at the
     /// new time when it comes up, so a shard has one live entry.
@@ -56,7 +56,7 @@ pub(super) struct Held {
 impl Held {
     /// The reason its record should hold: the kind of the first shard's
     /// failure that may pass, or none when every shard's last step passed.
-    pub(super) fn reason(&self) -> Option<&'static str> {
+    pub(super) fn reason(&self) -> Option<super::step::kind::Kind> {
         self.shards.iter().find_map(|s| s.reason)
     }
 }

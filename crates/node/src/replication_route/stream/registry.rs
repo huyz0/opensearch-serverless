@@ -17,8 +17,8 @@ use super::super::ReplicationService;
 use super::held::Table;
 use super::settle::{drop_same, same_follow};
 use super::{BUCKET_RETRY_MILLIS, Tuning};
-use crate::writer::migrate::bucket::{self, Kind};
-use crate::writer::migrate::follow::{self, Follow, State};
+use crate::writer::migrate::bucket::{self, Kind, State as EntryState};
+use crate::writer::migrate::follow::{self, Follow, State, Why};
 
 /// How long a registry entry may name no record before it is taken for a
 /// start that stopped between its two writes, and removed.
@@ -163,9 +163,13 @@ impl ReplicationService {
     }
 
     /// Reads every page of bucket `b` and holds its `syncing` follows,
-    /// dropping those held that it no longer names as active.
+    /// dropping those held that it no longer names as active. An entry
+    /// marked paused is skipped, its record not read; it still keeps the
+    /// bucket read at the backstop, so a resume whose nudge was lost is
+    /// held by the next read.
     pub(super) fn read_bucket(&self, b: u32, tuning: &Tuning) {
-        let entries = match bucket::scan(&*self.store, &bucket::replications(&self.base), b) {
+        let root = bucket::replications(&self.base);
+        let entries = match bucket::scan_unended(&*self.store, &root, b) {
             Ok(entries) => entries,
             Err(e) => {
                 oss_obs::warn!(
@@ -180,14 +184,15 @@ impl ReplicationService {
             }
         };
         // ALLOC: one entry a follow of the bucket, bounded by its pages.
+        let kept = entries.iter().any(|e| e.kind == Kind::Replication);
         let named: BTreeMap<&str, u64> = entries
             .iter()
-            .filter(|e| e.kind == Kind::Replication)
+            .filter(|e| e.kind == Kind::Replication && e.state == EntryState::Active)
             .map(|e| (e.id.as_str(), e.started_millis))
             .collect();
         let (gone, unheld) = {
             let mut inner = self.stream.lock();
-            inner.served.insert(b, !named.is_empty());
+            inner.served.insert(b, kept);
             let gone: Vec<String> = inner
                 .table
                 .of_bucket(b)
@@ -333,6 +338,14 @@ impl ReplicationService {
                 }
                 self.watch_first_copy(&record, b);
             }
+            // Paused: served by no node. An entry still active, as a pause
+            // cut short leaves it, is marked so no read reads it again.
+            Ok(Some((record, _))) if record.state == State::Paused => {
+                self.drop_named(follower);
+                if entry == Some(record.started_millis) {
+                    self.mark_paused(&record, true);
+                }
+            }
             Ok(Some((record, _))) => {
                 self.drop_named(follower);
                 if entry == Some(record.started_millis) {
@@ -404,7 +417,7 @@ impl ReplicationService {
             );
             if record.reason.as_deref() != Some(PAST_CAP) {
                 // ALLOC: one reason a follow refused.
-                let reason = Some(PAST_CAP.to_owned());
+                let reason = Some((Why::PastCap, PAST_CAP.to_owned()));
                 let _ = self.rewrite(&record, generation, State::Syncing, reason);
             }
         }

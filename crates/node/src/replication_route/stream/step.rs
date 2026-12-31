@@ -12,7 +12,7 @@ use oss_meta::{CopyBuffers, FollowCopy, Followed, RestoreError, Seen};
 use super::super::ReplicationService;
 use super::held::Came;
 use crate::doc_route::scratch::{Detached, Scratch};
-use crate::writer::migrate::follow::Follow;
+use crate::writer::migrate::follow::{Follow, Why};
 
 /// The bytes of each copy buffer.
 const COPY_BYTES: usize = 1 << 20;
@@ -39,19 +39,37 @@ pub(super) enum Outcome {
     Copy { may_create: bool },
     /// The follow was stopped or replaced: drop it.
     Ended,
-    /// The follow cannot go on: write it `failed` with why, and drop it.
-    Failed(String),
+    /// The follow cannot go on, for this kind of reason and why: drop it
+    /// and write it paused, or failed when its follower is gone.
+    Failed(Why, String),
     /// A failure that may pass, of this kind: back off as an idle step.
-    Passing(&'static str),
+    Passing(kind::Kind),
 }
 
 /// The kinds of failure that may pass, as a record's reason names them.
 pub(super) mod kind {
-    pub(crate) const STORE: &str = "retrying: the object store failed";
-    pub(crate) const CONFLICT: &str = "retrying: another step moved the follower first";
-    pub(crate) const RECORD: &str = "retrying: the follow's record could not be read";
-    pub(crate) const MEMORY: &str = "retrying: no memory for the copy's buffers";
-    pub(crate) const REMOTE: &str = "retrying: the leader's remote cannot be read";
+    use crate::writer::migrate::follow::Why;
+
+    /// A kind of passing failure: its code and its text.
+    pub(crate) type Kind = (Why, &'static str);
+
+    pub(crate) const STORE: Kind = (Why::RetryingStore, "retrying: the object store failed");
+    pub(crate) const CONFLICT: Kind = (
+        Why::RetryingConflict,
+        "retrying: another step moved the follower first",
+    );
+    pub(crate) const RECORD: Kind = (
+        Why::RetryingRecord,
+        "retrying: the follow's record could not be read",
+    );
+    pub(crate) const MEMORY: Kind = (
+        Why::RetryingMemory,
+        "retrying: no memory for the copy's buffers",
+    );
+    pub(crate) const REMOTE: Kind = (
+        Why::RetryingRemote,
+        "retrying: the leader's remote cannot be read",
+    );
 }
 
 /// Why a follow whose follower is gone fails.
@@ -79,7 +97,7 @@ pub(super) fn failed(e: RestoreError) -> Outcome {
         RestoreError::Blob(_) | RestoreError::Meta(_) => Outcome::Passing(kind::STORE),
         RestoreError::Cancelled => Outcome::Ended,
         // ALLOC: error path; one message.
-        e => Outcome::Failed(e.to_string()),
+        e => Outcome::Failed(Why::StepFailed, e.to_string()),
     }
 }
 
@@ -167,7 +185,7 @@ impl ReplicationService {
                 Outcome::Copy { may_create: true }
             }
             // ALLOC: error path; one message.
-            Ok(_) => Outcome::Failed(FOLLOWER_GONE.to_owned()),
+            Ok(_) => Outcome::Failed(Why::FollowerGone, FOLLOWER_GONE.to_owned()),
             Err(_) => Outcome::Passing(kind::STORE),
         }
     }
@@ -287,7 +305,7 @@ mod tests {
         assert_eq!(failed(RestoreError::Cancelled), Outcome::Ended);
         assert!(matches!(
             failed(RestoreError::Unsupported("no")),
-            Outcome::Failed(_)
+            Outcome::Failed(super::Why::StepFailed, _)
         ));
     }
 }

@@ -177,7 +177,7 @@ fn followers_of_one_leader_bucket_share_a_read_a_round() {
     wait_count(&node, "one-copy", 5);
     wait_count(&node, "three-copy", 5);
 
-    // A member the bucket no longer names fails its own follow only.
+    // A member the bucket no longer names pauses its own follow only.
     drop(leader);
     let key = oss_format::bucket_manifest_key("lead/", &shared).expect("key");
     let mut buf = vec![0u8; 1 << 20];
@@ -188,8 +188,11 @@ fn followers_of_one_leader_bucket_share_a_read_a_round() {
     let manifest = oss_format::BucketManifest::parse(&buf[..read.len]).expect("parses");
     let value = manifest.without_member(&three).encode().expect("encodes");
     oss_blob::BlobStore::swap_register(&*store, &key, read.generation, &value).expect("swaps");
-    let failed = wait_status(&node, "three-copy", "FAILED");
-    assert!(failed.to_string().contains("not a member"), "{failed}");
+    // A follow that cannot go on is paused, as stock's is, to be resumed.
+    let paused = wait_status(&node, "three-copy", "PAUSED");
+    let reason = paused["reason"].as_str().unwrap_or_default();
+    assert!(reason.starts_with("AutoPaused: "), "{paused}");
+    assert!(reason.contains("not a member"), "{paused}");
     for index in ["one", "two"] {
         assert_eq!(
             crate::replication_follow::status(&node, &format!("{index}-copy"))["status"],

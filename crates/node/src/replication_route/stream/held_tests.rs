@@ -14,6 +14,8 @@ fn follow(name: &str, shards: u32) -> Arc<Follow> {
         shards,
         state: State::Syncing,
         reason: None,
+        reason_kind: None,
+        epoch: 0,
         started_millis: 7,
         node: None,
         ephemeral: None,
@@ -152,7 +154,7 @@ fn a_mate_backing_off_a_failure_keeps_its_own_time() {
     t.hold(member("a", "s01-0"), 1, 3, 0);
     t.hold(member("b", "s01-0"), 1, 4, 0);
     if let Some(s) = t.get_mut("b").and_then(|h| h.shards.first_mut()) {
-        s.reason = Some("retrying: the object store failed");
+        s.reason = Some(super::super::step::kind::STORE);
         s.due = 100;
     }
     let mates = |t: &mut Table, now| t.bucket_mates("a", now).len();

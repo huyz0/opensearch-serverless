@@ -16,7 +16,7 @@ use oss_blob::BlobStore;
 use oss_blob::register::SwapOutcome;
 use oss_doc::mapping::json::{Json, parse, write_str};
 
-pub use super::bucket_read::{count, count_if_set, scan};
+pub use super::bucket_read::{count, count_if_set, mark_paused, scan, scan_unended};
 
 /// The bucket count of a cluster that has none recorded yet.
 pub const DEFAULT_BUCKETS: u32 = 1024;
@@ -75,6 +75,8 @@ pub enum State {
     Active,
     /// Its record reached a final phase.
     Final,
+    /// A follow paused: kept, and served by no node until resumed.
+    Paused,
 }
 
 impl State {
@@ -83,6 +85,7 @@ impl State {
         match self {
             Self::Active => "active",
             Self::Final => "final",
+            Self::Paused => "paused",
         }
     }
 
@@ -90,6 +93,7 @@ impl State {
         match name {
             "active" => Some(Self::Active),
             "final" => Some(Self::Final),
+            "paused" => Some(Self::Paused),
             _ => None,
         }
     }
@@ -455,7 +459,7 @@ pub fn remove(
 
 /// Walks run `id`'s bucket to its entry and writes `edit` of the page,
 /// when `edit` changed it. A run with no entry is left alone.
-fn change(
+pub(super) fn change(
     store: &dyn BlobStore,
     base: &str,
     count: u32,

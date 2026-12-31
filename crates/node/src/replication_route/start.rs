@@ -189,6 +189,8 @@ impl ReplicationService {
             shards: described.number_of_shards,
             state: State::Bootstrapping,
             reason: None,
+            reason_kind: None,
+            epoch: 0,
             started_millis,
             node: Some(self.node.clone()),
             ephemeral: Some(self.ephemeral.clone()),

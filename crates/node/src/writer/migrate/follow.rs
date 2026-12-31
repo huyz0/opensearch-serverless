@@ -22,6 +22,9 @@ pub enum State {
     Stopped,
     /// Stopped by a failure, named in the record's reason.
     Failed,
+    /// Paused by `_pause` or by a step that could not go on: the follower
+    /// keeps its block and nothing steps until `_resume`.
+    Paused,
 }
 
 impl State {
@@ -32,6 +35,7 @@ impl State {
             Self::Syncing => "syncing",
             Self::Stopped => "stopped",
             Self::Failed => "failed",
+            Self::Paused => "paused",
         }
     }
 
@@ -41,16 +45,84 @@ impl State {
             Self::Syncing,
             Self::Stopped,
             Self::Failed,
+            Self::Paused,
         ]
         .into_iter()
         .find(|s| s.name() == name)
     }
 
-    /// Whether the follow holds its follower's write block.
+    /// Whether the follow steps: copies and lands. A paused follow does
+    /// not, though it holds its follower's write block as a failed one
+    /// does until `_stop`.
     pub fn is_active(self) -> bool {
         matches!(self, Self::Bootstrapping | Self::Syncing)
     }
 }
+
+/// Why a follow is where it is: a stable code the record keeps beside
+/// its reason's text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// Retrying: the object store failed.
+    RetryingStore,
+    /// Retrying: another step moved the follower first.
+    RetryingConflict,
+    /// Retrying: the follow's record could not be read.
+    RetryingRecord,
+    /// Retrying: no memory for a copy's buffers.
+    RetryingMemory,
+    /// Retrying: the leader's remote cannot be read.
+    RetryingRemote,
+    /// Not served: its bucket's node is at its cap.
+    PastCap,
+    /// The first copy failed.
+    FirstCopyFailed,
+    /// A step could not go on: the follow was paused.
+    StepFailed,
+    /// The follower index was deleted or replaced.
+    FollowerGone,
+    /// Paused by `_pause`.
+    UserPaused,
+}
+
+impl Why {
+    const ALL: [Self; 10] = [
+        Self::RetryingStore,
+        Self::RetryingConflict,
+        Self::RetryingRecord,
+        Self::RetryingMemory,
+        Self::RetryingRemote,
+        Self::PastCap,
+        Self::FirstCopyFailed,
+        Self::StepFailed,
+        Self::FollowerGone,
+        Self::UserPaused,
+    ];
+
+    /// The code a record names it by.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::RetryingStore => "retrying_store",
+            Self::RetryingConflict => "retrying_conflict",
+            Self::RetryingRecord => "retrying_record",
+            Self::RetryingMemory => "retrying_memory",
+            Self::RetryingRemote => "retrying_remote",
+            Self::PastCap => "past_cap",
+            Self::FirstCopyFailed => "first_copy_failed",
+            Self::StepFailed => "step_failed",
+            Self::FollowerGone => "follower_gone",
+            Self::UserPaused => "user_paused",
+        }
+    }
+
+    /// The kind `code` names; none for a code a later build wrote.
+    fn of(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|w| w.code() == code)
+    }
+}
+
+/// A reason a record is written with: its kind and its text.
+pub type Reason = Option<(Why, String)>;
 
 /// One follow, as its record holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,8 +146,13 @@ pub struct Follow {
     pub shards: u32,
     /// Where the follow is.
     pub state: State,
-    /// Why it failed, or the last passing failure.
+    /// Why it failed or paused, or the last passing failure.
     pub reason: Option<String>,
+    /// The kind of `reason`, when a build that names kinds wrote it.
+    pub reason_kind: Option<Why>,
+    /// Raised by each pause and resume: a step lands only into the epoch
+    /// it was held at. 0 in a record an older build wrote.
+    pub epoch: u64,
     /// When `_start` was asked.
     pub started_millis: u64,
     /// The node copying the follow's first copy: its starter, or the
@@ -89,6 +166,22 @@ pub struct Follow {
 }
 
 impl Follow {
+    /// This record with `state` and `reason`, its kind beside it.
+    #[must_use]
+    pub fn moved(&self, state: State, reason: Reason) -> Self {
+        let (reason_kind, reason) = match reason {
+            Some((why, text)) => (Some(why), Some(text)),
+            None => (None, None),
+        };
+        Self {
+            state,
+            reason,
+            reason_kind,
+            // ALLOC: one record a write, as its record is.
+            ..self.clone()
+        }
+    }
+
     /// The record as JSON.
     pub fn to_json(&self) -> String {
         // ALLOC: one record's text, bounded by MAX_RECORD_BYTES.
@@ -117,6 +210,12 @@ impl Follow {
             out.push_str(",\"reason\":");
             write_str(&mut out, reason);
         }
+        if let Some(why) = self.reason_kind {
+            out.push_str(",\"reason_kind\":");
+            write_str(&mut out, why.code());
+        }
+        out.push_str(",\"epoch\":");
+        out.push_str(&self.epoch.to_string());
         out.push_str(",\"started_millis\":");
         out.push_str(&self.started_millis.to_string());
         if let Some(claimed) = self.claimed_millis {
@@ -169,6 +268,8 @@ impl Follow {
                 // ALLOC: error path; one message.
                 .ok_or_else(|| format!("a follow record has an unknown state [{state}]"))?,
             reason: text_of("reason"),
+            reason_kind: text_of("reason_kind").and_then(|code| Why::of(&code)),
+            epoch: number("epoch").unwrap_or(0),
             started_millis: number("started_millis").unwrap_or(0),
             node: text_of("node"),
             ephemeral: text_of("ephemeral"),
@@ -270,6 +371,8 @@ mod tests {
             shards: 3,
             state: State::Bootstrapping,
             reason: Some("a \"quoted\" reason".into()),
+            reason_kind: Some(Why::StepFailed),
+            epoch: 4,
             started_millis: 17,
             node: Some("n1".into()),
             ephemeral: Some("e1".into()),
@@ -283,6 +386,8 @@ mod tests {
         assert_eq!(Follow::parse(f.to_json().as_bytes()).unwrap(), f);
         let plain = Follow {
             reason: None,
+            reason_kind: None,
+            epoch: 0,
             state: State::Stopped,
             node: None,
             ephemeral: None,
@@ -314,9 +419,32 @@ mod tests {
     }
 
     #[test]
-    fn only_bootstrapping_and_syncing_hold_the_block() {
+    fn only_bootstrapping_and_syncing_step() {
         assert!(State::Bootstrapping.is_active() && State::Syncing.is_active());
         assert!(!State::Stopped.is_active() && !State::Failed.is_active());
+        assert!(!State::Paused.is_active());
+    }
+
+    #[test]
+    fn a_paused_record_and_every_reason_kind_read_back() {
+        for why in Why::ALL {
+            let f = Follow {
+                state: State::Paused,
+                reason_kind: Some(why),
+                ..follow()
+            };
+            assert_eq!(Follow::parse(f.to_json().as_bytes()).unwrap(), f);
+        }
+    }
+
+    #[test]
+    fn an_older_record_reads_at_epoch_0_and_an_unknown_kind_as_none() {
+        let text = follow()
+            .to_json()
+            .replace(",\"epoch\":4", "")
+            .replace("step_failed", "a_later_kind");
+        let read = Follow::parse(text.as_bytes()).unwrap();
+        assert_eq!((read.epoch, read.reason_kind), (0, None));
     }
 
     #[test]
