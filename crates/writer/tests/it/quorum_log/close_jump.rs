@@ -224,16 +224,18 @@ fn before_recover_to(r: &Rig, node: &str, then: impl Fn() + Send + Sync + 'stati
 fn a_closer_filling_entry_by_entry_after_another_jumped_is_refused_and_writes_nothing() {
     let r = Arc::new(rig(config()));
     let (epoch, b, c) = spread(&r);
-    // The writer's copy answers late, so Y's seal quorum is `b` and `c`:
-    // `L` 5, `c` filled from its next entry with what `b` holds. Just
-    // before Y's run reaches `c`, X seals the writer and `c` (`b` down),
-    // jumps `c` to the trim, 6, and closes at 7.
-    r.link.set("w", Mode::Slow(Duration::from_millis(100)));
+    // The writer's copy answers Y's seal far later than `b` and `c` do,
+    // even on a loaded runner, so Y's seal quorum is `b` and `c`: `L` 5,
+    // `c` filled from its next entry with what `b` holds. Just before Y's
+    // run reaches `c`, X seals the writer (answering at once again) and
+    // `c` (`b` down), jumps `c` to the trim, 6, and closes at 7.
+    r.link.set("w", Mode::Slow(Duration::from_secs(2)));
     r.link.set(&b, Mode::Up);
     r.link.set(&c, Mode::Up);
     let x = Arc::clone(&r);
     let (xb, xc) = (b.clone(), c.clone());
     before_recover_to(&r, &c, move || {
+        x.link.set("w", Mode::Up);
         x.link.set(&xb, Mode::Down);
         let closed = close(&x, epoch).unwrap();
         assert_eq!((closed.last, closed.jumped), (Some(7), 1));
