@@ -5,7 +5,59 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import move  # noqa: E402
 import plan  # noqa: E402
+
+
+class FakeCluster:
+    """A cluster whose map register judges as the server's does: the same
+    text stands, a new one only at a higher epoch."""
+
+    def __init__(self, cid, ids, text):
+        self.id, self.text = cid, text
+        self.origins = ",".join(f"{c}=http://{c}" for c in ids)
+
+    def settings(self):
+        return {move.SELF_KEY: self.id, move.ORIGINS_KEY: self.origins,
+                move.SLOTS_KEY: self.text}, 0
+
+    def call(self, method, path, body=None, timeout=120):
+        assert (method, path) == ("PUT", "/_cluster/settings"), (method, path)
+        text = body["persistent"][move.SLOTS_KEY]
+        if text != self.text and self.text and plan.parse(text).epoch <= plan.parse(self.text).epoch:
+            return 400, {"error": "the epoch must rise"}
+        self.text = text
+        return 200, {}
+
+
+def racing_runs_leave_one_map_an_epoch():
+    """Run one stopped after writing its epoch to the designated cluster
+    alone; a second run over another span loses there and writes nowhere,
+    then goes on from the first run's map."""
+    ids = ("a", "b", "c")
+    start = "1;_;0-16383=a"
+    clusters = {c: FakeCluster(c, ids, start) for c in ids}
+    first = move.Move(clusters, 0, 99, "b", "r", 10, settle=0)
+    second = move.Move(clusters, 200, 299, "c", "r", 10, settle=0)
+    old = first.read()
+    assert second.read().text() == old.text()
+    mine = plan.with_span(old, 0, 99, "a", "b")
+    first.put_map("a", mine)
+    theirs = plan.with_span(old, 200, 299, "a", "c")
+    try:
+        second.write(theirs, "a")
+        raise AssertionError("the second run's write stood")
+    except move.Lost:
+        pass
+    assert [clusters[c].text for c in ids] == [mine.text(), start, start], \
+        [clusters[c].text for c in ids]
+    # Read again, every cluster holds the first run's map, and the second
+    # run's next epoch is built on it.
+    now = second.read()
+    assert now.text() == mine.text() and {c.text for c in clusters.values()} == {mine.text()}
+    second.write(plan.with_span(now, 200, 299, "a", "c"), "a")
+    texts = {c.text for c in clusters.values()}
+    assert texts == {"3;_;0-99=a>b;100-199=a;200-299=a>c;300-16383=a"}, texts
 
 
 def refused(fn, *args):
@@ -55,15 +107,23 @@ def main():
     # The newest map wins; clusters behind it are caught up.
     best, behind = plan.current({"a": "2;_;0-16383=a>b", "b": "1;_;0-16383=a", "c": None})
     assert best.epoch == 2 and behind == ["b", "c"], (best.text(), behind)
+    # The designated cluster, the lowest id, is caught up first.
+    best, behind = plan.current({"a": None, "b": "2;_;0-16383=b", "c": "1;_;0-16383=b"})
+    assert behind == ["a", "c"], behind
     assert refused(plan.current, {"a": "2;_;0-16383=a", "b": "2;_;0-16383=b"})
     assert refused(plan.current, {"a": None})
-    assert plan.write_order({"a": 0, "b": 0, "c": 0, "d": 0}, "a", "c") == ["c", "a", "b", "d"]
+    # The designated cluster first, then the target, the source, the rest.
+    assert plan.write_order({"a": 0, "b": 0, "c": 0, "d": 0}, "a", "c") == ["a", "c", "b", "d"]
+    assert plan.write_order({"a": 0, "b": 0, "c": 0, "d": 0}, "b", "d") == ["a", "d", "b", "c"]
+    assert plan.write_order({"a": 0, "b": 0, "c": 0}, "b", "a") == ["a", "b", "c"]
+    assert plan.designated({"b": 0, "a": 0}) == "a"
 
     assert plan.kind_of("x", {"x": {}}) == "index"
     assert plan.kind_of("x", {"y": {}}) == "other"
     assert plan.kind_of("x", None) == "gone"
     assert plan.origin_ids("a=http://h:1,b=https://g") == {"a", "b"}
     assert plan.origin_ids("") == set()
+    racing_runs_leave_one_map_an_epoch()
     print("selftest: ok")
 
 
