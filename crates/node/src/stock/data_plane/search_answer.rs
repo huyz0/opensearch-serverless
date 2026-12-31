@@ -16,6 +16,9 @@ use oss_transport::exception::RemoteException;
 use super::super::shard_actions::{Row, SearchAsk, Searched, Top, refuse};
 use crate::search_shard_action::{Found, convert};
 
+/// `track_total_hits: false`, as the source carries it.
+const TRACK_NONE: i32 = -1;
+
 /// Converts `ask`'s source, runs it with `run`, which reads its hits' rows
 /// at once and asks `grow` for the bytes it reads into, and keeps the
 /// rows and sort values from `budget`'s query pool.
@@ -85,10 +88,13 @@ pub(crate) fn answer(
         Some(sorted) => super::search_sort::max_score(sorted),
         None => found.max_score,
     };
+    // `track_total_hits: false` counts nothing: stock answers a total of 0
+    // as a lower bound, which the coordinator writes as no total.
+    let counted = ask.source.track_total_hits_up_to != Some(TRACK_NONE);
     Ok(Arc::new(Answer {
         top: Top {
-            total: found.total,
-            exact: found.exact,
+            total: if counted { found.total } else { 0 },
+            exact: counted && found.exact,
             max_score,
             // A hit sorted by fields carries no score, as
             // `TopFieldCollector` fills none without `track_scores`.

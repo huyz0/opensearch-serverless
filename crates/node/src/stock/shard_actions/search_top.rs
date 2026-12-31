@@ -10,6 +10,8 @@ use super::{Top, refuse};
 
 /// `track_total_hits: true`, as the source carries it.
 const TRACK_ALL: i32 = i32::MAX;
+/// `track_total_hits: false`: no total is counted, so 0 stands for one.
+const TRACK_NONE: i32 = -1;
 
 pub(super) fn total(top: &Top) -> TotalHits {
     TotalHits {
@@ -54,7 +56,7 @@ pub(super) fn top_docs(top: &Top) -> Result<TopDocs, RemoteException> {
 /// Refuses a top the coordinator would merge wrong: more hits than the
 /// window; by score, scores out of order or not numbers, or a best score
 /// that is not the first; sorted, keys that are not the sort's or a hit
-/// without its values; a total short of its hits, or a lower bound where an
+/// without its values; a total short of its hits where one is counted, or a lower bound where an
 /// exact total was asked; and a timed-out search where partial results are
 /// not accepted, as `QueryPhase` throws "Time exceeded".
 pub(super) fn check_top(top: &Top, plan: &Plan, partial: bool) -> Result<(), RemoteException> {
@@ -88,7 +90,8 @@ pub(super) fn check_top(top: &Top, plan: &Plan, partial: bool) -> Result<(), Rem
             return bad("the reader answered another order than the one asked".to_owned());
         }
     }
-    if top.total < top.scores.len() as u64 {
+    let counted = plan.source.track_total_hits_up_to != Some(TRACK_NONE);
+    if counted && top.total < top.scores.len() as u64 {
         // ALLOC: one message per failed query phase.
         return bad("the reader answered a total short of its hits".to_owned());
     }

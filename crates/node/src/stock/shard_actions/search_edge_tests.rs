@@ -189,3 +189,21 @@ fn a_fetched_hit_carries_its_routing() {
     );
     assert_eq!(field.values, vec![GenericValue::String("r1".to_owned())]);
 }
+
+#[test]
+fn a_search_counting_no_total_takes_a_zero_lower_bound_beside_its_hits() {
+    let (stub, handlers, asked) = setup(1);
+    let uncounted = with_source(&asked, &HitOptions::default(), |s| {
+        s.track_total_hits_up_to = Some(-1);
+    });
+    stub.answer_top(Top {
+        total: 0,
+        exact: false,
+        ..top(&[2.0, 1.0], Some(2.0))
+    });
+    let result = query(&handlers, &uncounted).expect("no total is counted");
+    assert_eq!(result.top_docs.total.value, 0);
+    assert!(result.top_docs.total.lower_bound);
+    let e = query(&handlers, &asked).expect_err("a total is counted");
+    assert!(message(&e).contains("a total short of its hits"), "{e:?}");
+}

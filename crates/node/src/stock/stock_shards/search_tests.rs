@@ -2,14 +2,11 @@ use std::io::Write;
 use std::sync::Arc;
 
 use oss_reader::kind::IndexInfo;
-use oss_stock_cluster_state::ClusterState;
-use oss_stock_cluster_state::SettingValue;
-use oss_stock_cluster_state::metadata::alias::CompressedXContent;
-use oss_stock_cluster_state::metadata::parts::MappingMetadata;
+use oss_stock_cluster_state::metadata::{alias::CompressedXContent, parts::MappingMetadata};
+use oss_stock_cluster_state::{ClusterState, SettingValue};
 use oss_stock_wire::shard::{Index, ShardId};
 use oss_testkit::TempDir;
-use oss_transport::actions::search_shard::Source;
-use oss_transport::actions::search_shard::{Node, Query, Value};
+use oss_transport::actions::search_shard::{Node, Query, Source, Value};
 use oss_transport::actions::write::{BulkOperation, BulkRequest};
 use oss_transport::exception::RemoteException;
 
@@ -17,9 +14,7 @@ use super::super::super::committed::Committed;
 use super::super::super::data_plane::{Assigned, Engine, INDEX, test_state};
 use super::super::super::placement::UUID;
 use super::super::super::shard_actions::{Copy, SearchAsk, Searched};
-use super::super::StockShards;
-use super::super::recovery::Recoveries;
-use super::super::tests::NoStart;
+use super::super::{StockShards, recovery::Recoveries, tests::NoStart};
 use super::meta_of;
 
 pub(crate) const MAPPING: &str =
@@ -222,6 +217,10 @@ fn a_held_copy_answers_queries_over_its_last_refresh() {
     assert_eq!(&*rows[0].source, br#"{"n":3,"tag":"a"}"#.as_slice());
     let answer = run(&member, &source(None, 1)).unwrap();
     assert_eq!((answer.top().total, answer.top().scores.len()), (3, 1));
+    let mut uncounted = source(None, 1);
+    uncounted.track_total_hits_up_to = Some(-1);
+    let top = run(&member, &uncounted).unwrap().top().clone();
+    assert_eq!((top.total, top.exact, top.scores.len()), (0, false, 1));
     assert!(answer.bytes() > 0, "the rows kept are counted");
     // A delete leaves the hits once refreshed.
     let delete = BulkOperation {
