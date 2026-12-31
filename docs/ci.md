@@ -158,9 +158,14 @@ A pull request is checked on its branch, again in the queue, and once more on
   starts from (`Cargo.lock`, the toolchain, the root manifest, `.cargo/`, CI;
   the `full` set of `ci-changes.py`): then it builds the workspace's test
   binaries and runs fmt, clippy and rustdoc, to refresh the caches, which main
-  alone writes. Otherwise it ends in about a minute, and a scheduled `ci` run
-  every two hours does that build on `main` when it moved since the last
-  passed refresh (`ci-tested.py refreshed`), once for all the commits since.
+  alone writes; what it brought is read from the commit before the push, so
+  a push of several commits counts them all. Otherwise it ends in about a
+  minute, and a scheduled run of `ci.yml` every two hours (its job reports as
+  `cache refresh`, never as `ci`, since it tests nothing) does that build on
+  `main` when a Rust build input changed since the last passed refresh
+  (`ci-tested.py refreshed`), once for all the commits since. A main run whose
+  pending push was replaced by a newer one reads only the newer push, so a
+  shared build input in the replaced one waits for the refresh.
   A main push built the caches itself until 31 Dec: about 9 of its 10
   minutes, for each batch that landed. Until a refresh, a pull request
   recompiles the crates changed on `main` since the last one.

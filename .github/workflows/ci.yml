@@ -11,8 +11,10 @@
 # No commit is checked twice (scripts/ci-tested.py): a queue run tests again
 # only the crates that both a queued pull request and what moved under it (the
 # `main` commits since its passed run, the other pull requests of its batch)
-# reach, and a `main` push of a tree the queue already passed only builds, to
-# refresh the caches that only main writes.
+# reach, and a `main` push of a tree the queue already passed runs no test; it
+# builds, to refresh the caches that only main writes, only when it changes a
+# shared build input. A scheduled run (`cache refresh`) refreshes them every
+# two hours when the Rust code on `main` moved.
 #
 # The merge queue is Mergify (.mergify.yml): it tests a batch through a draft
 # pull request from a mergify/merge-queue/* branch, and merges the batch once
@@ -77,6 +79,9 @@ env:
 
 jobs:
   ci:
+    # A scheduled run only refreshes the caches and tests nothing: it reports
+    # under its own name, never as a green `ci` over a commit's failed tests.
+    name: ${{ github.event_name == 'schedule' && 'cache refresh' || 'ci' }}
     # Drafts cost nothing until they are marked ready, except Mergify's batch
     # drafts, which are the queue's test.
     if: >-
@@ -119,7 +124,11 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           QUEUE_REF: ${{ github.event.merge_group.head_ref }}
           GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
         run: |
+          # A crash of ci-changes.py below fails the step instead of leaving
+          # every Rust step skipped.
+          set -o pipefail
           verified=false retest="" trees=""
           if [ "$EVENT" = "pull_request" ] || [ "$EVENT" = "merge_group" ]; then
             # --no-renames: a moved file is a change to both its old and new
@@ -157,9 +166,14 @@ jobs:
             # and only when it changes what every build starts from (the
             # lock file, toolchain, profiles, CI); otherwise the scheduled
             # run refreshes them, once for every commit since.
+            # Everything this push brought, from the commit before it when
+            # that is known (a push of several commits); else its parent.
             if [ "$verified" = true ]; then
-              git diff --name-only --no-renames "$GITHUB_SHA^" "$GITHUB_SHA" > "$RUNNER_TEMP/landed.txt"
-              if ! python3 scripts/ci-changes.py "$RUNNER_TEMP/landed.txt" | grep -q '^full=true$'; then
+              from="$GITHUB_SHA^"
+              if [ -n "$BEFORE" ] && git merge-base --is-ancestor "$BEFORE" "$GITHUB_SHA" 2>/dev/null; then from="$BEFORE"; fi
+              git diff --name-only --no-renames "$from" "$GITHUB_SHA" > "$RUNNER_TEMP/landed.txt"
+              python3 scripts/ci-changes.py "$RUNNER_TEMP/landed.txt" > "$RUNNER_TEMP/landed-class.txt"
+              if ! grep -qx 'full=true' "$RUNNER_TEMP/landed-class.txt"; then
                 echo "the queue checked this commit and it changes no shared build input: the scheduled run refreshes the caches"
                 : > "$RUNNER_TEMP/changed.txt"
               fi
@@ -168,10 +182,17 @@ jobs:
             # Every commit was checked by its own run: this one only builds,
             # for the caches, and only if `main` moved since the last one.
             verified=true
+            # Since the last passed refresh, only a change some build reads
+            # needs one: docs and scripts leave the caches as they are. With
+            # no refresh found, or one not on main's history, it builds.
             last=$(python3 scripts/ci-tested.py refreshed "$GITHUB_REPOSITORY" | sed -n 's/^refreshed=//p')
-            if [ "$last" = "$GITHUB_SHA" ]; then
-              echo "main is where the last refresh left it (${last:0:12}): nothing to build"
-              : > "$RUNNER_TEMP/changed.txt"
+            if [ -n "$last" ] && git merge-base --is-ancestor "$last" "$GITHUB_SHA" 2>/dev/null; then
+              git diff --name-only --no-renames "$last" "$GITHUB_SHA" > "$RUNNER_TEMP/moved.txt"
+              python3 scripts/ci-changes.py "$RUNNER_TEMP/moved.txt" > "$RUNNER_TEMP/moved-class.txt"
+              if grep -qx 'rust=false' "$RUNNER_TEMP/moved-class.txt"; then
+                echo "no Rust build input changed since the refresh on ${last:0:12}: nothing to build"
+                : > "$RUNNER_TEMP/changed.txt"
+              fi
             fi
           fi
           echo "verified=$verified" | tee -a "$GITHUB_OUTPUT"
@@ -305,8 +326,9 @@ jobs:
         with:
           tool: cargo-nextest
 
-      # The queue passed this very commit: build what the tests would, so main
-      # still writes every library to the caches, and run no test.
+      # The queue passed this very commit, or this is the scheduled refresh:
+      # build what the tests would, so main still writes every library to the
+      # caches, and run no test.
       - name: build only, for the caches (the merge queue checked this commit)
         if: steps.changes.outputs.verified == 'true' && steps.changes.outputs.rust == 'true'
         run: cargo test --locked --all-features --workspace --no-run
