@@ -1931,3 +1931,5 @@ src/stock/stock_shards/read_ahead.rs	new		reads a shard bulk's sources against t
 src/stock/stock_shards/primary_bulk.rs	new		a stock primary bulk that builds the segment its writer is due to flush after letting the copy go; Java flushes a DWPT on the indexing thread with the others still adding
 src/stock/stock_shards/primary_bulk_tests.rs	new		tests of bulks building segments off the copy lock and of holders waiting for the build
 src/replication_route/moving.rs	new		the target's follow and land of an index whose slot moves to this serverless cluster; no Java counterpart
+src/stock/stock_shards/merging.rs	new		the merge settings and gate of the stock copies held here: the hybrid writer's tiered merge after a refresh, one gate a member; Java merges each shard on its own threads under the index's TieredMergePolicy
+src/stock/stock_shards/search_refresh_tests.rs	new		tests of how a stock copy's search reads its refresh interval, split from search_tests.rs

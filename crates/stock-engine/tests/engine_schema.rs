@@ -39,6 +39,7 @@ fn schema(index_knn: bool) -> Schema {
             ..WriterFormat::default()
         },
         analysis: Some(Arc::new(registry)),
+        merging: None,
     }
 }
 

@@ -79,6 +79,8 @@ pub(crate) struct StockShards {
     /// The copies let go because they failed while open, one entry a copy,
     /// since the data plane last took them.
     pub(super) lost: Mutex<Vec<Lost>>,
+    /// How the copies merge their small segments; `None` never merges.
+    pub(super) merging: Option<super::StockMerging>,
 }
 
 /// Locks `slot` once no bulk builds a segment for it: whatever holds a
@@ -119,7 +121,30 @@ impl StockShards {
             recoveries,
             budget: std::sync::RwLock::new(super::search::query_budget(super::search::QUERY_BYTES)),
             lost: Mutex::default(),
+            merging: None,
         }
+    }
+
+    /// Merges every stock copy through the writer role's gate, under its
+    /// settings, from now on: one merge at a time on the member, in its
+    /// budget.
+    pub(crate) fn share_merging(
+        &self,
+        shared: (
+            oss_writer::index::MergeSettings,
+            Arc<dyn oss_writer::index::MergeGate>,
+        ),
+    ) {
+        if let Some(merging) = &self.merging {
+            merging.share(shared);
+        }
+    }
+
+    /// These copies, merging their small segments under `merging`.
+    #[must_use]
+    pub(crate) fn merging(mut self, merging: Option<super::StockMerging>) -> Self {
+        self.merging = merging;
+        self
     }
 
     pub(super) fn dir(&self, shard: &ShardId) -> PathBuf {
@@ -254,7 +279,8 @@ impl Engine for StockShards {
             }
             self.close(shard);
         }
-        let schema = schema_in(state, &shard.index.name, &shard.index.uuid)?;
+        let names = (shard.index.name.as_str(), shard.index.uuid.as_str());
+        let schema = schema_in(state, names, self.merging.as_ref())?;
         let held = self.growth_gate(shard);
         let mut slot = Slot::open(
             &self.dir(shard),

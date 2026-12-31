@@ -53,6 +53,7 @@ fn schema() -> Schema {
             ..WriterFormat::default()
         },
         analysis: None,
+        merging: None,
     }
 }
 

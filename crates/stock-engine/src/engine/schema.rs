@@ -9,8 +9,8 @@ use lucene_index::index_writer::IndexWriter;
 use lucene_store::Directory;
 use oss_doc::lucene::custom::Registry;
 use oss_doc::mapping::Mapping;
-use oss_shard_engine::Shard;
 use oss_shard_engine::knn::{WriterFormat, open_writer_with_format};
+use oss_shard_engine::{MergeGate, MergeSource, Shard};
 
 use super::EngineError;
 use super::open::Clock;
@@ -25,6 +25,10 @@ pub struct Schema {
     /// The analyzers and normalizers the index defines, which its fields
     /// may name.
     pub analysis: Option<Arc<Registry>>,
+    /// How the shard merges its small segments after a refresh, and the
+    /// gate it asks first ([`Shard::with_merging_from`]); `None` never
+    /// merges.
+    pub merging: Option<(MergeSource, Arc<dyn MergeGate>)>,
 }
 
 impl std::fmt::Debug for Schema {
@@ -39,6 +43,7 @@ impl std::fmt::Debug for Schema {
                     .flat_map(|r| r.names())
                     .collect::<Vec<_>>(),
             )
+            .field("merging", &self.merging.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -90,6 +95,9 @@ impl Schema {
         }
         if let Some(analysis) = &self.analysis {
             shard = shard.with_analysis(Arc::clone(analysis));
+        }
+        if let Some((source, gate)) = &self.merging {
+            shard = shard.with_merging_from(Arc::clone(source), Arc::clone(gate));
         }
         Ok(shard)
     }
