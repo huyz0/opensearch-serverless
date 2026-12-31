@@ -179,21 +179,28 @@ impl ReplicationService {
             read: &mut read,
             write: &mut write,
         };
+        let again = record.state == State::Stopped;
         for shard in 0..record.shards {
+            if again && self.follower_held(record, shard)? {
+                return Err(handed(record, shard));
+            }
             if let Fenced::Written = self.fence(record, shard, &mut register)? {
-                // A writer took it: an earlier land handed it over.
+                // A writer published it: only an earlier land's commit stands.
+                self.check_written(&copy, record, shard, (&mut register, &mut buffers))?;
                 continue;
             }
-            self.land_one(&copy, record, shard, &sealed, (&mut register, &mut buffers))?;
+            self.land_fenced(&copy, record, shard, &sealed, (&mut register, &mut buffers))?;
         }
         req.body().release(held);
         Ok(())
     }
 
-    /// Steps `shard` until a step after a seal was seen finds nothing to
-    /// land and the seal holds after it: the follower then names the
-    /// commit the leader still holds sealed, its last.
-    fn land_one(
+    /// Lands `shard`, then fences it again: a first create in flight that
+    /// asked the record before it was stopped takes its manifest back once
+    /// it reads it after, so a manifest the land found but did not write
+    /// may be gone; the fence's swap keeps it, or finds it gone, and the
+    /// shard is landed again.
+    fn land_fenced(
         &self,
         copy: &FollowCopy,
         record: &Follow,
@@ -202,6 +209,69 @@ impl ReplicationService {
         (register, buffers): (&mut [u8], &mut CopyBuffers<'_>),
     ) -> Result<(), RestError> {
         for _ in 0..TRIES {
+            let committed = self.land_one(copy, record, shard, sealed, (register, buffers))?;
+            match self.fence(record, shard, register)? {
+                Fenced::Absent if committed => {}
+                _ => return Ok(()),
+            }
+        }
+        Err(kept_changing(record, shard))
+    }
+
+    /// Whether a writer holds `shard` of the follower: a land asked again
+    /// after a stop never steps under one.
+    fn follower_held(&self, record: &Follow, shard: u32) -> Result<bool, RestError> {
+        let key = oss_cluster::heads::shard_head_key(&self.base, &record.follower, shard);
+        let mut buf = [0u8; oss_format::MAX_SHARD_HEAD_BYTES];
+        let Some(read) = self.shards.read(&key, &mut buf).map_err(unavailable)? else {
+            return Ok(false);
+        };
+        let head = oss_format::ShardHead::parse(buf.get(..read.len).unwrap_or_default())
+            .map_err(|e| unavailable(e.to_string()))?;
+        Ok(head.owner_node_id.is_some())
+    }
+
+    /// Refuses `shard`, which a writer published, unless it names the
+    /// leader's sealed commit's files: a stop that was not a land's may
+    /// have handed it over short of them.
+    fn check_written(
+        &self,
+        copy: &FollowCopy,
+        record: &Follow,
+        shard: u32,
+        (register, buffers): (&mut [u8], &mut CopyBuffers<'_>),
+    ) -> Result<(), RestError> {
+        let step = copy.follow_shard(
+            (&record.leader_index, &record.leader_uuid, shard),
+            (&record.follower, &record.follower_uuid, shard),
+            register,
+            buffers,
+            &|| true,
+            &|| false,
+        );
+        match step {
+            Ok(Followed::Unchanged { .. } | Followed::NoCommit) => Ok(()),
+            Err(RestoreError::Blob(e)) => Err(unavailable(e.to_string())),
+            _ => Err(handed(record, shard)),
+        }
+    }
+
+    /// Steps `shard` until a step after a seal was seen finds nothing to
+    /// land and the seal holds after it: the follower then names the
+    /// commit the leader still holds sealed, its last. Whether the leader
+    /// has a commit.
+    fn land_one(
+        &self,
+        copy: &FollowCopy,
+        record: &Follow,
+        shard: u32,
+        sealed: &SealedOf<'_>,
+        (register, buffers): (&mut [u8], &mut CopyBuffers<'_>),
+    ) -> Result<bool, RestError> {
+        for _ in 0..TRIES {
+            if !self.role.lease_standing() {
+                return Err(unavailable("this node's lease does not stand; retry"));
+            }
             let step = copy.follow_shard(
                 (&record.leader_index, &record.leader_uuid, shard),
                 (&record.follower, &record.follower_uuid, shard),
@@ -215,10 +285,11 @@ impl ReplicationService {
                     let (name, uuid) = (&record.follower, &record.follower_uuid);
                     self.role.follow_landed(name, uuid, shard, term);
                     self.role.follow_published(name, uuid, shard, &manifest);
-                    false
+                    None
                 }
-                Ok(_) => true,
-                Err(RestoreError::Conflict { .. }) => false,
+                Ok(Followed::NoCommit) => Some(false),
+                Ok(_) => Some(true),
+                Err(RestoreError::Conflict { .. }) => None,
                 Err(e) => return Err(unavailable(e.to_string())),
             };
             if !sealed(shard, register)? {
@@ -232,17 +303,36 @@ impl ReplicationService {
                     ),
                 ));
             }
-            if settled {
-                return Ok(());
+            if let Some(committed) = settled {
+                return Ok(committed);
             }
         }
-        Err(refuse(
-            409,
-            "version_conflict_engine_exception",
-            // ALLOC: error path; one message.
-            format!("shard [{shard}] of [{}] kept changing", record.follower),
-        ))
+        Err(kept_changing(record, shard))
     }
+}
+
+/// `shard` of `record`'s follower moved under every try.
+fn kept_changing(record: &Follow, shard: u32) -> RestError {
+    refuse(
+        409,
+        "version_conflict_engine_exception",
+        // ALLOC: error path; one message.
+        format!("shard [{shard}] of [{}] kept changing", record.follower),
+    )
+}
+
+/// `shard` of `record`'s follower was handed to writers short of the
+/// leader's sealed commit, or is held by one.
+fn handed(record: &Follow, shard: u32) -> RestError {
+    refuse(
+        409,
+        "illegal_state_exception",
+        // ALLOC: error path; one message.
+        format!(
+            "shard [{shard}] of [{}] was handed to writers before it landed; the move is to be called off",
+            record.follower
+        ),
+    )
 }
 
 /// The settings a move's follower is created with: the leader's as its
@@ -319,4 +409,33 @@ fn not_arriving(index: &str) -> RestError {
             "[{index}] is not in a slot moving to this cluster, as this node's map reads; a move's follow starts once the map names this cluster its target"
         ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::carried;
+
+    #[test]
+    fn a_moves_follower_keeps_the_leaders_settings_but_the_copy_marks() {
+        let leader = br#"{"index.refresh_interval":"7s","index.blocks.write":"true","index.serverless.slot_sealed":"true","index.plugins.replication.follower.leader_index":"east:x","index.number_of_routing_shards":"4","index.serverless.routing.shards":"4","index.analysis.analyzer.lower.filter":["lowercase","a\"b"]}"#;
+        let kept = carried(leader).expect("carried");
+        let keys: Vec<&str> = kept.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(
+            keys,
+            [
+                "index.analysis.analyzer.lower.filter",
+                "index.number_of_routing_shards",
+                "index.refresh_interval"
+            ]
+        );
+        assert_eq!(kept[0].1.as_deref(), Some(r#"["lowercase","a\"b"]"#));
+        assert!(carried(b"").expect("none").is_empty());
+        assert!(carried(b"  ").expect("none").is_empty());
+    }
+
+    #[test]
+    fn settings_that_do_not_read_refuse_the_follow() {
+        let refused = carried(b"{not json").expect_err("refused");
+        assert_eq!(refused.status(), 501);
+    }
 }

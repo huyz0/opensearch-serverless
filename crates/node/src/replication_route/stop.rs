@@ -100,13 +100,14 @@ impl ReplicationService {
     fn hand_over(&self, record: &Follow, shard: u32, buf: &mut [u8]) -> Result<(), RestError> {
         match self.fence(record, shard, buf)? {
             Fenced::Term(term) => self.raise(record, shard, term),
+            Fenced::Absent => self.raise(record, shard, 1),
             Fenced::Written => Ok(()),
         }
     }
 
     /// Swaps `shard`'s follower manifest to its own bytes, so a step that
-    /// read it before conflicts: the term to raise its head to (past term
-    /// 1 when nothing landed), or `Written` when a writer published it.
+    /// read it before conflicts: the term to raise its head to, `Absent`
+    /// when nothing landed, or `Written` when a writer published it.
     pub(super) fn fence(
         &self,
         record: &Follow,
@@ -126,7 +127,7 @@ impl ReplicationService {
             // itself back once it reads the record. The head is still raised
             // past term 1, where such a create copies.
             let Some(read) = self.shards.read(&key, buf).map_err(unavailable)? else {
-                return Ok(Fenced::Term(1));
+                return Ok(Fenced::Absent);
             };
             let value = buf.get(..read.len).unwrap_or_default();
             let commit =
@@ -158,6 +159,9 @@ impl ReplicationService {
 pub(super) enum Fenced {
     /// Fenced: its head goes to this term.
     Term(i64),
+    /// No manifest: nothing landed, and a first create in flight takes
+    /// itself back once it reads the record; its head goes past term 1.
+    Absent,
     /// A writer published it: an earlier stop handed it over already.
     Written,
 }
