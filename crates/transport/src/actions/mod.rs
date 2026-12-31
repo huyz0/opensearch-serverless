@@ -6,6 +6,7 @@ pub mod blob;
 pub mod copy_confirm;
 pub mod held;
 pub mod insights;
+pub mod leader_poll;
 pub mod lease;
 pub mod meta;
 pub mod migrate;

@@ -41,6 +41,8 @@ PACKAGE = "oss-node"
 OFF = {"default", "stock"}
 # Request-count and idle tests of oss-node that are not table rows, run whole.
 WHOLE = ["virtual_idle", "bucket_cost", "bucket_takeover_cost", "commit_cost"]
+# The gates one test process runs at once.
+THREADS = 2
 RUNNING = re.compile(r"^\s*Running (?:unittests )?(\S+)")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 RESULT = re.compile(r"^test (\S+) \.\.\. (ok|FAILED|ignored)")
@@ -213,7 +215,13 @@ def main():
         return 1
     base = ["cargo", "test", "--locked", "-p", PACKAGE, "--no-default-features", "--features", ",".join(features)]
     named = sorted({t for t, _, _ in wanted})
-    cmds = [base + [a for t in named for a in ("--test", t)] + ["--"] + sorted({f for _, _, f in wanted}),
+    # One process runs every gate of a target, under the runner's memory cap
+    # (scripts/memcap-runner.sh); several gates start whole clusters, so two
+    # at a time: four at once spent the 3 GiB cap on thread stacks and
+    # buffers (two replication gates, five nodes between them, beside two
+    # other clusters).
+    cmds = [base + [a for t in named for a in ("--test", t)] + ["--", f"--test-threads={THREADS}"]
+            + sorted({f for _, _, f in wanted}),
             base + [a for t in WHOLE for a in ("--test", t)]]
     if "--plan" in sys.argv:
         for cmd in cmds:

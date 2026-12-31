@@ -4,6 +4,7 @@
 
 use std::sync::{Arc, OnceLock};
 
+use oss_transport::actions::leader_poll::LEADER_POLL_ACTION;
 use oss_transport::actions::migrate::{
     ADOPT_ACTION, COUNT_ACTION, FOLLOW_NUDGE_ACTION, IDS_ACTION, NUDGE_ACTION,
 };
@@ -23,10 +24,11 @@ pub(super) struct Slots {
     nudge: Arc<OnceLock<Arc<dyn Handler>>>,
     adopt: Arc<OnceLock<Arc<dyn Handler>>>,
     follow: Arc<OnceLock<Arc<dyn Handler>>>,
+    leader_poll: Arc<OnceLock<Arc<dyn Handler>>>,
 }
 
 /// Registers `PREPARE_ACTION`, `HANDED_ACTION`, `COUNT_ACTION`, `IDS_ACTION`, `NUDGE_ACTION`,
-/// `ADOPT_ACTION` and `FOLLOW_NUDGE_ACTION` with empty slots.
+/// `ADOPT_ACTION`, `FOLLOW_NUDGE_ACTION` and `LEADER_POLL_ACTION` with empty slots.
 pub(super) fn register(registry: &mut crate::handlers::Registry) -> Result<Slots, BootError> {
     let mut slot = |action: &str| {
         let late = Late::default();
@@ -44,6 +46,7 @@ pub(super) fn register(registry: &mut crate::handlers::Registry) -> Result<Slots
         nudge: slot(NUDGE_ACTION)?,
         adopt: slot(ADOPT_ACTION)?,
         follow: slot(FOLLOW_NUDGE_ACTION)?,
+        leader_poll: slot(LEADER_POLL_ACTION)?,
     })
 }
 
@@ -91,6 +94,12 @@ pub(super) fn wire(assembled: &crate::assemble::Assembled, slots: &Slots, node_i
         .follow
         .set(Arc::new(
             crate::writer::migrate::nudge::FollowNudgeHandler::new(Arc::clone(&assembled.role)),
+        ))
+        .ok();
+    slots
+        .leader_poll
+        .set(Arc::new(
+            crate::writer::migrate::nudge::LeaderPollHandler::new(Arc::clone(&assembled.role)),
         ))
         .ok();
 }

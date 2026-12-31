@@ -1844,6 +1844,10 @@ src/replication_route/stream/held.rs	new		the follows a bucket server holds, eac
 src/replication_route/stream/held_tests.rs	new		tests of held.rs
 src/replication_route/stream/mod.rs	new		the replication stream worker: its thread, rounds and remote resolution
 src/replication_route/stream/registry.rs	new		which registry buckets a node serves, their reads and the follow nudges
+src/replication_route/stream/poller.rs	new		the leader poller: one cached read of a leader bucket an interval answers every follower node's pull
+src/replication_route/stream/poller_tests.rs	new		tests of poller.rs
+src/replication_route/stream/pull.rs	new		a follower node's pull of a shared leader bucket from its poller, read here when it cannot be
+src/replication_route/stream/pull_tests.rs	new		tests of pull.rs
 src/replication_route/stream/settle.rs	new		what a follow step's outcome does to the schedule, the copies and the record
 src/replication_route/stream/step.rs	new		one poll or copy step of a followed shard
 src/replication_route/stream/step_bucket.rs	new		one read of a leader bucket steps every follow a node holds of its members

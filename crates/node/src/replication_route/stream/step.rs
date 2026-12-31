@@ -256,6 +256,7 @@ mod tests {
         let held = Seen {
             leader: Some([1; 16]),
             follower: Some((3, 1)),
+            generation: None,
         };
         let unchanged = Ok(Followed::Unchanged { term: 1 });
         assert_eq!(follower_reads(&Ok(Followed::NoCommit), &held, &held), 0);

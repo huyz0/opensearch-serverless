@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use oss_transport::actions::leader_poll::{LeaderPollRequest, LeaderPollResponse};
 use oss_transport::actions::migrate::{NudgeRequest, NudgeResponse};
 use oss_transport::exception::RemoteException;
 use oss_transport::server::{Handler, Request};
@@ -26,6 +27,9 @@ pub type Adopt = Box<dyn Fn(&str) -> Result<bool, String> + Send + Sync>;
 /// What drops a queued migration a nudge names, once its record ended.
 pub type Unqueue = Box<dyn Fn(&str) + Send + Sync>;
 
+/// Answers another node's ask for a leader bucket's moved members.
+pub type LeaderPoll = Box<dyn Fn(&LeaderPollRequest) -> LeaderPollResponse + Send + Sync>;
+
 /// The migrations running on this node, each with the flag a nudge sets,
 /// and what resumes one whose node is gone.
 #[derive(Default)]
@@ -36,6 +40,8 @@ pub struct Nudges {
     /// What holds or drops a follow a nudge names, on the node serving its
     /// registry bucket.
     follow: OnceLock<Unqueue>,
+    /// The leader poller on this node, once its replication service runs.
+    leader_poll: OnceLock<LeaderPoll>,
     /// The cluster settings in force, which the node's settings poll
     /// replaces: the follow worker reads its settings here, with no request.
     settings: OnceLock<Arc<oss_types::settings::Live>>,
@@ -114,6 +120,23 @@ impl Nudges {
         let _ = self.follow.set(follow);
     }
 
+    /// Sets the leader poller; the first set stays.
+    pub fn set_leader_poll(&self, poll: LeaderPoll) {
+        let _ = self.leader_poll.set(poll);
+    }
+
+    /// The answer of this node's leader poller to `ask`; with none running
+    /// here, the word to read the bucket itself.
+    pub fn leader_poll(&self, ask: &LeaderPollRequest) -> LeaderPollResponse {
+        match self.leader_poll.get() {
+            Some(poll) => poll(ask),
+            None => LeaderPollResponse::ReadYourself(
+                // ALLOC: one reason an answer.
+                "replication is not running on the poller".to_owned(),
+            ),
+        }
+    }
+
     /// Sets the cluster settings in force; the first set stays.
     pub fn set_settings(&self, live: Arc<oss_types::settings::Live>) {
         let _ = self.settings.set(live);
@@ -182,6 +205,20 @@ impl WriterRole {
     /// The node not reached.
     pub fn follow_nudge_remote(&self, node: &str, follower: &str) -> Result<bool, String> {
         self.routes.follow_nudge_remote(node, follower)
+    }
+
+    /// Asks node `node`, a leader bucket's poller, for the members that
+    /// moved.
+    ///
+    /// # Errors
+    ///
+    /// The node not reached.
+    pub fn leader_poll_remote(
+        &self,
+        node: &str,
+        ask: &LeaderPollRequest,
+    ) -> Result<LeaderPollResponse, String> {
+        self.routes.leader_poll_remote(node, ask)
     }
 
     /// Asks node `node` to resume migration `id`, whose node is gone:
@@ -263,6 +300,33 @@ impl Handler for FollowNudgeHandler {
         })?;
         let running = self.role.migration_nudges().follow_nudged(&ask.id);
         NudgeResponse { running }.write(out).map_err(|_| {
+            RemoteException::status("the answer could not be written", "INTERNAL_SERVER_ERROR")
+        })
+    }
+}
+
+/// Answers [`oss_transport::actions::leader_poll::LEADER_POLL_ACTION`]:
+/// the leader poller here answers.
+pub struct LeaderPollHandler {
+    role: Arc<WriterRole>,
+}
+
+impl LeaderPollHandler {
+    /// A handler asking the leader poller on `role`'s node.
+    #[must_use]
+    pub fn new(role: Arc<WriterRole>) -> Self {
+        Self { role }
+    }
+}
+
+impl Handler for LeaderPollHandler {
+    fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
+        let ask = LeaderPollRequest::read(&mut Input::new(request.message)).map_err(|e| {
+            // ALLOC: error path; one message.
+            RemoteException::status(&format!("bad leader poll: {e}"), "BAD_REQUEST")
+        })?;
+        let answer = self.role.migration_nudges().leader_poll(&ask);
+        answer.write(out).map_err(|_| {
             RemoteException::status("the answer could not be written", "INTERNAL_SERVER_ERROR")
         })
     }
