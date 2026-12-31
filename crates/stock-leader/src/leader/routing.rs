@@ -14,6 +14,7 @@ use oss_transport::node::DiscoveryNode;
 
 use oss_stock_manager::{ElectionStrategy, PersistedState};
 
+use super::shards::{FailedCopy, ShardCopy};
 use super::{Leader, LeaderTask, Life, TaskKey};
 use crate::service::{BatchResult, NextState, TaskFailure};
 use crate::tasks::Priority;
@@ -74,6 +75,35 @@ pub trait Allocator {
         reason: &str,
         now_ms: u64,
     ) -> Result<Option<ClusterState>, TaskFailure>;
+
+    /// `applyStartedShards`: each copy, initializing in `state` and named
+    /// once, starts.
+    ///
+    /// # Errors
+    ///
+    /// The exception the round threw, which fails the batch's tasks that
+    /// named a copy.
+    fn apply_started_shards(
+        &mut self,
+        state: &ClusterState,
+        started: &[ShardCopy],
+        now_ms: u64,
+    ) -> Result<Option<ClusterState>, TaskFailure>;
+
+    /// `applyFailedShards`: the `stale` ids leave their in-sync sets, the
+    /// `failed` copies fail, then a reroute.
+    ///
+    /// # Errors
+    ///
+    /// The exception the round threw, which fails the batch's tasks that
+    /// named a copy.
+    fn apply_failed_shards(
+        &mut self,
+        state: &ClusterState,
+        failed: &[FailedCopy],
+        stale: &[ShardCopy],
+        now_ms: u64,
+    ) -> Result<Option<ClusterState>, TaskFailure>;
 }
 
 /// `BatchedRerouteService`'s one pending reroute: a request while one is
@@ -131,14 +161,20 @@ pub(super) fn succeeded(
     next: Option<ClusterState>,
 ) -> BatchResult {
     BatchResult {
-        state: next.map(|next| NextState {
-            routing_changed: next.routing_table != state.routing_table,
-            metadata_changed: next.metadata != state.metadata,
-            state: next,
-        }),
+        state: next_state(state, next),
         // ALLOC: one outcome per task of the batch.
         outcomes: (0..tasks).map(|_| Ok(())).collect(),
     }
+}
+
+/// The state a round made from `state`, its routing table and metadata
+/// counted as changed only when they differ.
+pub(super) fn next_state(state: &ClusterState, next: Option<ClusterState>) -> Option<NextState> {
+    next.map(|next| NextState {
+        routing_changed: next.routing_table != state.routing_table,
+        metadata_changed: next.metadata != state.metadata,
+        state: next,
+    })
 }
 
 /// `NodeRemovalClusterStateTaskExecutor.execute`: the nodes still in the

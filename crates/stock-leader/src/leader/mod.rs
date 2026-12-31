@@ -67,6 +67,7 @@ mod incoming;
 mod pump;
 mod round;
 mod routing;
+mod shards;
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -81,6 +82,7 @@ use oss_transport::node::DiscoveryNode;
 pub use checks::LAGGING;
 pub use effects::{Effect, Handback, LeaderSettings, LeaderTask, StateBudget, TaskKey, Unbounded};
 pub use routing::{Allocator, NODE_LEFT_SOURCE, POST_JOIN_REROUTE, REROUTE_SOURCE};
+pub use shards::{FailedCopy, SHARD_FAILED_SOURCE, STARTED_REROUTE, ShardCopy};
 
 use crate::followers::FollowersChecker;
 use crate::joins::JoinIntake;
@@ -375,6 +377,19 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
                     }
                     _ => {}
                 },
+                // The Java logs a started shard's commit failure at debug.
+                LeaderTask::ShardStarted { .. } => match result {
+                    Err(TaskFailure::NotClusterManager | TaskFailure::FailedToCommit(_))
+                    | Ok(()) => {}
+                    Err(failure) => {
+                        self.effects
+                            .push_back(Effect::TaskFailed { source, failure });
+                    }
+                },
+                LeaderTask::ShardFailed { call, .. } => {
+                    self.effects
+                        .push_back(Effect::ShardFailedAnswer { call, result });
+                }
             }
         }
     }
