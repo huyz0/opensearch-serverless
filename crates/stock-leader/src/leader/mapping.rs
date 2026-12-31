@@ -380,3 +380,7 @@ fn stand_in(out: &mut MappingOut, ack: u64, failure: Failure) -> TaskFailure {
     out.failures.push((ack, failure));
     stand_in
 }
+
+#[cfg(test)]
+#[path = "mapping_tests.rs"]
+mod tests;

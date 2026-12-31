@@ -224,6 +224,10 @@ fn a_batch_merges_each_task_over_the_last_and_a_bad_one_fails_alone() {
         unreachable!()
     };
     assert_eq!(*call, 3);
+    assert!(
+        matches!(failure, MappingFailure::Mapping(_)),
+        "the merge's own failure, with its cause: {failure:?}"
+    );
     assert_eq!(
         exception(failure),
         (

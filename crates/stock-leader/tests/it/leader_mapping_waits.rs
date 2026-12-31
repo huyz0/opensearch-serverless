@@ -146,3 +146,35 @@ fn queued_sources_are_bounded_in_bytes() {
     l.auto_put_mapping(auto_put(FIELD_B, 0), 5, 0);
     assert_eq!(answers(&settle(&mut l, 0, &[])), [(5, Ok(false))]);
 }
+
+fn throttled_at_one(s: &mut oss_stock_cluster_state::ClusterState) {
+    indexed(s);
+    let key = "cluster_manager.throttling.thresholds.put-mapping.value";
+    crate::leader_mapping::setting(&mut s.metadata.persistent_settings, key, "1");
+}
+
+#[test]
+fn the_throttler_counts_queued_tasks_only() {
+    let mut l = mapped(throttled_at_one, 16);
+    // Published and waiting on d1: ran, so not counted.
+    l.auto_put_mapping(auto_put(FIELD_A, 5_000), 1, 0);
+    let _ = settle(&mut l, 0, &["d1"]);
+    l.auto_put_mapping(auto_put(FIELD_B, 5_000), 2, 0);
+    assert!(
+        answers(&settle(&mut l, 0, &["d1"])).is_empty(),
+        "one queued"
+    );
+    // The first answered at its deadline; the second still counts.
+    l.wake(5_000);
+    assert_eq!(answers(&settle(&mut l, 5_000, &["d1"])), [(1, Ok(false))]);
+    l.auto_put_mapping(auto_put(FIELD_B, 5_000), 3, 5_000);
+    let got = answers(&settle(&mut l, 5_000, &["d1"]));
+    assert!(
+        matches!(
+            got.as_slice(),
+            [(3, Err(MappingFailure::Task(TaskFailure::Exception { exception, .. })))]
+                if *exception == "ClusterManagerThrottlingException"
+        ),
+        "{got:?}"
+    );
+}
