@@ -89,6 +89,21 @@ pub(crate) fn wait_count_within(node: &Node, index: &str, want: u64, within: Dur
     }
 }
 
+/// The state of `follower`'s registry entry on the follower's base `foll/`.
+pub(crate) fn paused_entry(
+    store: &Emulator,
+    follower: &str,
+) -> Option<oss_node::writer::migrate::bucket::State> {
+    use oss_node::writer::migrate::bucket;
+    let root = bucket::replications("foll/");
+    let count = bucket::count(store, &root).expect("count");
+    bucket::scan_unended(store, &root, bucket::bucket_of(follower, count))
+        .expect("scans")
+        .into_iter()
+        .find(|e| e.id == follower)
+        .map(|e| e.state)
+}
+
 /// GETs of the leader's bucket manifests so far.
 pub(crate) fn bucket_reads(store: &Emulator) -> u64 {
     store.requests_under(S3Op::Get, "lead/buckets/")
@@ -177,7 +192,7 @@ fn followers_of_one_leader_bucket_share_a_read_a_round() {
     wait_count(&node, "one-copy", 5);
     wait_count(&node, "three-copy", 5);
 
-    // A member the bucket no longer names fails its own follow only.
+    // A member the bucket no longer names pauses its own follow only.
     drop(leader);
     let key = oss_format::bucket_manifest_key("lead/", &shared).expect("key");
     let mut buf = vec![0u8; 1 << 20];
@@ -188,8 +203,30 @@ fn followers_of_one_leader_bucket_share_a_read_a_round() {
     let manifest = oss_format::BucketManifest::parse(&buf[..read.len]).expect("parses");
     let value = manifest.without_member(&three).encode().expect("encodes");
     oss_blob::BlobStore::swap_register(&*store, &key, read.generation, &value).expect("swaps");
-    let failed = wait_status(&node, "three-copy", "FAILED");
-    assert!(failed.to_string().contains("not a member"), "{failed}");
+    // A follow that cannot go on is paused, as stock's is, to be resumed.
+    let paused = wait_status(&node, "three-copy", "PAUSED");
+    let reason = paused["reason"].as_str().unwrap_or_default();
+    assert!(reason.starts_with("AutoPaused: "), "{paused}");
+    assert!(reason.contains("not a member"), "{paused}");
+    // Its entry is marked paused, so no read of the registry reads its
+    // record; a resume tries it again, and it pauses again.
+    let entry = paused_entry(&store, "three-copy");
+    assert_eq!(
+        entry,
+        Some(oss_node::writer::migrate::bucket::State::Paused)
+    );
+    let r = call(
+        &node,
+        "POST",
+        "/_plugins/_replication/three-copy/_resume",
+        None,
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    let again = wait_status(&node, "three-copy", "PAUSED");
+    assert!(
+        again["reason"].to_string().contains("not a member"),
+        "{again}"
+    );
     for index in ["one", "two"] {
         assert_eq!(
             crate::replication_follow::status(&node, &format!("{index}-copy"))["status"],

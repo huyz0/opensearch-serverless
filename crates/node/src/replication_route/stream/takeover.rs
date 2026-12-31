@@ -20,7 +20,7 @@ use super::super::ReplicationService;
 use super::super::bootstrap::Job;
 use super::super::settings::Tuning;
 use super::{BUCKET_RETRY_MILLIS, Inner, MAX_NUDGED};
-use crate::writer::migrate::follow::{self, Follow, State};
+use crate::writer::migrate::follow::{self, Follow, State, Why};
 
 /// The lease lifetime assumed of members that name none.
 const LIFETIME_MILLIS: u64 = 60_000;
@@ -268,7 +268,8 @@ impl ReplicationService {
             // The remote is not configured here: failed, naming why.
             // ALLOC: error path; one message.
             let why = format!("remote [{}] is not configured", claimed.leader_alias);
-            if let Ok(Some(_)) = self.rewrite(&claimed, generation, State::Failed, Some(why)) {
+            let reason = Some((Why::FirstCopyFailed, why));
+            if let Ok(Some(_)) = self.rewrite(&claimed, generation, State::Failed, reason) {
                 self.mark_final(&claimed);
             }
             return;

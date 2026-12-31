@@ -9,7 +9,7 @@
 //! migration routes answer it through the hook they set here.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use oss_transport::actions::leader_poll::{LeaderPollRequest, LeaderPollResponse};
@@ -45,6 +45,12 @@ pub struct Nudges {
     /// The cluster settings in force, which the node's settings poll
     /// replaces: the follow worker reads its settings here, with no request.
     settings: OnceLock<Arc<oss_types::settings::Live>>,
+    /// Reads of a leader bucket this node's follows made themselves after
+    /// asking its poller while it was reading the bucket itself.
+    leader_busy: AtomicU64,
+    /// Reads of a leader bucket this node's follows made themselves after
+    /// asking its poller for any other reason: unreached, refused, behind.
+    leader_fallbacks: AtomicU64,
 }
 
 /// A run's place in [`Nudges`], left when dropped.
@@ -135,6 +141,27 @@ impl Nudges {
                 "replication is not running on the poller".to_owned(),
             ),
         }
+    }
+
+    /// Notes a read of a leader bucket this node made itself after asking
+    /// its poller, which was `busy` reading it or answered no for another
+    /// reason.
+    pub(crate) fn note_leader_fallback(&self, busy: bool) {
+        let count = if busy {
+            &self.leader_busy
+        } else {
+            &self.leader_fallbacks
+        };
+        count.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The reads of a leader bucket this node made itself after asking its
+    /// poller, so far: those while the poller was reading it, and the rest.
+    pub fn leader_fallbacks(&self) -> (u64, u64) {
+        (
+            self.leader_busy.load(Ordering::Relaxed),
+            self.leader_fallbacks.load(Ordering::Relaxed),
+        )
     }
 
     /// Sets the cluster settings in force; the first set stays.
@@ -379,5 +406,14 @@ mod tests {
             assert!(!seat.take(), "once");
         }
         assert!(!nudges.nudge("m"), "the run left");
+    }
+
+    #[test]
+    fn a_node_counts_its_own_reads_of_a_leader_bucket_by_why() {
+        let nudges = Nudges::default();
+        nudges.note_leader_fallback(true);
+        nudges.note_leader_fallback(false);
+        nudges.note_leader_fallback(false);
+        assert_eq!(nudges.leader_fallbacks(), (1, 2));
     }
 }

@@ -125,6 +125,8 @@ pub(crate) const ALL_ACCESS: &[&str] = &[
     "/_serverless/slot_moves/_names",
     "/_serverless/slot_moves/_seal",
     "/_plugins/_replication/{index}/_start",
+    "/_plugins/_replication/{index}/_pause",
+    "/_plugins/_replication/{index}/_resume",
     "/_plugins/_replication/{index}/_status",
     "/_plugins/_replication/{index}/_stop",
     "/{index}/_serverless/release",
