@@ -198,6 +198,8 @@ class Move:
                                       {"persistent": {SLOTS_KEY: slot_map.text()}})
         if status == 200:
             return
+        if status == 0:
+            raise plan.Refused(f"[{cid}] PUT /_cluster/settings reached no node: {answer}")
         held, _ = cluster.settings()
         text = held.get(SLOTS_KEY)
         if text and text != slot_map.text():
