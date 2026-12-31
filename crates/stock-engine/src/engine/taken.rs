@@ -82,25 +82,38 @@ impl LocalShard<'_> {
     }
 
     /// The merge a full tier of small segments wants, when the node's gate
-    /// allows it, to run without the shard; `None` when none is due. A take
-    /// that fails is counted as a failed merge, not a failed shard: the
+    /// allows it, to run without the shard; `None` when none is due.
+    ///
+    /// # Errors
+    ///
+    /// The take failing, counted as a failed merge, not a failed shard: the
     /// segments stay as they are.
-    pub fn take_merge(&mut self) -> Option<ShardMerge> {
+    pub fn take_merge(&mut self) -> Result<Option<ShardMerge>, String> {
         if self.failure().is_some() {
-            return None;
+            return Ok(None);
         }
-        self.shard.take_merge().ok().flatten()
+        self.shard.take_merge()
+    }
+
+    /// Makes a merge the node's gate refused due again
+    /// ([`Self::take_merge`] then retries it).
+    pub fn retry_refused_merge(&mut self) {
+        self.shard.retry_refused_merge();
     }
 
     /// Publishes a merge that ran; the next refresh commits it. A failed or
     /// refused merge leaves the segments as they were and does not fail the
     /// shard, as a merge failing in a refresh does not.
-    pub fn publish_merge(&mut self, ran: RanShardMerge) -> bool {
-        let published = self.shard.publish_merge(ran).unwrap_or(false);
+    ///
+    /// # Errors
+    ///
+    /// The writer refusing the publish, counted as a failed merge.
+    pub fn publish_merge(&mut self, ran: RanShardMerge) -> Result<bool, String> {
+        let published = self.shard.publish_merge(ran)?;
         if published {
             self.dirty = true;
         }
-        published
+        Ok(published)
     }
 
     /// Gives up the merge in flight, whose result is then only discarded.

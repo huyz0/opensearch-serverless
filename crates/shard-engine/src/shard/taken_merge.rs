@@ -84,6 +84,7 @@ impl Shard<'_> {
     pub fn take_merge(&mut self) -> Result<Option<ShardMerge>, String> {
         if let Some(merging) = &mut self.merging {
             merging.due = false;
+            merging.refused = false;
         }
         if self.writer.merge_in_flight() {
             return Ok(None);
@@ -100,14 +101,33 @@ impl Shard<'_> {
                 let Some(gate) = self.merge_gate().cloned() else {
                     return Ok(None);
                 };
-                self.writer
+                let mut refused = false;
+                let taken = self
+                    .writer
                     .take_merge_with_admission(&config, |bytes, max_docs| {
-                        gate.try_start(native_peak(native, bytes, max_docs))
+                        let guard = gate.try_start(native_peak(native, bytes, max_docs));
+                        refused = guard.is_none();
+                        guard
                     })
-                    .map(|taken| taken.map(|(taken, guard)| ShardMerge { taken, guard }))
+                    .map(|taken| taken.map(|(taken, guard)| ShardMerge { taken, guard }));
+                if refused {
+                    self.note_refused();
+                }
+                taken
             }
         };
-        taken.map_err(|e| message(&e))
+        taken.map_err(|e| {
+            self.merge_failures = self.merge_failures.saturating_add(1);
+            message(&e)
+        })
+    }
+
+    /// Makes a merge the gate refused due again, for a caller that retries
+    /// on a schedule of its own rather than at each use of the shard.
+    pub fn retry_refused_merge(&mut self) {
+        if let Some(merging) = &mut self.merging {
+            merging.due |= std::mem::take(&mut merging.refused);
+        }
     }
 
     /// Puts the merged segment in place of its sources; the next refresh

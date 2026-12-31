@@ -244,9 +244,13 @@ mod tests {
             let slot = member.stock.slot(&member.shard).expect("held");
             // The merges run on threads of their own: the last one's
             // segment is committed by the refresh after it publishes.
-            while lock(&slot).merges.running() {
+            for _ in 0..2_000 {
+                if !lock(&slot).merges.running() {
+                    break;
+                }
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
+            assert!(!lock(&slot).merges.running(), "the merge did not end");
             lock(&slot).engine(|s| s.refresh().expect("refresh"));
             let count = lock(&slot).engine(|s| {
                 s.shard()

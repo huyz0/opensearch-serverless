@@ -5,7 +5,9 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::sync_channel;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use super::upkeep::{Knobs, SHARD_INACTIVE};
 
 use super::search::tests::{Member, member_with, state, write};
 use super::shards::lock;
@@ -38,7 +40,7 @@ fn slot(member: &Member) -> Arc<std::sync::Mutex<Slot>> {
 
 /// Writes `n` documents, each refreshed into a segment of its own.
 fn segments(member: &Member, from: i64, n: i64) {
-    for i in from..from + n {
+    for i in from..from.saturating_add(n) {
         let id = format!("d{i}");
         write(member, &[(id.as_str(), i, "t")]);
         lock(&slot(member)).with(|s| s.refresh().expect("refresh"));
@@ -149,4 +151,36 @@ fn a_copy_reset_during_a_merge_reopens_without_it() {
     lock(&slot).engine(|s| s.refresh().expect("refresh"));
     let docs = lock(&slot).engine(|s| s.shard().live_docs()).flatten();
     assert_eq!(docs, Some(5));
+}
+
+#[test]
+fn the_upkeep_commits_a_merge_published_on_a_copy_no_longer_written() {
+    let member = merging("stock-merge-idle");
+    let slot = slot(&member);
+    let (started, on_start) = sync_channel(0);
+    let (go, gate) = sync_channel(0);
+    *lock(&slot).merges.pause.lock().unwrap() = Some((started, gate));
+    segments(&member, 0, 3);
+    on_start
+        .recv_timeout(Duration::from_secs(30))
+        .expect("a merge started");
+    let tend = |at: Instant| {
+        member
+            .stock
+            .tend((&member.shard, &slot), Knobs::default(), at)
+    };
+    // The copy goes idle and has its one idle flush while the merge runs.
+    let now = Instant::now();
+    tend(now);
+    assert!(tend(now + SHARD_INACTIVE).flushed, "the idle flush");
+    assert!(!tend(now + SHARD_INACTIVE).flushed, "only one");
+    go.send(()).unwrap();
+    wait_idle(&slot);
+    assert_eq!(lock(&slot).merges.published.load(Ordering::Relaxed), 1);
+    assert_eq!(committed_segments(&slot), 3, "published, not committed");
+    let later = now + SHARD_INACTIVE + Duration::from_secs(1);
+    assert!(tend(later).flushed, "the upkeep commits the merge");
+    let after = committed_segments(&slot);
+    assert!(after < 3, "{after} segments committed after the merge");
+    assert!(!tend(later).flushed, "and flushes no more");
 }

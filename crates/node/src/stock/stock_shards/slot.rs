@@ -424,8 +424,10 @@ impl Slot {
     /// The copy not open, or the engine failing: the caller then shuts the
     /// copy and lets it go.
     pub(super) fn reset_to_global_checkpoint(&mut self, primary_term: i64) -> Result<u64, String> {
+        // The engine alone: a merge the flush makes due is not started only
+        // to be ended below.
         let schema = self
-            .with(|s| -> Result<Schema, EngineError> {
+            .engine(|s| -> Result<Schema, EngineError> {
                 s.sync()?;
                 s.flush(true)?;
                 Ok(s.schema())

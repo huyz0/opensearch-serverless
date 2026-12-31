@@ -320,6 +320,14 @@ impl StockShards {
                 held.refreshed
                     .is_none_or(|at| now.saturating_duration_since(at) >= every)
             });
+        // A merge published on a copy no longer written: nothing else
+        // commits it, so the upkeep does, as Java flushes an inactive
+        // shard once its merges end.
+        let merged = held.upkeep.last_write.is_none()
+            && held
+                .merges
+                .owed
+                .swap(false, std::sync::atomic::Ordering::Relaxed);
         let check_sync = held
             .upkeep
             .sync_checked
@@ -328,7 +336,10 @@ impl StockShards {
             if let Some(threshold) = knobs.faiss_build_threshold {
                 s.set_stock_faiss_build_threshold(threshold);
             }
-            if idle || s.should_periodically_flush(knobs.flush_threshold) {
+            // A merge the node's gate refused is tried again each tick,
+            // not at each bulk.
+            s.retry_refused_merge();
+            if idle || merged || s.should_periodically_flush(knobs.flush_threshold) {
                 s.flush(false)?;
                 done.flushed = true;
             } else if s.should_roll_translog_generation(knobs.generation_threshold) {

@@ -47,6 +47,9 @@ pub(super) struct Merging {
     pub(super) taken: bool,
     /// A refresh committed since the last take: a merge may be due.
     pub(super) due: bool,
+    /// The gate refused the last merge due; [`Shard::retry_refused_merge`]
+    /// makes it due again.
+    pub(super) refused: bool,
 }
 
 /// How a merge is admitted: a guard taken for the segments the policy may
@@ -112,6 +115,7 @@ impl<'d> Shard<'d> {
             gate,
             taken: false,
             due: false,
+            refused: false,
         });
         self
     }
@@ -133,11 +137,11 @@ impl<'d> Shard<'d> {
     /// the guard is held, and a merge changes the writer's view alone: the
     /// caller commits again to make it durable.
     pub(super) fn merge_small_segments(&mut self) -> Result<bool, String> {
-        if let Some(merging) = &mut self.merging {
-            if merging.taken {
-                merging.due = true;
-                return Ok(false);
-            }
+        if let Some(merging) = &mut self.merging
+            && merging.taken
+        {
+            merging.due = true;
+            return Ok(false);
         }
         let before = self.writer.segment_infos().segments.len();
         let Some((config, admission)) = self.merge_admission()? else {
@@ -172,8 +176,10 @@ impl<'d> Shard<'d> {
 
     /// The policy a merge is picked by and how it is admitted, when a tier
     /// is full and, for an ordinary mapping, the gate allows it; `None`
-    /// otherwise.
-    pub(super) fn merge_admission(&self) -> Result<Option<(MergePolicyConfig, Admission)>, String> {
+    /// otherwise, noting a gate that refused.
+    pub(super) fn merge_admission(
+        &mut self,
+    ) -> Result<Option<(MergePolicyConfig, Admission)>, String> {
         let Some(merging) = &self.merging else {
             return Ok(None);
         };
@@ -191,6 +197,7 @@ impl<'d> Shard<'d> {
                 .min(settings.max_merged_segment_bytes)
                 .saturating_mul(2);
             let Some(guard) = merging.gate.try_start(peak) else {
+                self.note_refused();
                 return Ok(None);
             };
             Admission::Ordinary(guard)
@@ -205,6 +212,13 @@ impl<'d> Shard<'d> {
             ..MergePolicyConfig::default()
         };
         Ok(Some((config, admission)))
+    }
+
+    /// Notes that the gate refused a merge the tier wants.
+    pub(super) fn note_refused(&mut self) {
+        if let Some(merging) = &mut self.merging {
+            merging.refused = true;
+        }
     }
 
     /// The gate this shard asks before a merge.

@@ -8,7 +8,7 @@
 //! ([spec](../../../../../docs/specs/stock-copy-merges/SPEC.md)).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[cfg(test)]
 use std::sync::mpsc::{Receiver, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
@@ -32,6 +32,10 @@ pub(crate) struct Merges {
     ran: Condvar,
     /// Merges published so far.
     pub(super) published: AtomicU64,
+    /// A merge published since the copy's upkeep last flushed it: a copy
+    /// no longer written commits it there, as Java flushes an inactive
+    /// shard after its merges.
+    pub(super) owed: AtomicBool,
     /// Holds the next merge before it runs, for a test.
     #[cfg(test)]
     pub(super) pause: Mutex<Option<(SyncSender<()>, Receiver<()>)>>,
@@ -46,7 +50,7 @@ struct Running {
 enum Phase {
     Running,
     /// The run ended: what it wrote waits for the publish.
-    Ran(RanShardMerge),
+    Ran(Box<RanShardMerge>),
     /// The run's thread unwound outside the merge; nothing to publish.
     Lost,
 }
@@ -104,23 +108,25 @@ impl Slot {
     /// Takes the merge a refresh made due and starts its thread; called
     /// holding the copy after each use of its engine.
     pub(super) fn start_due_merge(&mut self) {
-        let Some(me) = self.merges.me.get().cloned() else {
-            return;
-        };
-        if self.merges.running() {
+        // One check under the copy's lock on the common path: a merge in
+        // flight is not due either.
+        if self.engine(|engine| engine.merge_due()) != Some(true) || self.merges.running() {
             return;
         }
-        let Some(dir) = self.directory() else {
+        let (Some(me), Some(dir)) = (self.merges.me.get().cloned(), self.directory()) else {
             return;
         };
-        let Some(Some(merge)) = self.engine(|engine| {
-            if engine.merge_due() {
-                engine.take_merge()
-            } else {
-                None
+        let merge = match self.engine(|engine| engine.take_merge()) {
+            Some(Ok(Some(merge))) => merge,
+            Some(Err(reason)) => {
+                oss_obs::warn!(
+                    "a stock copy's merge could not be taken",
+                    allocation_id = self.allocation_id.as_str(),
+                    reason = reason.as_str()
+                );
+                return;
             }
-        }) else {
-            return;
+            _ => return,
         };
         let id = NEXT_MERGE.fetch_add(1, Ordering::Relaxed);
         *self.merges.state() = Some(Running {
@@ -129,9 +135,12 @@ impl Slot {
             phase: Phase::Running,
         });
         let merges = Arc::clone(&self.merges);
+        let allocation_id = self.allocation_id.clone();
+        // ALLOC: a thread and its name per merge taken; the merge gate
+        // bounds merges in flight.
         let spawned = std::thread::Builder::new()
             .name("stock-merge".to_owned())
-            .spawn(move || run(merge, (&dir, &merges, &me), id));
+            .spawn(move || run(merge, (&dir, &merges, &me), id, &allocation_id));
         if spawned.is_err() {
             // No thread: the merge never ran and wrote nothing.
             *self.merges.state() = None;
@@ -155,17 +164,25 @@ impl Slot {
 
 /// The merge's thread: runs it without the copy, then publishes it holding
 /// the copy, unless the copy ended it meanwhile.
-fn run(merge: ShardMerge, (dir, merges, me): (&FsDirectory, &Merges, &Weak<Mutex<Slot>>), id: u64) {
-    #[cfg(test)]
-    {
-        let pause = merges.pause.lock().unwrap().take();
-        if let Some((started, go)) = pause {
-            started.send(()).unwrap();
-            go.recv().unwrap();
+fn run(
+    merge: ShardMerge,
+    (dir, merges, me): (&FsDirectory, &Merges, &Weak<Mutex<Slot>>),
+    id: u64,
+    allocation_id: &str,
+) {
+    let phase = match catch_unwind(AssertUnwindSafe(|| {
+        #[cfg(test)]
+        {
+            let pause = merges.pause.lock().unwrap().take();
+            if let Some((started, go)) = pause {
+                started.send(()).unwrap();
+                go.recv().unwrap();
+            }
         }
-    }
-    let phase = match catch_unwind(AssertUnwindSafe(|| merge.run(dir))) {
-        Ok(ran) => Phase::Ran(ran),
+        merge.run(dir)
+    })) {
+        // ALLOC: one result per merge run, off the request path.
+        Ok(ran) => Phase::Ran(Box::new(ran)),
         Err(_) => Phase::Lost,
     };
     merges.ended(id, phase);
@@ -176,12 +193,29 @@ fn run(merge: ShardMerge, (dir, merges, me): (&FsDirectory, &Merges, &Weak<Mutex
     let mut held = lock_now(&slot);
     match merges.take(id) {
         Some(Phase::Ran(ran)) => {
-            let published = held.engine(|engine| engine.publish_merge(ran));
-            if published == Some(true) {
-                merges.published.fetch_add(1, Ordering::Relaxed);
+            let mut ran = Some(*ran);
+            match held.engine(|engine| ran.take().map(|ran| engine.publish_merge(ran))) {
+                Some(Some(Ok(true))) => {
+                    merges.published.fetch_add(1, Ordering::Relaxed);
+                    merges.owed.store(true, Ordering::Relaxed);
+                }
+                Some(Some(Err(reason))) => oss_obs::warn!(
+                    "a stock copy's merge could not be published",
+                    allocation_id = allocation_id,
+                    reason = reason.as_str()
+                ),
+                _ => {}
+            }
+            // No engine to publish into: delete what the run wrote.
+            if let Some(ran) = ran {
+                ran.discard(dir);
             }
         }
         Some(Phase::Lost) => {
+            oss_obs::warn!(
+                "a stock copy's merge panicked; its segments stay as they were",
+                allocation_id = allocation_id
+            );
             held.engine(|engine| engine.cancel_merge());
         }
         Some(Phase::Running) | None => {}

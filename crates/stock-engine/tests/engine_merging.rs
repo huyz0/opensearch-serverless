@@ -29,9 +29,9 @@ fn merge_if_due(shard: &mut LocalShard<'_>, dir: &dyn lucene_store::Directory) {
     if !shard.merge_due() {
         return;
     }
-    if let Some(merge) = shard.take_merge() {
+    if let Some(merge) = shard.take_merge().expect("take") {
         let ran = merge.run(dir);
-        shard.publish_merge(ran);
+        shard.publish_merge(ran).expect("publish");
     }
 }
 
@@ -219,9 +219,9 @@ fn writes_and_refreshes_go_on_while_a_taken_merge_runs() {
             .len()
     };
     assert_eq!(segments(&shard), 4, "a refresh merges nothing itself");
-    let merge = shard.take_merge().expect("a tier is full");
+    let merge = shard.take_merge().expect("take").expect("a tier is full");
     assert!(!shard.merge_due(), "one merge at a time");
-    assert!(shard.take_merge().is_none());
+    assert!(shard.take_merge().expect("take").is_none());
     // While it runs: a new document, an update and a delete, refreshed.
     index(&mut shard, 4);
     index(&mut shard, 0);
@@ -230,7 +230,7 @@ fn writes_and_refreshes_go_on_while_a_taken_merge_runs() {
         .expect("deleted");
     shard.refresh().expect("refresh");
     let ran = std::thread::scope(|s| s.spawn(|| merge.run(&dir)).join().unwrap());
-    assert!(shard.publish_merge(ran));
+    assert!(shard.publish_merge(ran).expect("publish"));
     shard.refresh().expect("the publish is committed");
     assert!(segments(&shard) < 6);
     for i in [0, 2, 3, 4] {
@@ -279,7 +279,7 @@ fn a_cancelled_merge_is_discarded() {
         shard.refresh().expect("refresh");
     }
     let before = lucene_store::Directory::list_all(&dir).expect("list");
-    let merge = shard.take_merge().expect("due");
+    let merge = shard.take_merge().expect("take").expect("due");
     shard.cancel_merge();
     let ran = merge.run(&dir);
     assert!(ran.failed(), "a cancelled merge stops at its first write");
@@ -288,5 +288,72 @@ fn a_cancelled_merge_is_discarded() {
         lucene_store::Directory::list_all(&dir).expect("list"),
         before
     );
-    assert!(shard.take_merge().is_some(), "the sources merge again");
+    assert!(
+        shard.take_merge().expect("take").is_some(),
+        "the sources merge again"
+    );
+}
+
+/// Refuses merges until opened.
+#[derive(Default)]
+struct Shut(std::sync::atomic::AtomicBool);
+
+impl MergeGate for Shut {
+    fn try_start(&self, _bytes: u64) -> Option<Box<dyn MergeGuard>> {
+        self.0
+            .load(Ordering::Relaxed)
+            .then(|| Box::new(()) as Box<dyn MergeGuard>)
+    }
+}
+
+/// A merge the gate refused is not due again until the caller retries it,
+/// and is taken then.
+#[test]
+fn a_merge_the_gate_refused_is_taken_on_retry() {
+    let settings = MergeSettings {
+        segments_per_tier: 2,
+        max_merge_at_once: 10,
+        max_merged_segment_bytes: 64 << 20,
+    };
+    let source: MergeSource = Arc::new(move || settings.clone());
+    let gate = Arc::new(Shut::default());
+    let (dir, disk) = (ByteBuffersDirectory::new(), Arc::new(MemDisk::new()));
+    let mut shard = LocalShard::create(
+        &dir,
+        disk as Arc<dyn TranslogDisk>,
+        schema(Some((source, Arc::clone(&gate) as Arc<dyn MergeGate>))),
+        1,
+        Box::new(|| 0),
+    )
+    .expect("creates");
+    for i in 0..4 {
+        let body = format!(r#"{{"n":{i}}}"#);
+        shard
+            .index(
+                &format!("d{i}"),
+                body.as_bytes(),
+                None,
+                false,
+                &Expect::default(),
+            )
+            .expect("indexed");
+        shard.refresh().expect("refresh");
+    }
+    assert!(shard.merge_due());
+    assert!(
+        shard.take_merge().expect("take").is_none(),
+        "the gate refuses"
+    );
+    assert!(!shard.merge_due());
+    shard.retry_refused_merge();
+    assert!(shard.merge_due(), "a refused merge is due again on retry");
+    gate.0.store(true, Ordering::Relaxed);
+    let merge = shard
+        .take_merge()
+        .expect("take")
+        .expect("the gate allows it");
+    let ran = merge.run(&dir);
+    assert!(shard.publish_merge(ran).expect("publish"));
+    shard.retry_refused_merge();
+    assert!(!shard.merge_due(), "nothing refused since");
 }
