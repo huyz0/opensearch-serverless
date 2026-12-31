@@ -185,7 +185,7 @@ impl ReplicationService {
                 return Err(handed(record, shard));
             }
             if let Fenced::Written = self.fence(record, shard, &mut register)? {
-                // A writer published it: only an earlier land's commit stands.
+                // A writer published it: refused unless nothing was to land.
                 self.check_written(&copy, record, shard, (&mut register, &mut buffers))?;
                 continue;
             }
@@ -231,9 +231,10 @@ impl ReplicationService {
         Ok(head.owner_node_id.is_some())
     }
 
-    /// Refuses `shard`, which a writer published, unless it names the
-    /// leader's sealed commit's files: a stop that was not a land's may
-    /// have handed it over short of them.
+    /// Refuses `shard`, which a writer published, unless the leader has no
+    /// commit to land: a writer's manifest is never read as a copy of the
+    /// leader's, and a stop that was not a land's may have handed it over
+    /// short of it.
     fn check_written(
         &self,
         copy: &FollowCopy,
