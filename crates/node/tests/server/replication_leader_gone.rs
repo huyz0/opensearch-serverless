@@ -36,12 +36,16 @@ fn make(leader: &Node, index: &str) {
     index_docs(leader, index, 0, 4);
 }
 
-/// Waits until `follower`'s status is `PAUSED`, for up to a minute.
+/// Waits until `follower` is paused by the stream itself (a reason that
+/// starts `AutoPaused: `), for up to a minute: a pause by hand never counts.
 fn wait_paused(node: &Node, follower: &str) -> serde_json::Value {
     let started = Instant::now();
     loop {
         let now = status(node, follower);
-        if now["status"] == "PAUSED" {
+        let auto = now["reason"]
+            .as_str()
+            .is_some_and(|r| r.starts_with("AutoPaused: "));
+        if now["status"] == "PAUSED" && auto {
             return now;
         }
         assert!(started.elapsed() < Duration::from_secs(60), "still {now}");
@@ -153,7 +157,8 @@ fn a_follow_learns_its_leader_moved_was_deleted_or_was_replaced() {
     make(&leader, "metrics");
     let r = call(&node, "POST", "/_plugins/_replication/mcopy/_resume", None);
     assert_eq!(r.status, 200, "{}", r.text());
-    wait_status(&node, "mcopy", "SYNCING");
+    // No wait for SYNCING here: the first step after the resume may
+    // already have paused it again.
     let paused = wait_paused(&node, "mcopy");
     let reason = paused["reason"].as_str().unwrap_or_default();
     assert!(reason.contains("created again"), "{paused}");
