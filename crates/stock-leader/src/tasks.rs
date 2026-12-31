@@ -363,6 +363,23 @@ impl<K: Hash + Eq + Clone, T> TaskQueue<K, T> {
         all
     }
 
+    /// What `pendingTasks()` would list, without listing it: how many
+    /// (the batch executing and every run), and how long the oldest run
+    /// still waiting has waited (`getMaxTaskWaitTime`).
+    pub fn load(&self, now_ms: u64) -> (usize, u64) {
+        let oldest = self
+            .runs
+            .values()
+            .map(|run| run.submitted_ms)
+            .min()
+            .map_or(0, |at| now_ms.saturating_sub(at));
+        let count = self
+            .runs
+            .len()
+            .saturating_add(usize::from(self.executing.is_some()));
+        (count, oldest)
+    }
+
     /// `pendingTasks()`: the batch executing first, then every run, most
     /// urgent and oldest first.
     pub fn pending(&self, now_ms: u64) -> Vec<PendingTask> {

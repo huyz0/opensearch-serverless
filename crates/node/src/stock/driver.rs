@@ -321,8 +321,10 @@ impl Run {
             };
             self.stood(out);
         }
+        let now = self.now();
         if let Some(stand) = self.stand.as_mut() {
             self.handing_on.set(stand.unserved(follower));
+            self.handing_on.set_load(stand.load(now));
         }
     }
 

@@ -40,3 +40,6 @@ java -cp "$CP:out" org.opensearch.indices.recovery.RecoveryRecordings > crates/s
 ```
 
 `crates/stock-wire/tests/recovery.rs` checks every row and builds the messages a Rust node sends from values; `tests/recovery_live.rs` replays the four peer recoveries and five global checkpoint syncs of the three-node recording.
+
+`cluster-health.txt` is `cluster:monitor/health` as a stock 3.10.0 cluster sent it from a node that was not the manager, and the manager's answers, recorded by `scripts/stock-rig/rig.py up --nodes 3 --record DIR` around five `GET _cluster/health` calls (each row's description names the call): the message after the frame's variable header, in hex. `crates/stock-wire/tests/cluster_health.rs` reads every row and writes it back to the same bytes.
+

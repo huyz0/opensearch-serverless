@@ -105,7 +105,10 @@ impl Newest {
 pub(crate) fn note(answering: &Answering, out: &Out) {
     match out {
         Out::Committed(committed) => answering.newest.offer(committed),
-        Out::Apply(state) => answering.newest.offer_state(state),
+        Out::Apply(state) => {
+            answering.newest.offer_state(state);
+            answering.wake.poke();
+        }
         Out::Send { .. } | Out::Reply { .. } | Out::Fail { .. } => {}
     }
 }
