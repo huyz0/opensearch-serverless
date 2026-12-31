@@ -5,6 +5,7 @@ import re
 import time
 
 import plan
+import record
 from common import LONG, POLL, q, say
 
 
@@ -19,6 +20,10 @@ def retire(move, source):
     if source == move.to or source not in move.clusters:
         raise plan.Refused(f"--from [{source}] is another --cluster than --to")
     move.settle_once()
+    # The move's record, when its source keeps one: retiring, then retired.
+    held = any(record.same_span(move, e) for e in record.open_moves(move, source))
+    if held and record.take(move, source)["step"] == "flipped":
+        record.mark(move, "retiring")
     src = move.clusters[source]
     left = []
     for name, kind in move.names(source, current.epoch):
@@ -66,6 +71,8 @@ def retire(move, source):
         raise plan.Refused(f"[{source}] keeps {sorted(left)}: aliases, data streams, "
                            "indices no move sealed or the target does not hold; "
                            "an administrator decides")
+    if move.record:
+        record.mark(move, "retired")
     say(f"[{source}] holds no copy in slots {move.lo}-{move.hi}")
 
 

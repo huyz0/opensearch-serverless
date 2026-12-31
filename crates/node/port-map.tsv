@@ -1939,3 +1939,6 @@ src/stock/stock_shards/merging.rs	new		the merge settings and gate of the stock 
 src/stock/stock_shards/search_refresh_tests.rs	new		tests of how a stock copy's search reads its refresh interval, split from search_tests.rs
 src/replication_route/moving_ends.rs	new		the target's read of a move's follow and its drop of a move called off; no Java counterpart
 src/replication_route/retire.rs	new		the source's retire of the copy a move sealed and ended at another cluster; no Java counterpart
+src/replication_route/move_record.rs	new		a slot move's record on its source: the open moves in one register, which run drives each, steps that only go forward, an ended move's own record
+src/replication_route/move_record_tests.rs	new		a slot move's record: a span taken over by a second run, overlaps refused, steps forward only, the open register's bound
+src/replication_route/move_record_route.rs	new		the routes that take, step and read a slot move's record, the open register moved by compare-and-swap

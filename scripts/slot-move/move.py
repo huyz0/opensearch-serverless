@@ -58,6 +58,13 @@ Steps, each printed as it ends:
    after the land, writes still answered 503 in the span, for the run to
    be resumed or called off.
 
+The source keeps a record of the move (AC-39, record.py): the run takes
+it when it starts or resumes the move, taking it over from the run before
+(which is then refused at its next step), and steps it frozen, flipped,
+calling off and called off as the map does. A move into a cluster that
+holds an open record of a slot of the span past its flip is refused until
+that cluster retired its copies.
+
 Calls answering 409 or 503, and calls that reach no node, are asked again
 every 2 s for up to `--wait-seconds`; any other refusal ends the run.
 
@@ -86,7 +93,9 @@ import time
 import urllib.error
 import urllib.request
 
+import abort
 import plan
+import record
 import retire
 from common import LONG, POLL, q, say
 
@@ -162,6 +171,9 @@ class Move:
         self.settled = False
         self.followed = None
         self.losses = 0
+        self.run_id = record.new_run()
+        # (source, id) of the move's record this run took.
+        self.record = None
         # How far the span went in this run, so a span sent back by another
         # run ends it instead of being moved again.
         self.reached = 0
@@ -333,9 +345,17 @@ class Move:
             todo = plan.step(where, self.to)
             self.check_progress(plan.progress(where, self.to))
             if todo == "done":
+                if self.record:
+                    record.mark(self, "flipped")
+                else:
+                    record.finish(self, "flipped")
                 say(f"slots {self.lo}-{self.hi} are [{self.to}]'s")
                 return True
             source = where[1]
+            if self.record is None:
+                if todo == "start":
+                    record.check_not_back(self)
+                record.take(self, source)
             if todo == "start":
                 self.write(plan.with_span(current, self.lo, self.hi, source, self.to), source)
                 continue
@@ -345,6 +365,7 @@ class Move:
                 self.frozen_at = int(time.time() * 1000)
                 self.write(plan.with_span(current, self.lo, self.hi, source, self.to, True), source)
             else:
+                record.mark(self, "frozen")
                 self.land(source, current.epoch)
                 if self.stop_before_flip:
                     say("landed; stopped before the flip")
@@ -407,52 +428,10 @@ class Move:
                 self.lost(e)
 
     def abort_once(self):
-        """One step of calling the move off; True once it ended."""
-        while True:
-            current = self.read()
-            where = plan.state(current, self.lo, self.hi)
-            self.check_progress(plan.abort_progress(where))
-            if plan.abort_step(where) == "done":
-                say(f"slots {self.lo}-{self.hi} are [{where[1]}]'s; no move to call off")
-                return True
-            source, target = where[1], where[2]
-            if target != self.to:
-                raise plan.Refused(f"the slots move to [{target}], not [{self.to}]")
-            if where[0] == "frozen":
-                # Thawed first: no run can flip the span while copies go.
-                self.write(plan.with_span(current, self.lo, self.hi, source, self.to), source)
-                continue
-            self.settle_once()
-            indices = self.indices(source, current.epoch)
-            self.drop(indices)
-            self.unseal(source, indices)
-            self.write(plan.with_span(current, self.lo, self.hi, source), source)
+        return abort.abort_once(self)
 
     def retire(self, source):
         retire.retire(self, source)
-
-    def drop(self, indices):
-        tgt = self.clusters[self.to]
-        for name in indices:
-            path = f"/_serverless/slot_moves/_drop?index={q(name)}"
-
-            def dropped(path=path):
-                status, answer = tgt.call("POST", path, timeout=LONG)
-                kind = ((answer or {}).get("error") or {}).get("type")
-                # No copy of this move's under the name.
-                if status == 200 or (status == 404 and kind == "resource_not_found_exception"):
-                    return True, None
-                return None, (status, answer)
-            self.retry(f"[{self.to}] POST {path}", dropped)
-        say("dropped the target's copies")
-
-    def unseal(self, source, indices):
-        src = self.clusters[source]
-        for name in indices:
-            self.ask(src, "POST", f"/_serverless/slot_moves/_seal?index={q(name)}&lift=true",
-                     timeout=LONG)
-        say("unsealed the source's indices")
-
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
