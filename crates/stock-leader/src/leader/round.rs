@@ -99,9 +99,10 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
         self.budget.release(previous.version);
         let completed = round.publication.completed_nodes();
         self.trailing = (!round.publication.incomplete().is_empty()).then_some(round);
-        if let Some(published) = self.service.published(version, Ok(())) {
+        let published = self.service.published(version, Ok(())).map(|published| {
             self.answer(published.outcomes);
-        }
+            published.key
+        });
         self.max_term_seen = self.max_term_seen.max(self.coordination.current_term());
         self.check_term_bump();
         if self.life == Life::Leading {
@@ -109,6 +110,9 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
                 Some(target) => self.abdicate(&target),
                 None => self.schedule_reconfiguration(now_ms),
             }
+        }
+        if let Some(key) = published.filter(|_| self.life == Life::Leading) {
+            self.after_published(key, now_ms);
         }
         // `startLagDetector`: after abdicating or standing again nothing
         // is tracked, so this starts no check.

@@ -125,6 +125,7 @@ graph TD
     oss-stock-leader --> oss-stock-cluster-state
     oss-stock-leader --> oss-stock-coordination
     oss-stock-leader --> oss-stock-manager
+    oss-stock-leader --> oss-stock-wire
     oss-stock-leader --> oss-transport
     oss-stock-manager --> oss-stock-cluster-state
     oss-stock-manager --> oss-stock-coordination

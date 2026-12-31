@@ -2476,6 +2476,7 @@ dependencies = [
  "oss-stock-cluster-state",
  "oss-stock-coordination",
  "oss-stock-manager",
+ "oss-stock-wire",
  "oss-transport",
 ]
 

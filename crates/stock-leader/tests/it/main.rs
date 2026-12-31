@@ -23,6 +23,8 @@ mod leader_edges;
 mod leader_reroutes;
 /// The leader's allocation rounds: joins, removals, reroutes.
 mod leader_routing;
+/// The leader's shard-started and shard-failed tasks.
+mod leader_shards;
 /// A leader over a failing store, answered as Java nodes would.
 mod leader_sim;
 /// The leader and terms: missing votes, late answers, pre-votes, later joins.
