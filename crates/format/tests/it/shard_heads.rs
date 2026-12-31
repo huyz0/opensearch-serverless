@@ -136,3 +136,28 @@ fn a_head_of_exactly_the_size_bound_reads_and_one_byte_more_is_refused() {
         Err(FormatError::TooLarge { .. })
     ));
 }
+
+#[test]
+fn a_sealed_head_says_so_and_an_unsealed_one_writes_as_the_javas() {
+    let text = r#"{"index":"i","shard":0,"term":3,"owner_node_id":null,"owner_ephemeral_id":null,"lease_expires_at_millis":0,"index_uuid":"u","serverless_sealed":true}"#;
+    let head = ShardHead::parse(text.as_bytes()).expect("parses");
+    assert!(head.sealed);
+    assert_eq!(written(&head), text);
+    let unsealed = ShardHead {
+        sealed: false,
+        ..head.clone()
+    };
+    assert!(!written(&unsealed).contains("serverless_sealed"));
+    let off = text.replace("true", "false");
+    assert!(!ShardHead::parse(off.as_bytes()).expect("parses").sealed);
+    let wrong = text.replace("true", "1");
+    assert!(matches!(
+        ShardHead::parse(wrong.as_bytes()),
+        Err(FormatError::Corrupt { .. })
+    ));
+    let twice = text.replace("}", r#","serverless_sealed":true}"#);
+    assert!(matches!(
+        ShardHead::parse(twice.as_bytes()),
+        Err(FormatError::Corrupt { .. })
+    ));
+}

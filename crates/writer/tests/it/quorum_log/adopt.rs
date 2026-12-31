@@ -85,6 +85,7 @@ fn won(r: &CRig, n: u32, term: i64) -> ShardHead {
         lease_expires_at_millis: 1_000_000,
         index_uuid: Some(format!("uuid-{n}")),
         writers: vec!["w".to_owned()],
+        sealed: false,
     };
     let key = shard_head_key("", "logs", n);
     let bytes = head.to_bytes().unwrap();

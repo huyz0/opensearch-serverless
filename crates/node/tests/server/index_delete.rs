@@ -126,6 +126,7 @@ fn head(r: &Rig, name: &str, uuid: &str, shard: u32, owner: Option<&str>) -> Str
         lease_expires_at_millis: 0,
         index_uuid: Some(uuid.to_owned()),
         writers: Vec::new(),
+        sealed: false,
     };
     let key = shard_head_key("", name, shard);
     r.store

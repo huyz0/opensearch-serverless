@@ -110,18 +110,20 @@ impl WriterRole {
             ));
         }
         let parent = self.slot_or_open(index, unit).map_err(|e| e.reason)?;
-        let (log_key, ebs) = {
+        let (log_key, ebs, sealed) = {
             let slot = lock(&parent);
-            (slot.key().clone(), slot.ebs())
+            (slot.key().clone(), slot.ebs(), slot.sealed())
         };
-        if ebs {
-            // The slot's mark decides as well as the index the caller gave.
-            // ALLOC: error path; one message.
-            return Err(format!(
-                "[{}][{unit}] {}",
-                index.name,
+        // The slot's marks decide as well as the index the caller gave; a
+        // sealed unit's halves would take writes it refuses.
+        if ebs || sealed {
+            let why = if sealed {
+                "is sealed for a move"
+            } else {
                 super::super::committers::NO_EBS_SPLIT
-            ));
+            };
+            // ALLOC: error path; one message.
+            return Err(format!("[{}][{unit}] {why}", index.name));
         }
         let pin = self
             .committer

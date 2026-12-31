@@ -432,6 +432,8 @@ fn unavailable_kind(reason: &str) -> &'static str {
         "extension_unavailable"
     } else if reason.starts_with(super::migrate::moving::FROZEN) {
         super::migrate::moving::FROZEN
+    } else if reason.starts_with(super::migrate::moving::SEALED) {
+        super::migrate::moving::SEALED
     } else {
         "node_log_exception"
     }

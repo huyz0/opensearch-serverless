@@ -84,6 +84,7 @@ fn take_head_before_first_publication(dir: &TempDir, source: &Node) {
         lease_expires_at_millis: 9999999999999,
         index_uuid: Some(d.uuid.to_string()),
         writers: vec!["owner".into()],
+        sealed: false,
     };
     let key = oss_cluster::heads::shard_head_key("main/", index, 0);
     assert!(matches!(

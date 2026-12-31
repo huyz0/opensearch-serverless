@@ -241,6 +241,7 @@ impl ShardHeadStore {
             index_uuid: index_uuid.map(str::to_owned),
             // ALLOC: none until a writer is named.
             writers: Vec::new(),
+            sealed: false,
         };
         let Some((generation, current)) = self.read_raw(&key)? else {
             let head = owned(1);
@@ -302,6 +303,10 @@ impl ShardHeadStore {
             current.owner_node_id.clone()
         };
         let mut next = owned(current.term.saturating_add(1));
+        if !other_incarnation {
+            // A seal outlives every take of its incarnation.
+            next.sealed = current.sealed;
+        }
         if !other_incarnation && !own_unnamed {
             next.writers = current.writers.clone();
             next = next.with_writer(current.owner_node_id.as_deref());

@@ -1,7 +1,9 @@
 //! What a role asks of whatever opens its shards, and what an open or a
 //! hand-over came to.
 
-use oss_cluster::heads::TransferRead;
+use std::sync::Arc;
+
+use oss_cluster::heads::{Sealing, TransferRead};
 use oss_format::{ShardHead, ShardRef};
 use oss_mem::MemoryBudget;
 use oss_writer::bulk::IndexInfo;
@@ -44,6 +46,11 @@ pub enum HandOver {
     Cannot,
 }
 
+/// Reads a bucket member's latest commit and its version: the bucket and the
+/// index uuid in, `None` before the member's first commit.
+pub type MemberCommitRead =
+    Arc<dyn Fn(&str, &str) -> Result<Option<(Vec<u8>, u64)>, String> + Send + Sync>;
+
 /// What a role asks when a write names a shard it does not hold.
 pub trait ShardOpener: Send + Sync {
     /// Opens `shard` of `index` on `role`.
@@ -53,6 +60,17 @@ pub trait ShardOpener: Send + Sync {
     /// Why the shard cannot be held here, with the holder when another live
     /// node holds it.
     fn open(&self, role: &WriterRole, index: &IndexInfo, shard: u32) -> Result<(), OpenRefused>;
+
+    /// Sets the seal of the head of shard `at` (`(index, uuid, shard)`),
+    /// which this process holds at `term`, to `sealed`, for a move to
+    /// another serverless cluster. An opener with no heads seals nothing.
+    ///
+    /// # Errors
+    ///
+    /// The head store failing.
+    fn seal(&self, _at: (&str, &str, u32), _term: i64, _sealed: bool) -> Result<Sealing, String> {
+        Err("this node's opener keeps no shard heads".to_owned())
+    }
 
     /// Gives back the head of a shard this node closed at `term`, when it
     /// still names this process; whether it did. An opener with no head to

@@ -62,6 +62,7 @@ impl Group {
             lease_expires_at_millis: expires,
             index_uuid: uuid.map(str::to_owned),
             writers: vec!["n1".to_owned()],
+            sealed: false,
         };
         let mut buf = vec![0u8; 4096];
         let len = head.write(&mut buf).unwrap();
@@ -364,6 +365,7 @@ fn a_head_of_an_incarnation_created_during_the_walk_is_kept() {
         lease_expires_at_millis: 0,
         index_uuid: Some(U2.to_owned()),
         writers: vec!["n1".to_owned()],
+        sealed: false,
     };
     let mut buf = vec![0u8; 4096];
     let len = head.write(&mut buf).unwrap();

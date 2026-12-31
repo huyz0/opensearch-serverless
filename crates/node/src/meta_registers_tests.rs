@@ -249,6 +249,7 @@ fn head_writers_read_their_home() {
         lease_expires_at_millis: 1,
         index_uuid: None,
         writers: Vec::new(),
+        sealed: false,
     };
     reads_its_home(|r, blob| {
         let settled = r.head_writers(blob, BASE).settle(&won, &[]).unwrap();

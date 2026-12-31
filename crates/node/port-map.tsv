@@ -218,6 +218,7 @@ src/snapshot_restore_route/clone.rs	new		independent single shard copy with expl
 src/snapshot_route/catalog.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestSnapshotAction.java@3.10.0	Bounded CAT snapshot pages over published markers
 src/snapshot_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/SnapshotHandler.java	the read-only _snapshot routes over the snapshot reader
 src/snapshot_route/status.rs	new		the stock RestSnapshotsStatusAction paths and parameters over native capture records
+src/slot_seal_route.rs	new		the administrator's seal of an index whose slot moves to another serverless cluster; no Java counterpart
 src/snapshot_route/status/render.rs	new		the stock snapshot status projection from native index and shard records
 src/tenants.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/usage/Guardrails.java@feature/serverlessshell	the node side of the tenant levels: roll the ledger up by tenant, step the policy every 10 s, report; no levels act yet
 src/writer/tenant_hooks.rs	new		what the tenant levels hang on a writer role: who is told an index's bucket group when a shard of it opens, and how far a shard's publish age is stretched
@@ -1225,6 +1226,7 @@ src/copy_gate/tests/taken_claim.rs	new		tests of a take kept at the taker's term
 src/writer/opener/taken.rs	new		opening a taken shard on node disks: kept from holders, restored from local copies
 src/writer/opener/handed.rs	new		a hand-over standby of a shard on node disks: kept from holders, restored from local copies
 src/writer/opener/role.rs	new		the writer role asking the opener for a shard a write names, split from opener.rs for its size
+src/writer/opener/seal.rs	new		the opener's head swap for a slot move's seal; no Java counterpart
 src/state_role/backend.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/tests/plugins.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/tests/breaker.rs	new		no Java counterpart (the Java shell keeps registers in the object store)

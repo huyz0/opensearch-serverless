@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use oss_blob::BlobStore;
-use oss_cluster::heads::{Acquisition, ShardHeadStore, TransferRead};
+use oss_cluster::heads::{Acquisition, Sealing, ShardHeadStore, TransferRead};
 use oss_format::{ShardHead, ShardKey, ShardRef};
 use oss_meta::DescriptorStore;
 use oss_writer::bulk::IndexInfo;
@@ -20,11 +20,7 @@ use oss_mem::MemoryBudget;
 mod adopt;
 mod context_aware;
 pub(crate) mod grouping_script;
-
-/// Whether a descriptor's settings turn context-aware segments on.
-pub(crate) fn context_aware_enabled(settings: &[u8]) -> bool {
-    context_aware::of(settings).is_some()
-}
+pub(crate) use context_aware::enabled as context_aware_enabled;
 mod contract;
 mod ebs;
 mod handed;
@@ -32,17 +28,13 @@ mod locks;
 mod open_held;
 mod restore;
 mod role;
+mod seal;
 mod taken;
 use super::takeover::Opening;
 use super::{ModuleLoader, Takeover, WriterRole, publish_age_of};
 pub use adopt::WARM_FETCH_MAX_BYTES;
-pub use contract::{HandOver, OpenRefused, ShardOpener};
+pub use contract::{HandOver, MemberCommitRead, OpenRefused, ShardOpener};
 pub(super) use locks::OpenLocks;
-
-/// Reads a bucket member's latest commit and its version: the bucket and the
-/// index uuid in, `None` before the member's first commit.
-pub type MemberCommitRead =
-    Arc<dyn Fn(&str, &str) -> Result<Option<(Vec<u8>, u64)>, String> + Send + Sync>;
 
 /// Opens shards whose head this process wins and which hold no commit yet.
 pub struct HeadOpener {
@@ -161,6 +153,10 @@ impl ShardOpener for HeadOpener {
         from: Option<&str>,
     ) -> Result<Option<Standby>, String> {
         self.standby_kept(role, at, budget, from)
+    }
+
+    fn seal(&self, at: (&str, &str, u32), term: i64, sealed: bool) -> Result<Sealing, String> {
+        self.seal_head(at, term, sealed)
     }
 
     fn give_back(&self, index: &str, uuid: &str, shard: u32, term: i64) -> bool {
@@ -420,6 +416,7 @@ impl HeadOpener {
             gc_deletes: super::delete_retention::of(record.settings),
             context_aware: context_aware::of(record.settings),
             commit_bytes: 0,
+            sealed: head.sealed,
         };
         // This node's own log, read for an earlier open, names the epochs it
         // had then; the node has written into later ones since, and a shard it

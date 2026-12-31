@@ -8,7 +8,7 @@ use oss_cluster::{LeaseClock, LivenessOracle};
 
 use crate::leases::{BASE, Fleet, TTL, lease};
 
-fn heads(fleet: &Fleet) -> ShardHeadStore {
+pub(super) fn heads(fleet: &Fleet) -> ShardHeadStore {
     let store: Arc<dyn BlobStore> = fleet.store.clone();
     let clock: Arc<dyn LeaseClock> = fleet.clock.clone();
     let oracle = Arc::new(LivenessOracle::new(Arc::new(fleet.node())));
@@ -194,6 +194,7 @@ fn a_head_naming_a_node_alone_is_not_given_back() {
         lease_expires_at_millis: i64::MAX,
         index_uuid: Some("u1".to_owned()),
         writers: Vec::new(),
+        sealed: false,
     };
     fleet
         .store
@@ -346,6 +347,7 @@ fn held_by_n1(writers: &[&str], ephemeral: Option<&str>) -> oss_format::ShardHea
         lease_expires_at_millis: i64::MAX,
         index_uuid: Some("u1".to_owned()),
         writers: writers.iter().map(|w| (*w).to_owned()).collect(),
+        sealed: false,
     }
 }
 

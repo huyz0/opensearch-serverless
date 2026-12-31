@@ -68,6 +68,8 @@ pub(super) struct Opening<'a> {
     /// The bytes of the files of known length the commit it restores
     /// names: charged before they are read (ADR 0219).
     pub(super) commit_bytes: u64,
+    /// Its head is sealed for a move to another serverless cluster.
+    pub(super) sealed: bool,
 }
 
 /// Puts a set of modules back to live writes when a replay ends, however it
@@ -118,6 +120,7 @@ impl WriterRole {
                 gc_deletes: Some(oss_writer::index::GC_DELETES_MILLIS),
                 context_aware: None,
                 commit_bytes: 0,
+                sealed: false,
             },
             |_| Ok(()),
             |_| Ok(None),
@@ -192,6 +195,7 @@ impl WriterRole {
             fill,
         )?;
         slot.set_charge(charge);
+        slot.set_sealed(opening.sealed);
         if index.quorum_logged {
             self.note_ebs(&index.uuid);
             slot.set_ebs();

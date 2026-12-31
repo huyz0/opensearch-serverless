@@ -8,6 +8,11 @@ const MAX_KEY: &str = "index.context_aware.max_partitions";
 /// The bound when the setting is not given.
 const DEFAULT_MAX: usize = 128;
 
+/// Whether a descriptor's settings turn context-aware segments on.
+pub(crate) fn enabled(settings: &[u8]) -> bool {
+    of(settings).is_some()
+}
+
 /// The partitions a shard may take between refreshes when the descriptor
 /// turns the setting on; `None` when it is off, missing or unreadable.
 pub(super) fn of(settings: &[u8]) -> Option<usize> {

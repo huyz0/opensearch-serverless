@@ -299,6 +299,18 @@ impl WriterRole {
         index: &IndexInfo,
         group: &'g [Planned<'g>],
     ) -> Applied<'g> {
+        if slot.sealed() {
+            let reason = super::moving::sealed_reason(index, slot.key().shard);
+            return Applied {
+                // ALLOC: one outcome an item of the group.
+                outcomes: group
+                    .iter()
+                    .map(|_| Err(Failure::Unavailable(reason.clone())))
+                    .collect(),
+                records: Vec::new(),
+                staged: Vec::new(),
+            };
+        }
         let guard = self.splits.guards.get(&index.uuid);
         let Some(generation) = group.iter().find_map(|item| item.op.action.migration) else {
             return apply_group(slot, group, guard);
