@@ -125,6 +125,10 @@ impl Stand {
                 };
                 self.out.push_back(out);
             }
+            Effect::MappingAnswer { call, result } => {
+                self.out
+                    .push_back(super::mapping::answer(call.request, result));
+            }
             Effect::Publish { to, version, form } => self.publish_lead(to, version, form, now),
             Effect::Commit {
                 to,

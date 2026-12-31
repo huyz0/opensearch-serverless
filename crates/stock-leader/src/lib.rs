@@ -53,8 +53,9 @@ pub use joins::{
 pub use lag::{LagDetector, Lagging};
 pub use leader::{
     Allocator, Effect as LeaderEffect, FailedCopy, Handback, Leader, LeaderSettings, LeaderTask,
-    Limits, NODE_LEFT_SOURCE, POST_JOIN_REROUTE, REROUTE_SOURCE, SHARD_FAILED_SOURCE,
-    STARTED_REROUTE, ShardCopy, StateBudget, TaskKey, Unbounded,
+    Limits, MAX_SOURCE_BYTES, MappingFailure, MappingTask, NODE_LEFT_SOURCE, POST_JOIN_REROUTE,
+    REROUTE_SOURCE, SHARD_FAILED_SOURCE, STARTED_REROUTE, ShardCopy, StateBudget, TaskKey,
+    Unbounded,
 };
 pub use publication::{
     Bodies, Coordination, Effect, Finished, Form, Publication, SendFailure, TargetState,

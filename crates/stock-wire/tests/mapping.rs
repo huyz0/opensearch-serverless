@@ -39,9 +39,25 @@ fn a_data_nodes_auto_put_names_one_concrete_index_and_waits_for_no_ack() {
     let index = request.concrete_index.clone().unwrap();
     assert_eq!(index.name, "map-fx");
     assert_eq!(index.uuid.len(), 22);
-    assert_eq!(request.timeout, TimeValue { duration: 0, unit: 2 });
-    assert_eq!(request.cluster_manager_timeout, TimeValue { duration: 30, unit: 3 });
-    assert!(request.source.starts_with(r#"{"_doc":{"properties":{"n":{"type":"long"}"#));
+    assert_eq!(
+        request.timeout,
+        TimeValue {
+            duration: 0,
+            unit: 2
+        }
+    );
+    assert_eq!(
+        request.cluster_manager_timeout,
+        TimeValue {
+            duration: 30,
+            unit: 3
+        }
+    );
+    assert!(
+        request
+            .source
+            .starts_with(r#"{"_doc":{"properties":{"n":{"type":"long"}"#)
+    );
     assert_eq!(request.origin.as_deref(), Some(""));
     assert!(!request.write_index_only);
     assert_eq!(request.validation_failure(), None);
@@ -57,15 +73,30 @@ fn a_put_names_index_expressions_with_the_rest_defaults() {
         r#"{"properties":{"k":{"ignore_above":10,"type":"keyword"}}}"#
     );
     let conflict = read_back("put_conflict_request");
-    assert_eq!(conflict.timeout, TimeValue { duration: 5, unit: 3 });
-    assert_eq!(conflict.cluster_manager_timeout, TimeValue { duration: 7, unit: 3 });
+    assert_eq!(
+        conflict.timeout,
+        TimeValue {
+            duration: 5,
+            unit: 3
+        }
+    );
+    assert_eq!(
+        conflict.cluster_manager_timeout,
+        TimeValue {
+            duration: 7,
+            unit: 3
+        }
+    );
 }
 
 #[test]
 fn the_answers_are_one_boolean() {
     for (kind, acknowledged) in [("auto_put_answer", false), ("put_answer", true)] {
         let bytes = row(kind);
-        assert_eq!(read_acknowledged(&mut Input::new(&bytes)).unwrap(), acknowledged);
+        assert_eq!(
+            read_acknowledged(&mut Input::new(&bytes)).unwrap(),
+            acknowledged
+        );
         let mut out = Vec::new();
         write_acknowledged(&mut Output::new(&mut out, 16), acknowledged).unwrap();
         assert_eq!(out, bytes);

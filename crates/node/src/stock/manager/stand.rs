@@ -297,6 +297,10 @@ impl Stand {
         (request, action): (RequestId, &str),
         body: &[u8],
     ) -> bool {
+        if action == oss_stock_wire::mapping::actions::AUTO_PUT {
+            self.auto_put(follower, now, request, body);
+            return true;
+        }
         if self.lead.is_some() {
             return self.lead_request(follower, now, (request, action), body);
         }

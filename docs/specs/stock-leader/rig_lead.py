@@ -18,7 +18,8 @@ Java data nodes to the rig and stops its Java manager-eligible nodes, so run
 - the data nodes follow the member, the indices stay green;
 - a Java node answers `_cluster/state`, `_cat/shards` and get mapping from
   its own state, the leader answering the term check; a create is refused
-  by name;
+  by name; a document with new fields is indexed, the leader merging them
+  into the mapping (`auto_put`);
 - a data node holding a copy stops: the leader removes it and its copy waits
   out the delay; it starts again within the delay and takes its copy back;
 - a data node stops for good: its copies are given to the other data node
@@ -178,6 +179,13 @@ def reads(port, leader):
         if "does not serve [indices:admin/create] yet" not in body:
             fail(f"create refused without the name: {e.code} {body[:300]}")
     print("   _cluster/state, _cat/shards and GET _mapping answered; create refused by name")
+    # A document with a new field: its data node asks the leader to merge
+    # the field (`indices:admin/mapping/auto_put`) before it indexes it.
+    put(port, "/kept/_doc/under-rust?refresh=true", {"added_under_rust": 7, "note": "rust"})
+    fields = read(port, "/kept/_mapping")["kept"]["mappings"]["properties"]
+    if fields.get("added_under_rust", {}).get("type") != "long" or "note" not in fields:
+        fail(f"the new fields are not in the mapping: {sorted(fields)}")
+    print("   a document with new fields indexed; the leader merged them into the mapping")
 
 
 def main():

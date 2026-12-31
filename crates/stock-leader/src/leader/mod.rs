@@ -60,10 +60,12 @@
 //! tasks wait in a bounded queue; the lag detector starts with the first
 //! publication of this leader, not the caretaker's electing one.
 
+mod acks;
 mod checks;
 mod effects;
 mod exec;
 mod incoming;
+mod mapping;
 mod pump;
 mod round;
 mod routing;
@@ -80,7 +82,10 @@ use oss_stock_manager::{CoordinationState, ElectionStrategy, PersistedState};
 use oss_transport::node::DiscoveryNode;
 
 pub use checks::LAGGING;
-pub use effects::{Effect, Handback, LeaderSettings, LeaderTask, StateBudget, TaskKey, Unbounded};
+pub use effects::{
+    Effect, Handback, LeaderSettings, LeaderTask, MappingFailure, StateBudget, TaskKey, Unbounded,
+};
+pub use mapping::{MAX_SOURCE_BYTES, MappingTask};
 pub use routing::{Allocator, NODE_LEFT_SOURCE, POST_JOIN_REROUTE, REROUTE_SOURCE};
 pub use shards::{FailedCopy, SHARD_FAILED_SOURCE, STARTED_REROUTE, ShardCopy};
 
@@ -134,6 +139,10 @@ pub struct Leader<P, S, C> {
     owed_removals: VecDeque<(DiscoveryNode, String)>,
     owed_reroute: Option<(Priority, String)>,
     reconfiguring: bool,
+    /// The mapping updates' calls, until answered.
+    acks: acks::Acks<C>,
+    /// The merge failures of the last mapping batch, by ack id.
+    mapping_failures: Vec<(u64, oss_stock_mapping::Failure)>,
     life: Life,
     effects: VecDeque<Effect<C>>,
 }
@@ -195,6 +204,8 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
             owed_removals: VecDeque::new(),
             owed_reroute: None,
             reconfiguring: false,
+            acks: acks::Acks::default(),
+            mapping_failures: Vec::new(),
             life: Life::Leading,
             effects: VecDeque::new(),
         };
@@ -304,6 +315,7 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
         }
         let expired = self.service.expire(now_ms);
         self.answer(expired.into_iter().map(|(task, f)| (task, Err(f))));
+        self.acks.expire(now_ms, &mut self.effects);
         self.wake_checks(now_ms);
         if let Some(version) = self
             .round
@@ -333,6 +345,7 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
             publication,
             self.service.next_deadline_ms(),
             self.next_check_ms(),
+            self.acks.next_deadline_ms(),
         ]
         .into_iter()
         .flatten()
@@ -353,9 +366,13 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
                 reroutes: &mut self.reroutes,
                 now_ms,
                 post_join_reroute: false,
+                mapping: mapping::MappingOut::default(),
             };
             let step = self.service.run_next(&self.applied, &mut executors, now_ms);
-            if executors.post_join_reroute {
+            let post_join_reroute = executors.post_join_reroute;
+            let mapping = executors.mapping;
+            self.mapping_failures = mapping.failures;
+            if post_join_reroute {
                 self.request_reroute(POST_JOIN_REROUTE, Priority::High, now_ms);
             }
             match step {
@@ -363,6 +380,11 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
                 crate::service::Step::Done(outcomes) => self.answer(outcomes),
                 crate::service::Step::Publish { state, refused } => {
                     self.answer(refused.into_iter().map(|(task, f)| (task, Err(f))));
+                    self.acks.publishing(
+                        &mapping.succeeded,
+                        state.version,
+                        state.nodes.nodes.len(),
+                    );
                     self.start_round(*state, now_ms);
                 }
             }
@@ -401,6 +423,7 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
                     self.effects
                         .push_back(Effect::ShardFailedAnswer { call, result });
                 }
+                LeaderTask::PutMapping { ack, .. } => self.mapping_answered(ack, result),
             }
         }
     }
@@ -432,6 +455,7 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
         self.trailing = None;
         self.followers.clear();
         self.lag.clear();
+        self.acks.stop(&mut self.effects);
         if let Some(round) = self.round.take() {
             let version = round.version();
             self.budget.release(version);

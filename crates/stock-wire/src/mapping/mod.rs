@@ -121,7 +121,11 @@ impl PutMappingRequest {
         if self.source.is_empty() {
             errors.push("mapping source is empty".to_owned());
         }
-        if let Some(index) = self.concrete_index.as_ref().filter(|_| !self.indices.is_empty()) {
+        if let Some(index) = self
+            .concrete_index
+            .as_ref()
+            .filter(|_| !self.indices.is_empty())
+        {
             errors.push(format!(
                 "either concrete index or unresolved indices can be set, concrete index: [[{}/{}]] and indices: [{}]",
                 index.name,

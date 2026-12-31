@@ -315,9 +315,10 @@ fn only_an_eligible_member_takes_joins_and_shard_reports() {
         oss_stock_coordination::actions::JOIN,
         oss_stock_wire::cluster_shard::actions::STARTED,
         oss_stock_wire::cluster_shard::actions::FAILURE,
+        oss_stock_wire::mapping::actions::AUTO_PUT,
     ] {
         assert!(eligible.contains_key(action), "{action}");
         assert!(!other.contains_key(action), "{action}");
     }
-    assert_eq!(eligible.len(), other.len() + 3);
+    assert_eq!(eligible.len(), other.len() + 4);
 }
