@@ -18,6 +18,7 @@ mod early_bounds;
 mod election;
 mod failed_reads;
 mod head_registers;
+mod head_seal;
 mod heads;
 mod heads_on_state;
 mod heads_revoked;

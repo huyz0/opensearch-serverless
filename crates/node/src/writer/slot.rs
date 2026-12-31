@@ -53,6 +53,8 @@ pub(super) struct ShardSlot {
     /// open until the slot is dropped (ADR 0219); none on a role that
     /// charges nothing.
     charge: Option<super::memory::Charge>,
+    /// Sealed for a move to another serverless cluster: it takes no write.
+    sealed: bool,
 }
 
 /// The analyzers a shard is opened with: its pins' modules, the models its
@@ -157,6 +159,7 @@ impl ShardSlot {
             unacked: VecDeque::new(),
             ebs: false,
             charge: None,
+            sealed: false,
         })
     }
 
@@ -185,6 +188,16 @@ impl ShardSlot {
     /// so every later write to it is refused.
     pub(super) fn release(&mut self) {
         self.released = true;
+    }
+
+    /// Whether the shard is sealed for a move: its head says so.
+    pub(super) fn sealed(&self) -> bool {
+        self.sealed
+    }
+
+    /// Marks the shard sealed, or not, as its head was just written.
+    pub(super) fn set_sealed(&mut self, sealed: bool) {
+        self.sealed = sealed;
     }
 
     /// Marks the slot released because its head was given back for `node`

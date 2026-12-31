@@ -15,6 +15,9 @@ use crate::index_templates::TemplateSets;
 // migration routes are mounted only beside the alias routes they move.
 #[path = "migration_route/mod.rs"]
 mod migration_route;
+// The slot move seal, over the same writer.
+#[path = "slot_seal_route.rs"]
+mod slot_seal_route;
 // Likewise the follow routes, which create their followers with the index service.
 #[path = "replication_route/mod.rs"]
 pub(crate) mod replication_route;
@@ -285,6 +288,8 @@ pub(crate) fn alias_routes(
     let router = crate::alias_route::routes(router, Arc::clone(&aliases))
         .map_err(crate::assemble::AssembleError::Route)?;
     let router = migration_route::mount(router, config, store, role, &aliases)?;
+    let router = slot_seal_route::mount(router, role, &config.live.clusters)
+        .map_err(crate::assemble::AssembleError::Route)?;
     Ok((router, aliases))
 }
 

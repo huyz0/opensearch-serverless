@@ -1,0 +1,163 @@
+//! `POST /_serverless/slot_moves/_seal?index=<name>[&lift=true]`: an
+//! administrator seals every shard of a concrete index whose slot this
+//! cluster's map freezes moving away, through this node's writer, or lifts
+//! the seal while the move has not ended. Each shard is held here (taken
+//! if no live node holds it), every write it acknowledged published, and
+//! its head marked; it then refuses writes on any node that takes it.
+//! A shard another live node holds is a failure naming that node, for the
+//! caller to ask it; the answer is 503 while any shard failed. Asking again
+//! once sealed writes nothing.
+
+use std::io::Write as _;
+use std::sync::Arc;
+
+use oss_rest::{
+    Exception, JSON, Method, Request, Response, RestError, RouteError, Router, write_json_str,
+};
+
+use crate::settings::clusters_live::{LiveClusters, is_local};
+use crate::writer::WriterRole;
+
+/// The query parameters a seal takes.
+const PARAMS: &[&str] = &["index", "lift"];
+
+/// The most failures an answer names; the rest are counted.
+const MAX_NAMED: usize = 16;
+
+/// The bytes a failure's reason is cut to.
+const MAX_REASON_BYTES: usize = 512;
+
+/// Seals an index's shards through this node's writer.
+struct Seal {
+    role: Arc<WriterRole>,
+    live: Arc<LiveClusters>,
+}
+
+impl Seal {
+    fn seal(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+        let name = req
+            .param("index")
+            .ok_or_else(|| RestError::illegal_argument("[index] names the index to seal"))?;
+        let lift = match req.param("lift").as_deref() {
+            None | Some("false") => false,
+            Some("true") => true,
+            Some(_) => return Err(RestError::illegal_argument("[lift] is true or false")),
+        };
+        if is_local(&name) {
+            return Err(refuse(format!(
+                "[{name}] is this cluster's own and never moves"
+            )));
+        }
+        let info = self
+            .role
+            .resolve_index(&name, oss_writer::bulk::Purpose::Write)
+            .map_err(|e| RestError::exception(503, e))?
+            .ok_or_else(|| {
+                RestError::exception(
+                    404,
+                    // ALLOC: error path; one message.
+                    Exception::new(
+                        "index_not_found_exception",
+                        format!("no such index [{name}]"),
+                    ),
+                )
+            })?;
+        if info.name != name {
+            return Err(RestError::illegal_argument(format!(
+                "[{name}] is an alias: seal each index it names"
+            )));
+        }
+        if info.layout.is_some() {
+            return Err(refuse(format!(
+                "[{name}] has split its shards, whose seal is not built yet"
+            )));
+        }
+        let mapped = match self.live.routing() {
+            Some(Ok(mapped)) => mapped,
+            Some(Err(why)) => {
+                return Err(RestError::exception(
+                    503,
+                    Exception::new(
+                        "serverless_slot_unavailable_exception",
+                        // ALLOC: error path; one message.
+                        format!("the slot map does not read ({why}); retry"),
+                    ),
+                ));
+            }
+            None => return Err(refuse("this cluster follows no slot map".to_owned())),
+        };
+        let placed = mapped.map().place_name(&info.name);
+        if placed.owner != mapped.this() {
+            return Err(refuse(format!(
+                "[{}]'s slot is another cluster's",
+                info.name
+            )));
+        }
+        if !lift && !placed.frozen {
+            return Err(refuse(format!(
+                "[{}]'s slot is not frozen moving away: freeze it first",
+                info.name
+            )));
+        }
+        // ALLOC: one entry a shard that failed, at most the index's shards.
+        let mut failed: Vec<(u32, String)> = Vec::new();
+        for shard in 0..info.shards {
+            if let Err(mut why) = self.role.seal_for_move(&info, shard, !lift) {
+                why.truncate(why.floor_char_boundary(MAX_REASON_BYTES));
+                failed.push((shard, why));
+            }
+        }
+        // ALLOC: the answer, bounded by MAX_NAMED reasons of MAX_REASON_BYTES.
+        let mut out: Vec<u8> = Vec::with_capacity(128);
+        out.extend_from_slice(b"{\"index\":");
+        write_json_str(&mut out, &info.name)?;
+        write!(
+            out,
+            ",\"sealed\":{},\"shards\":{},\"failed\":{},\"failures\":[",
+            !lift,
+            info.shards,
+            failed.len()
+        )?;
+        for (i, (shard, why)) in failed.iter().take(MAX_NAMED).enumerate() {
+            if i > 0 {
+                out.push(b',');
+            }
+            write!(out, "{{\"shard\":{shard},\"reason\":")?;
+            write_json_str(&mut out, why)?;
+            out.push(b'}');
+        }
+        out.extend_from_slice(b"]}");
+        let status = if failed.is_empty() { 200 } else { 503 };
+        resp.send(status, JSON, &out)
+    }
+}
+
+fn refuse(reason: String) -> RestError {
+    RestError::exception(
+        409,
+        Exception::new("serverless_slot_move_exception", reason),
+    )
+}
+
+/// `router` with the seal route over `role` and the map `live` follows.
+///
+/// # Errors
+///
+/// The route is already registered.
+pub(crate) fn mount(
+    router: Router,
+    role: &Arc<WriterRole>,
+    live: &Arc<LiveClusters>,
+) -> Result<Router, RouteError> {
+    // ALLOC: once a node.
+    let seal = Arc::new(Seal {
+        role: Arc::clone(role),
+        live: Arc::clone(live),
+    });
+    router.route(
+        Method::Post,
+        "/_serverless/slot_moves/_seal",
+        PARAMS,
+        move |req: &mut Request<'_>, resp: &mut Response<'_>| seal.seal(req, resp),
+    )
+}

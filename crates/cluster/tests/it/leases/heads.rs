@@ -8,7 +8,7 @@ use oss_cluster::{LeaseClock, LivenessOracle};
 
 use crate::leases::{BASE, Fleet, TTL, lease};
 
-fn heads(fleet: &Fleet) -> ShardHeadStore {
+pub(super) fn heads(fleet: &Fleet) -> ShardHeadStore {
     let store: Arc<dyn BlobStore> = fleet.store.clone();
     let clock: Arc<dyn LeaseClock> = fleet.clock.clone();
     let oracle = Arc::new(LivenessOracle::new(Arc::new(fleet.node())));
@@ -330,75 +330,6 @@ fn a_transfer_that_loses_its_swap_to_a_release_answers_none_and_writes_nothing()
 }
 
 /// A head written as `head`, raw.
-#[test]
-fn a_seal_is_set_by_its_owner_and_kept_by_takes_of_its_incarnation() {
-    use oss_cluster::heads::Sealing;
-    let fleet = Fleet::new();
-    fleet.node().renew(&lease("n1")).unwrap();
-    let heads = heads(&fleet);
-    heads.acquire("logs", 0, "n1", "en1", Some("u1")).unwrap();
-    // Not the owner, not the term, not the incarnation: nothing written.
-    let (before, puts) = (fleet.total(), fleet.count(S3Op::Put));
-    for (owner, term, uuid) in [
-        (("n2", "en2"), 1, "u1"),
-        (("n1", "en1"), 2, "u1"),
-        (("n1", "en1"), 1, "u2"),
-    ] {
-        assert_eq!(
-            heads.seal(("logs", 0), owner, term, uuid, true).unwrap(),
-            Sealing::NotOwned
-        );
-    }
-    assert_eq!(fleet.count(S3Op::Put), puts, "{}", fleet.total() - before);
-    assert_eq!(
-        heads
-            .seal(("logs", 0), ("n1", "en1"), 1, "u1", true)
-            .unwrap(),
-        Sealing::Done
-    );
-    assert!(heads.read("logs", 0).unwrap().unwrap().sealed);
-    // Asked again: a read, no write.
-    let before = fleet.total();
-    assert_eq!(
-        heads
-            .seal(("logs", 0), ("n1", "en1"), 1, "u1", true)
-            .unwrap(),
-        Sealing::Done
-    );
-    assert_eq!(fleet.total() - before, 1);
-    // A take after the owner is gone keeps it; so does a release.
-    fleet.clock.advance(TTL * 2);
-    let Acquisition::Won { head, .. } = heads.acquire("logs", 0, "n2", "en2", Some("u1")).unwrap()
-    else {
-        panic!("won");
-    };
-    assert!(head.sealed);
-    assert!(heads.release("logs", 0, "n2", "en2", 2, "u1").unwrap());
-    assert!(heads.read("logs", 0).unwrap().unwrap().sealed);
-    let Acquisition::Won { head, .. } = heads.acquire("logs", 0, "n2", "en2", Some("u1")).unwrap()
-    else {
-        panic!("won");
-    };
-    assert!(head.sealed);
-    // Its owner clears it.
-    assert_eq!(
-        heads
-            .seal(("logs", 0), ("n2", "en2"), head.term, "u1", false)
-            .unwrap(),
-        Sealing::Done
-    );
-    assert!(!heads.read("logs", 0).unwrap().unwrap().sealed);
-    // A new incarnation of the name starts unsealed.
-    heads
-        .seal(("logs", 0), ("n2", "en2"), head.term, "u1", true)
-        .unwrap();
-    let Acquisition::Won { head, .. } = heads.acquire("logs", 0, "n3", "en3", Some("u2")).unwrap()
-    else {
-        panic!("won");
-    };
-    assert!(!head.sealed);
-}
-
 fn plant(fleet: &Fleet, head: &oss_format::ShardHead) {
     fleet
         .store
