@@ -1,0 +1,31 @@
+rust_path	kind	java_source	note
+src/lib.rs	new		crate root: module list and re-exports
+src/service.rs	port	server/src/main/java/org/opensearch/cluster/metadata/MetadataMappingService.java@3.10.0	PutMappingExecutor.applyRequest: check every index, then merge, versions, unchanged state
+src/mapping.rs	port	server/src/main/java/org/opensearch/index/mapper/DocumentMapperParser.java@3.10.0	parse and extractMapping, with Mapping.java (merge, toXContent) and the internalMerge steps of MapperService.java
+src/root.rs	port	server/src/main/java/org/opensearch/index/mapper/RootObjectMapper.java@3.10.0	root options, processField, doMerge, doXContent, with DynamicTemplate.java (parse, toXContent)
+src/object.rs	port	server/src/main/java/org/opensearch/index/mapper/ObjectMapper.java@3.10.0	TypeParser (parseNested, parseObjectOrDocumentTypeProperties, parseProperties), Builder.build, merge, toXContent; fixRedundantIncludes from RootObjectMapper.java
+src/field.rs	port	server/src/main/java/org/opensearch/index/mapper/ParametrizedFieldMapper.java@3.10.0	Builder.parse, merge with conflicts, multi-fields and copy_to (TypeParsers.parseMultiField), toXContent
+src/param.rs	port	server/src/main/java/org/opensearch/index/mapper/ParametrizedFieldMapper.java@3.10.0	Parameter: defaults, merge validators, serializer checks, conflict text; TypeParsers.parseMeta
+src/metadata.rs	port	server/src/main/java/org/opensearch/index/mapper/MetadataFieldMapper.java@3.10.0	with SourceFieldMapper, RoutingFieldMapper, DataStreamFieldMapper, FieldNamesFieldMapper builders
+src/validate.rs	port	server/src/main/java/org/opensearch/index/mapper/MappingLookup.java@3.10.0	constructor checks and checkLimits, with DocumentMapper.validate, FieldMapper.validate (copy_to), MapperService.validateTypeName
+src/types/text.rs	port	server/src/main/java/org/opensearch/index/mapper/TextFieldMapper.java@3.10.0	Builder parameters, analyzers, write order, position and phrase checks
+src/types/keyword.rs	port	server/src/main/java/org/opensearch/index/mapper/KeywordFieldMapper.java@3.10.0	Builder parameters and normalizer check
+src/types/number.rs	port	server/src/main/java/org/opensearch/index/mapper/NumberFieldMapper.java@3.10.0	Builder parameters and NumberType.parse for null_value
+src/types/date.rs	port	server/src/main/java/org/opensearch/index/mapper/DateFieldMapper.java@3.10.0	Builder parameters; formats checked as far as the port reads them
+src/types/basic.rs	port	server/src/main/java/org/opensearch/index/mapper/BooleanFieldMapper.java@3.10.0	with BinaryFieldMapper.java and IpFieldMapper.java builders
+src/types/mod.rs	new		the types this port merges; others refused by name
+src/ctx.rs	new		what the index's settings change (IndexSettings, IndexAnalyzers, SimilarityService names)
+src/node.rs	port	server/src/main/java/org/opensearch/common/xcontent/support/XContentMapValues.java@3.10.0	node reads and checkNoRemainingFields
+src/error.rs	new		Java exception classes and messages, and refusals
+src/write.rs	new		the JSON writer XContentBuilder stands for
+src/java_hash.rs	new		String.hashCode and HashMap orders, with treeifyBin's resize
+src/field_tests.rs	new		unit tests of field.rs
+src/object_tests.rs	new		unit tests of object.rs
+src/root_tests.rs	new		unit tests of root.rs
+src/metadata_tests.rs	new		unit tests of metadata.rs
+src/mapping_tests.rs	new		unit tests of mapping.rs
+src/validate_tests.rs	new		unit tests of validate.rs
+src/service_tests.rs	new		unit tests of service.rs
+src/recorded_tests.rs	new		every case Java recorded, replayed
+src/property.rs	port	server/src/main/java/org/opensearch/index/mapper/ObjectMapper.java@3.10.0	TypeParser.parseProperties for one member: the type named or derived, the type parser, the intermediate objects of a dotted name
+src/param_tests.rs	new		unit tests of param.rs

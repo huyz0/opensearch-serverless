@@ -1,0 +1,18 @@
+[package]
+name = "oss-stock-mapping"
+description = "opensearch-serverless: stock OpenSearch's mapping merge (MapperService.merge for put mapping), sans-IO"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+crc32fast = { version = "=1.5.5", default-features = false, features = ["std"] }
+oss-doc = { workspace = true }
+oss-stock-cluster-state = { workspace = true }
+oss-transport = { workspace = true }
+
+[lints]
+workspace = true
