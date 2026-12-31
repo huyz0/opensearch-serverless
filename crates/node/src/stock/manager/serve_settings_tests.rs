@@ -230,25 +230,45 @@ fn an_answer_past_the_frame_is_an_internal_error() {
     assert!(e.message.unwrap().contains("larger than a transport frame"));
 }
 
+/// The resolver's options as a list of flags, in `Options`' order.
+fn flags(o: &Options) -> [bool; 9] {
+    [
+        o.ignore_unavailable,
+        o.ignore_aliases,
+        o.allow_no_indices,
+        !o.allow_aliases_to_multiple_indices,
+        o.forbid_closed_indices,
+        o.ignore_throttled,
+        o.expand_open,
+        o.expand_closed,
+        o.expand_hidden,
+    ]
+}
+
 #[test]
 fn options_map_bit_for_bit() {
-    let all = options(IndicesOptions {
-        options: 0b11_1111,
-        expand_wildcards: 0b111,
-    });
-    assert!(all.ignore_unavailable && all.ignore_aliases && all.allow_no_indices);
-    assert!(!all.allow_aliases_to_multiple_indices);
-    assert!(all.forbid_closed_indices && all.ignore_throttled);
-    assert!(all.expand_open && all.expand_closed && all.expand_hidden);
     let none = options(IndicesOptions {
         options: 0,
         expand_wildcards: 0,
     });
-    assert!(!none.ignore_unavailable && !none.ignore_aliases && !none.allow_no_indices);
-    assert!(none.allow_aliases_to_multiple_indices);
-    assert!(!none.forbid_closed_indices && !none.ignore_throttled);
-    assert!(!none.expand_open && !none.expand_closed && !none.expand_hidden);
-    assert!(none.include_data_streams && all.include_data_streams);
+    assert_eq!(flags(&none), [false; 9]);
+    assert!(none.include_data_streams);
+    for bit in 0..9u8 {
+        let wire = if bit < 6 {
+            IndicesOptions {
+                options: 1 << bit,
+                expand_wildcards: 0,
+            }
+        } else {
+            IndicesOptions {
+                options: 0,
+                expand_wildcards: 1 << (bit - 6),
+            }
+        };
+        let mut want = [false; 9];
+        want[usize::from(bit)] = true;
+        assert_eq!(flags(&options(wire)), want, "bit {bit}");
+    }
 }
 
 #[test]
@@ -257,10 +277,189 @@ fn a_closed_index_under_options_that_forbid_it_is_index_closed() {
     let name = state.metadata.indices.keys().next().unwrap().clone();
     let mut closed = (**state.metadata.indices.get(&name).unwrap()).clone();
     closed.state = 1;
-    state.metadata.indices.insert(name.clone(), Arc::new(closed));
+    state
+        .metadata
+        .indices
+        .insert(name.clone(), Arc::new(closed));
     let mut r = request(&[&name]);
     r.options.options |= 1 << 4;
     let e = get(state.clone(), &r).unwrap_err();
     assert_eq!(kind(&e), Some(ExceptionKind::OpenSearch(INDEX_CLOSED)));
-    assert_eq!(get(state, &request(&[&name])).unwrap().len(), 1, "allowed by default");
+    assert_eq!(
+        get(state, &request(&[&name])).unwrap().len(),
+        1,
+        "allowed by default"
+    );
+}
+
+fn alias(name: &str) -> oss_stock_cluster_state::metadata::alias::AliasMetadata {
+    oss_stock_cluster_state::metadata::alias::AliasMetadata {
+        alias: name.into(),
+        filter: None,
+        index_routing: None,
+        search_routing: None,
+        write_index: None,
+        is_hidden: None,
+    }
+}
+
+/// The recorded state with alias `both` on its first two indices.
+fn aliased() -> (ClusterState, [String; 2]) {
+    let mut state = recorded(16);
+    let names: Vec<String> = state.metadata.indices.keys().take(2).cloned().collect();
+    for name in &names {
+        let mut index = (**state.metadata.indices.get(name).unwrap()).clone();
+        index.aliases.insert("both".into(), alias("both"));
+        state.metadata.indices.insert(name.clone(), Arc::new(index));
+    }
+    (state, [names[0].clone(), names[1].clone()])
+}
+
+#[test]
+fn an_alias_answers_its_indices_and_one_forbidden_to_many_is_illegal() {
+    let (state, mut names) = aliased();
+    names.sort();
+    let answer = get(state.clone(), &request(&["both"])).unwrap();
+    let got: Vec<&str> = answer.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(got, [names[0].as_str(), names[1].as_str()]);
+    let mut r = request(&["both"]);
+    r.options.options |= 1 << 3;
+    let e = get(state, &r).unwrap_err();
+    assert_eq!(kind(&e), Some(ExceptionKind::Jdk(6)));
+    assert!(e.message.unwrap().contains("[both]"), "names the alias");
+}
+
+#[test]
+fn a_data_stream_answers_its_backing_indices() {
+    use oss_stock_cluster_state::customs::common::Index;
+    use oss_stock_cluster_state::customs::data_streams::{DataStream, DataStreams};
+    let mut state = recorded(16);
+    let backing = state.metadata.indices.keys().next().unwrap().clone();
+    let streams = DataStreams {
+        data_streams: [(
+            "events".to_owned(),
+            DataStream {
+                name: "events".into(),
+                timestamp_field: "@timestamp".into(),
+                indices: vec![Index {
+                    name: backing.clone(),
+                    uuid: "u".into(),
+                }],
+                generation: 1,
+            },
+        )]
+        .into_iter()
+        .collect(),
+    };
+    state
+        .metadata
+        .customs
+        .insert("data_stream".to_owned(), Box::new(streams));
+    let answer = get(state, &request(&["events"])).unwrap();
+    assert_eq!(answer.len(), 1);
+    assert_eq!(answer[0].0, backing);
+}
+
+#[test]
+fn a_retryable_block_is_retried_on_a_later_state() {
+    let mut state = recorded(16);
+    let mut block = metadata_read_block(1);
+    block.retryable = true;
+    block.description = "state not recovered / initialized".into();
+    state.blocks.global = oss_stock_cluster_state::Set::from_vec(vec![block]);
+    let e = get(state, &request(&[])).unwrap_err();
+    assert_eq!(kind(&e), Some(ExceptionKind::OpenSearch(9)), "NodeClosed");
+    assert!(e.message.unwrap().contains("state not recovered"));
+}
+
+#[test]
+fn resolution_and_blocks_fail_before_a_refusal_by_name() {
+    let mut r = request(&["missing"]);
+    r.include_defaults = true;
+    r.human_readable = true;
+    let e = get(recorded(16), &r).unwrap_err();
+    assert_eq!(kind(&e), Some(ExceptionKind::OpenSearch(INDEX_NOT_FOUND)));
+    let mut state = recorded(16);
+    state.blocks.global = oss_stock_cluster_state::Set::from_vec(vec![metadata_read_block(9)]);
+    let mut r = request(&[]);
+    r.human_readable = true;
+    let e = get(state, &r).unwrap_err();
+    assert!(e.message.unwrap().contains("blocked by"));
+}
+
+#[test]
+fn leading_without_a_state_or_a_state_without_leading_refuses_for_a_retry() {
+    let mode = Arc::new(Answering::default());
+    mode.set(Unserved::Leading);
+    let no_state = GetSettings {
+        mode,
+        committed: Arc::new(Committed::default()),
+    };
+    let e = ask(&no_state, &body(&request(&[]))).unwrap_err();
+    assert_eq!(kind(&e), Some(ExceptionKind::OpenSearch(9)));
+    let committed = Arc::new(Committed::default());
+    committed.applied(Arc::new(recorded(16)));
+    for mode in [Unserved::NotFound, Unserved::HandingOn] {
+        let answering = Arc::new(Answering::default());
+        answering.set(mode);
+        let follower = GetSettings {
+            mode: answering,
+            committed: Arc::clone(&committed),
+        };
+        let e = ask(&follower, &body(&request(&[]))).unwrap_err();
+        assert_eq!(kind(&e), Some(ExceptionKind::OpenSearch(9)), "{mode:?}");
+    }
+}
+
+#[test]
+fn settings_past_the_frame_are_an_internal_error() {
+    let state = recorded(16);
+    let name = state.metadata.indices.keys().next().unwrap().clone();
+    // The count, the name and the defaults fit; the settings do not.
+    let room = name.len() + 4;
+    let mut bytes = Vec::new();
+    let e = answer(
+        &state,
+        &request(&[&name]),
+        &mut Output::new(&mut bytes, room),
+    )
+    .unwrap_err();
+    assert!(e.message.unwrap().contains("larger than a transport frame"));
+    assert!(bytes.len() > name.len(), "the name was written first");
+}
+
+#[test]
+fn the_state_settings_write_as_the_java_answer() {
+    let text = include_str!("../../../../stock-wire/tests/fixtures/get-settings.txt");
+    let hex = text
+        .lines()
+        .find_map(|l| l.strip_prefix("response\ttwo\t"))
+        .unwrap();
+    let recorded: Vec<u8> = hex
+        .as_bytes()
+        .chunks(2)
+        .map(|p| u8::from_str_radix(std::str::from_utf8(p).unwrap(), 16).unwrap())
+        .collect();
+    let mut input = Input::new(&recorded);
+    let count = input.count(1, "test").unwrap();
+    let read: Vec<(String, Settings)> = (0..count)
+        .map(|_| {
+            (
+                input.string("test").unwrap(),
+                Settings::read(&mut input).unwrap(),
+            )
+        })
+        .collect();
+    let entries: Vec<(&str, &Settings)> = read.iter().map(|(n, s)| (n.as_str(), s)).collect();
+    let mut written = Vec::new();
+    write_response(
+        &mut Output::new(&mut written, 1 << 16),
+        &entries,
+        |s, out| {
+            s.write(out)
+                .map_err(|_| oss_stock_wire::Error::malformed("settings", "test"))
+        },
+    )
+    .unwrap();
+    assert_eq!(written, recorded);
 }

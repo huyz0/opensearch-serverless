@@ -3,14 +3,22 @@
 //! answers a node that forwarded `GET <index>/_settings` or `_cat/indices`.
 //!
 //! Names resolve as the Java's `IndexNameExpressionResolver` does, with
-//! data streams resolved to their backing indices; a metadata-read block
-//! on the cluster or a resolved index refuses the request, as Java's
-//! `checkBlock` does. What this port does not answer is refused by name
-//! rather than answered differently: the defaults of unset settings
-//! (`include_defaults`), the readable forms `?human` adds, and the
+//! data streams resolved to their backing indices, then blocks are
+//! checked as Java's `checkBlock` does: a retryable metadata-read block on
+//! the cluster or a resolved index is answered with `NodeClosedException`,
+//! which the sender retries after its next state as Java's manager waits
+//! for one; any other refuses the request. What this port does not answer
+//! is refused by name rather than answered differently, after resolution
+//! and blocks as Java would fail first: the defaults of unset settings
+//! (`include_defaults`), the readable forms `?human` adds (Java sets it
+//! for any `human` parameter, `false` included), and the
 //! `ClusterBlockException` itself, whose own fields this node does not
-//! write (the refusal names the block). The manager's `SettingsFilter`,
-//! which plugins fill with node-setting patterns, is not applied.
+//! write (the refusal names the block, with status 500 where Java's has
+//! the block's). Resolution failures are Java's exceptions without their
+//! `opensearch.index` metadata, which this node's exceptions do not carry:
+//! the REST error has no `index` field, and an `IndexClosedException`'s
+//! reason is `closed` alone. The manager's `SettingsFilter`, which only
+//! plugins fill, is not applied.
 //!
 //! Ported from `server/src/main/java/org/opensearch/action/admin/indices/settings/get/TransportGetSettingsAction.java`
 //! at 3.10.0.
@@ -36,6 +44,8 @@ use super::{Answering, Unserved};
 const INDEX_CLOSED: i32 = 6;
 const INDEX_NOT_FOUND: i32 = 16;
 const INVALID_INDEX_NAME: i32 = 32;
+/// `NodeClosedException`, which the sender retries after its next state.
+const NODE_CLOSED: i32 = 9;
 /// `OpenSearchException` itself, for what is refused by name.
 const OPENSEARCH: i32 = 68;
 /// `ClusterBlockLevel.METADATA_READ`'s ordinal.
@@ -50,6 +60,7 @@ pub(crate) struct GetSettings {
 impl Handler for GetSettings {
     fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
         let wire = GetSettingsRequest::read(&mut Input::new(request.message))
+            // ALLOC: one message per refused request.
             .map_err(|e| illegal(format!("an unreadable get settings request: {e}")))?;
         let state = match (self.mode.get(), self.committed.get()) {
             (Unserved::Leading, Some(state)) => state,
@@ -70,15 +81,15 @@ pub(super) fn answer(
     request: &GetSettingsRequest,
     out: &mut Output<'_>,
 ) -> Result<(), RemoteException> {
+    let names = resolve::concrete_index_names(state, &options(request.options), &request.indices)
+        .map_err(|e| resolve_error(&e))?;
+    blocked(state, &names)?;
     if request.include_defaults {
         return Err(unserved("include_defaults"));
     }
     if request.human_readable {
         return Err(unserved("human"));
     }
-    let names = resolve::concrete_index_names(state, &options(request.options), &request.indices)
-        .map_err(|e| resolve_error(&e))?;
-    blocked(state, &names)?;
     // ALLOC: one entry per resolved index, which the state bounds.
     let indices: Vec<(&str, Cow<'_, Settings>)> = names
         .iter()
@@ -136,7 +147,8 @@ fn kept<'s>(settings: &'s Settings, names: &[String]) -> Cow<'s, Settings> {
 }
 
 /// Refuses when a metadata-read block holds on the cluster or one of
-/// `names`, naming the first, as Java's `ClusterBlockException` would.
+/// `names`: a retryable one for a retry on a later state, else naming
+/// the first, as Java's `ClusterBlockException` would.
 fn blocked(state: &ClusterState, names: &[String]) -> Result<(), RemoteException> {
     let reads = |b: &&ClusterBlock| b.levels.contains(&METADATA_READ);
     let blocks = &state.blocks;
@@ -151,6 +163,17 @@ fn blocked(state: &ClusterState, names: &[String]) -> Result<(), RemoteException
     });
     match block {
         None => Ok(()),
+        // ALLOC: one message per refused request.
+        Some(b) if b.retryable => Err(RemoteException {
+            kind: Some(ExceptionKind::OpenSearch(NODE_CLOSED)),
+            message: Some(format!(
+                "node closed: blocked by [{}/{}/{}]; retry on a later state",
+                b.status, b.id, b.description
+            )),
+            complete: true,
+            ..RemoteException::default()
+        }),
+        // ALLOC: one message per refused request.
         Some(b) => Err(named(format!(
             "blocked by: [{}/{}/{}]; the Rust cluster manager does not write ClusterBlockException yet",
             b.status, b.id, b.description
