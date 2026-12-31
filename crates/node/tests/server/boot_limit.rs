@@ -12,7 +12,7 @@ fn the_write_limit_is_read_from_the_environment_and_bounded() {
             "OSS_NODE_ID" => Some("n1".to_owned()),
             "OSS_STORE" => Some("fs".to_owned()),
             "OSS_FS_ROOT" => Some("/x".to_owned()),
-            "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some("127.0.0.1:0".to_owned()),
+            "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some(crate::spare_addr().to_owned()),
             other => pairs
                 .iter()
                 .find(|(k, _)| *k == other)

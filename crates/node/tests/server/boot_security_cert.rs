@@ -60,7 +60,7 @@ pub(crate) fn boot(dir: &TempDir, pki: &Pki) -> Node {
     let config = NodeConfig::from_lookup(|key| match key {
         "OSS_SECURITY_ADMIN_USER" => Some("admin".to_owned()),
         "OSS_SECURITY_ADMIN_HASH" => Some(hash.clone()),
-        "OSS_EDGE_TLS_ADDR" => Some("127.0.0.1:0".to_owned()),
+        "OSS_EDGE_TLS_ADDR" => Some(crate::spare_addr().to_owned()),
         "OSS_EDGE_TLS_CERT" => Some(pki.cert.display().to_string()),
         "OSS_EDGE_TLS_KEY" => Some(pki.key.display().to_string()),
         "OSS_EDGE_TLS_CLIENT_CA" => Some(pki.ca_pem.display().to_string()),
@@ -70,7 +70,7 @@ pub(crate) fn boot(dir: &TempDir, pki: &Pki) -> Node {
         "OSS_NODE_ID" => Some("n1".to_owned()),
         "OSS_STORE" => Some("fs".to_owned()),
         "OSS_FS_ROOT" => Some(root.clone()),
-        "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some("127.0.0.1:0".to_owned()),
+        "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some(crate::spare_addr().to_owned()),
         _ => None,
     })
     .expect("valid");

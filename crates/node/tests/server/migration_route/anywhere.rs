@@ -275,7 +275,7 @@ pub(super) fn boot_costed() -> (S3Server, Node) {
                 "OSS_S3_REGION" => "us-east-1",
                 "OSS_S3_ACCESS_KEY" => "askaccess",
                 "OSS_S3_SECRET_KEY" => "asksecret",
-                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => crate::spare_addr(),
                 "OSS_STORE_USAGE" => "true",
                 _ => return None,
             }

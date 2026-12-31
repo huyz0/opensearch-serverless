@@ -41,7 +41,7 @@ fn boot(dir: &TempDir) -> Node {
         "OSS_SECURITY_ADMIN_USER" => Some("admin".into()),
         "OSS_SECURITY_ADMIN_HASH" => Some(hash.clone()),
         "OSS_SECURITY_BCRYPT_COST" => Some("4".into()),
-        "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some("127.0.0.1:0".into()),
+        "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some(crate::spare_addr().into()),
         _ => None,
     })
     .expect("config");

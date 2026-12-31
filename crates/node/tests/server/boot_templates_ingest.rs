@@ -16,7 +16,7 @@ fn boot(root: &std::path::Path, set: &[&str]) -> Node {
                 "OSS_NODE_ID" => "n1",
                 "OSS_STORE" => "fs",
                 "OSS_FS_ROOT" => root.as_str(),
-                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => crate::spare_addr(),
                 other if set.contains(&other) => "true",
                 other if set.iter().any(|s| s.strip_prefix('!') == Some(other)) => "false",
                 _ => return None,

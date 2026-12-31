@@ -35,7 +35,7 @@ fn follower_on_s3(leader: &std::path::Path) -> (S3Server, Node) {
                 "OSS_S3_REGION" => "us-east-1",
                 "OSS_S3_ACCESS_KEY" => "replaccess",
                 "OSS_S3_SECRET_KEY" => "replsecret",
-                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => crate::spare_addr(),
                 "OSS_STORE_USAGE" => "true",
                 "OSS_REPLICATION_REMOTE_ROOTS" => roots.as_str(),
                 _ => return None,

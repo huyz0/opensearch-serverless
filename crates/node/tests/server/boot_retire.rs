@@ -18,8 +18,8 @@ fn boot(root: &std::path::Path, id: &str) -> Node {
                     "OSS_NODE_ID" => id,
                     "OSS_STORE" => "fs",
                     "OSS_FS_ROOT" => root.as_str(),
-                    "OSS_HTTP_ADDR" => "127.0.0.1:0",
-                    "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                    "OSS_HTTP_ADDR" => crate::spare_addr(),
+                    "OSS_TRANSPORT_ADDR" => crate::spare_addr(),
                     // A lease lifetime far longer than the test, so a take that
                     // waited for it would fail the time bound.
                     "OSS_LEASE_TTL_MS" => "60000",
@@ -120,8 +120,8 @@ fn the_binary_retires_on_sigterm_and_exits_zero() {
         .env("OSS_NODE_ID", "n1")
         .env("OSS_STORE", "fs")
         .env("OSS_FS_ROOT", dir.path())
-        .env("OSS_HTTP_ADDR", "127.0.0.1:0")
-        .env("OSS_TRANSPORT_ADDR", "127.0.0.1:0")
+        .env("OSS_HTTP_ADDR", crate::spare_addr())
+        .env("OSS_TRANSPORT_ADDR", crate::spare_addr())
         .stdout(Stdio::piped())
         .spawn()
         .expect("spawns");
@@ -208,8 +208,8 @@ fn the_binary_drains_on_sigterm_and_not_on_sigint() {
             .env("OSS_NODE_ID", "n1")
             .env("OSS_STORE", "fs")
             .env("OSS_FS_ROOT", dir.path())
-            .env("OSS_HTTP_ADDR", "127.0.0.1:0")
-            .env("OSS_TRANSPORT_ADDR", "127.0.0.1:0")
+            .env("OSS_HTTP_ADDR", crate::spare_addr())
+            .env("OSS_TRANSPORT_ADDR", crate::spare_addr())
             .stdout(Stdio::piped())
             .spawn()
             .expect("spawns");

@@ -29,7 +29,7 @@ fn lookup<'a>(
                 "OSS_NODE_ID" => "n1",
                 "OSS_STORE" => "fs",
                 "OSS_FS_ROOT" => root,
-                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => crate::spare_addr(),
                 "OSS_LEASE_TTL_MS" => "1500",
                 _ => return None,
             }
