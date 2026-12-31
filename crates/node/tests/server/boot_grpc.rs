@@ -31,7 +31,7 @@ fn boot(root: &std::path::Path) -> Node {
         // all-features builds reserve, so a search near it is refused.
         "OSS_MEMORY_BYTES" => Some("8589934592".to_owned()),
         "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" | "OSS_EDGE_GRPC_ADDR" => {
-            Some("127.0.0.1:0".to_owned())
+            Some(crate::spare_addr().to_owned())
         }
         _ => None,
     })

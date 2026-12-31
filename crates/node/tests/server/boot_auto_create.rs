@@ -19,7 +19,7 @@ fn boot(root: &std::path::Path) -> Node {
                 "OSS_NODE_ID" => "n1",
                 "OSS_STORE" => "fs",
                 "OSS_FS_ROOT" => root.as_str(),
-                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => crate::spare_addr(),
                 _ => return None,
             }
             .to_owned(),
@@ -190,7 +190,7 @@ fn a_secured_administrators_write_to_a_missing_index_makes_it() {
         "OSS_NODE_ID" => Some("n1".to_owned()),
         "OSS_STORE" => Some("fs".to_owned()),
         "OSS_FS_ROOT" => Some(root.clone()),
-        "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some("127.0.0.1:0".to_owned()),
+        "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some(crate::spare_addr().to_owned()),
         _ => None,
     })
     .expect("valid");

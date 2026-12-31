@@ -41,7 +41,7 @@ fn boot(endpoint: &str, cert: &std::path::Path, key: &std::path::Path) -> Node {
                 "OSS_S3_SECRET_KEY" => SECRET,
                 "OSS_EDGE_TLS_CERT" => cert.as_str(),
                 "OSS_EDGE_TLS_KEY" => key.as_str(),
-                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" | "OSS_EDGE_H3_ADDR" => "127.0.0.1:0",
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" | "OSS_EDGE_H3_ADDR" => crate::spare_addr(),
                 _ => return None,
             }
             .to_owned(),

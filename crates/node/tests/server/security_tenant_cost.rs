@@ -60,7 +60,7 @@ fn a_warm_tenant_request_makes_the_requests_of_its_physical_twin() {
                 "OSS_S3_SECRET_KEY" => "tenantsecret",
                 "OSS_SECURITY_ADMIN_USER" => "admin",
                 "OSS_SECURITY_ADMIN_HASH" => hash.as_str(),
-                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => crate::spare_addr(),
                 _ => return None,
             }
             .to_owned(),
@@ -162,7 +162,7 @@ fn a_sweep_of_tenants_costs_the_same_requests_each() {
                 "OSS_S3_SECRET_KEY" => "sweepsecret",
                 "OSS_SECURITY_ADMIN_USER" => "admin",
                 "OSS_SECURITY_ADMIN_HASH" => hash.as_str(),
-                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => crate::spare_addr(),
                 _ => return None,
             }
             .to_owned(),
