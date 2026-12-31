@@ -51,6 +51,17 @@ pub(super) struct Held {
     pub(super) shards: Vec<Shard>,
     /// The reason its record holds, as last read or written.
     pub(super) written: Option<String>,
+    /// When it was taken on, last landed a step, or last had its leader
+    /// checked: a follow that lands nothing for `leader_check_millis` after
+    /// it has its leader's descriptor read.
+    pub(super) leader_at: u64,
+    /// One of its shards found no leader commit since it was taken on,
+    /// and its leader was checked for it.
+    pub(super) no_commit_checked: bool,
+    /// Steps in a row that found its leader not a member of the bucket
+    /// while the leader's descriptor named no other place, or could not be
+    /// read: retried a few times before the follow pauses.
+    pub(super) not_member: u8,
 }
 
 impl Held {
@@ -164,10 +175,12 @@ impl Table {
                     }
                     self.leaders.retain(|_, names| !names.is_empty());
                     // What a step saw of the old leader register says
-                    // nothing of the new one.
+                    // nothing of the new one, and its copy read the old.
                     for shard in &mut held.shards {
                         shard.seen = Seen::default();
                     }
+                    held.copy = None;
+                    held.no_commit_checked = false;
                     if let Some(key) = now_key {
                         // ALLOC: one name a held follow of a leader bucket.
                         self.leaders
@@ -222,6 +235,9 @@ impl Table {
                 generation,
                 bucket,
                 shards,
+                leader_at: now,
+                no_commit_checked: false,
+                not_member: 0,
             },
         );
     }

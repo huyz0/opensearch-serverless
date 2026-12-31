@@ -83,10 +83,14 @@ pub enum Why {
     FollowerGone,
     /// Paused by `_pause`.
     UserPaused,
+    /// The leader index was deleted.
+    LeaderDeleted,
+    /// The leader index was deleted and another created under its name.
+    LeaderReplaced,
 }
 
 impl Why {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 12] = [
         Self::RetryingStore,
         Self::RetryingConflict,
         Self::RetryingRecord,
@@ -97,6 +101,8 @@ impl Why {
         Self::StepFailed,
         Self::FollowerGone,
         Self::UserPaused,
+        Self::LeaderDeleted,
+        Self::LeaderReplaced,
     ];
 
     /// The code a record names it by.
@@ -112,6 +118,8 @@ impl Why {
             Self::StepFailed => "step_failed",
             Self::FollowerGone => "follower_gone",
             Self::UserPaused => "user_paused",
+            Self::LeaderDeleted => "leader_deleted",
+            Self::LeaderReplaced => "leader_replaced",
         }
     }
 
