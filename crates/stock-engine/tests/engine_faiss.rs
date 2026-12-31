@@ -227,3 +227,51 @@ fn a_field_added_by_a_document_keeps_the_stock_format() {
         info.attributes
     );
 }
+
+/// `index.knn.advanced.approximate_threshold` as the copy opened with it, and
+/// as changed on the open copy: a segment of fewer vectors, or any under a
+/// negative threshold, gets no `.faiss` file, and a reopen keeps the value.
+#[test]
+fn the_build_threshold_skips_the_stock_faiss_files() {
+    let native = |dir: &ByteBuffersDirectory| {
+        dir.list_all()
+            .expect("list")
+            .iter()
+            .filter(|f| f.ends_with(".faiss") || f.ends_with(".faissc"))
+            .count()
+    };
+    let dir = ByteBuffersDirectory::new();
+    let disk = Arc::new(MemDisk::new());
+    let as_disk = || -> Arc<dyn TranslogDisk> { disk.clone() };
+    let mut opened = schema();
+    opened.format.stock_faiss_build_threshold = i32::try_from(DOCS).unwrap() + 1;
+    let mut shard =
+        LocalShard::create(&dir, as_disk(), opened, 1, Box::new(|| 0)).expect("creates");
+    let body = |i: usize| {
+        let v = format!("{:?}", vector(i));
+        format!(r#"{{"a":{v},"c":{v},"i":{v},"l":{v},"q":[1,-2,3,4]}}"#)
+    };
+    let write = |shard: &mut LocalShard<'_>, from: usize| {
+        for i in from..from + DOCS {
+            shard
+                .index(
+                    &i.to_string(),
+                    body(i).as_bytes(),
+                    None,
+                    false,
+                    &Expect::default(),
+                )
+                .expect("indexed");
+        }
+        shard.refresh().expect("refresh");
+    };
+    write(&mut shard, 0);
+    assert_eq!(native(&dir), 0, "a segment under the threshold");
+    shard.set_stock_faiss_build_threshold(0);
+    write(&mut shard, DOCS);
+    assert_eq!(native(&dir), 3, "one file a faiss field");
+    shard.set_stock_faiss_build_threshold(-1);
+    assert_eq!(shard.schema().format.stock_faiss_build_threshold, -1);
+    write(&mut shard, 2 * DOCS);
+    assert_eq!(native(&dir), 3, "none under -1");
+}
