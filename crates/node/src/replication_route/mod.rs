@@ -11,6 +11,7 @@
 
 mod bootstrap;
 mod mark;
+mod moving;
 mod pause;
 pub(crate) mod settings;
 mod start;
@@ -67,6 +68,8 @@ pub(crate) struct ReplicationService {
     stream: Arc<stream::Stream>,
     /// The followers whose first copy runs in this process.
     first_copies: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    /// The slot map, which says which names move to this cluster.
+    live: Arc<crate::settings::clusters_live::LiveClusters>,
 }
 
 fn refuse(status: u16, kind: &'static str, reason: impl Into<String>) -> RestError {
@@ -210,6 +213,7 @@ pub(crate) fn mount(
         fleet: config.fleet.clone(),
         stream: Arc::default(),
         first_copies: std::sync::Mutex::default(),
+        live: Arc::clone(&config.live.clusters),
     });
     if service.enabled {
         stream::start(&service);
@@ -219,8 +223,21 @@ pub(crate) fn mount(
 
 fn routes(router: Router, service: Arc<ReplicationService>) -> Result<Router, RouteError> {
     let (start, status) = (Arc::clone(&service), Arc::clone(&service));
-    let (pause, resume, stop) = (Arc::clone(&service), Arc::clone(&service), service);
+    let (pause, resume, stop) = (Arc::clone(&service), Arc::clone(&service), Arc::clone(&service));
+    let (follow_move, land) = (Arc::clone(&service), service);
     router
+        .route(
+            Method::Post,
+            "/_serverless/slot_moves/_follow",
+            moving::PARAMS,
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| follow_move.follow_move(req, resp),
+        )?
+        .route(
+            Method::Post,
+            "/_serverless/slot_moves/_land",
+            &moving::PARAMS[..1],
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| land.land(req, resp),
+        )?
         .route(
             Method::Put,
             "/_plugins/_replication/{index}/_start",

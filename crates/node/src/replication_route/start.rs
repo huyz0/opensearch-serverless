@@ -32,11 +32,15 @@ const MAX_BODY_BYTES: usize = 64 << 10;
 const TRIES: usize = 3;
 
 /// The descriptor store's own create check, asked for a follower as for
-/// any create.
-struct StoreCheck<'a>(&'a DescriptorStore);
+/// any create; for a copy arriving in a slot move (the second field), with
+/// the place check's exemption for a slot moving here.
+struct StoreCheck<'a>(&'a DescriptorStore, bool);
 
 impl CreateCheck for StoreCheck<'_> {
     fn check(&self, name: &str) -> Result<(), MetaError> {
+        if self.1 {
+            return self.0.check_create_arriving(name);
+        }
         self.0.check_create(name)
     }
 }
@@ -82,7 +86,7 @@ fn leader_refused(e: RemoteError, index: &str) -> RestError {
 impl ReplicationService {
     /// The store remote `alias` is read from, read-only, and the leader
     /// deployment's base in it: one GET of the cluster settings.
-    fn remote(&self, alias: &str) -> Result<(ReadOnlyStore, String), RestError> {
+    pub(super) fn remote(&self, alias: &str) -> Result<(ReadOnlyStore, String), RestError> {
         self.cluster.read().map_err(unavailable)?;
         self.remote_in(alias, &self.cluster.live().current())
     }
@@ -140,6 +144,20 @@ impl ReplicationService {
         let follower = Self::follower(req)?;
         let body = read_body(req, MAX_BODY_BYTES, "the body is larger than 64 KiB")?;
         let (alias, leader_index) = asked(&body)?;
+        self.begin(req, follower, (alias, leader_index), false)?;
+        resp.send(200, JSON, br#"{"acknowledged":true}"#)
+    }
+
+    /// Starts the follow of `leader_index` in remote `alias` into
+    /// `follower`, created as a copy arriving in a slot move when
+    /// `arriving`.
+    pub(super) fn begin(
+        self: &Arc<Self>,
+        req: &mut Request<'_>,
+        follower: String,
+        (alias, leader_index): (String, String),
+        arriving: bool,
+    ) -> Result<(), RestError> {
         if self.indices.held_uuid(req.body(), &follower)?.is_some() {
             return Err(refuse(
                 400,
@@ -158,7 +176,7 @@ impl ReplicationService {
         let uuid = oss_meta::new_id().map_err(unavailable)?;
         // ALLOC: one mark a start, as stock writes it: `<alias>:<index>`.
         let mark = format!("{alias}:{leader_index}");
-        self.create_follower(req, &follower, &uuid, (&mark, &described))?;
+        self.create_follower(req, &follower, &uuid, (&mark, &described), arriving)?;
         let started_millis = crate::clock::now_millis();
         let entry = Entry {
             // ALLOC: one entry a start.
@@ -206,7 +224,7 @@ impl ReplicationService {
             leader_base,
         })?;
         self.nudge_server(&follower);
-        resp.send(200, JSON, br#"{"acknowledged":true}"#)
+        Ok(())
     }
 
     /// Creates `follower` under `uuid` with the leader's shard count and
@@ -218,6 +236,7 @@ impl ReplicationService {
         follower: &str,
         uuid: &str,
         (mark, leader): (&str, &LeaderIndex),
+        arriving: bool,
     ) -> Result<(), RestError> {
         let asked = CreateRequest {
             shards: leader.number_of_shards,
@@ -227,12 +246,13 @@ impl ReplicationService {
             settings: Vec::new(),
             aliases: Vec::new(),
         };
-        let check = StoreCheck(&self.descriptors);
+        let check = StoreCheck(&self.descriptors, arriving);
         let released = Released {
             uuid,
             check: &check,
             dry: false,
             following: Some(mark),
+            arriving,
         };
         self.indices
             .create_released(req.body(), follower, asked, &released)

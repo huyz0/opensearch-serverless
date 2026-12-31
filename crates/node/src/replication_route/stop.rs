@@ -34,10 +34,16 @@ impl ReplicationService {
     ) -> Result<(), RestError> {
         self.enabled()?;
         let index = Self::follower(req)?;
-        let record = self.write_stopped(&index)?;
+        self.end(req, &index)?;
+        resp.send(200, JSON, br#"{"acknowledged":true}"#)
+    }
+
+    /// Ends the follow into `index` and hands the follower to writers.
+    pub(super) fn end(&self, req: &mut Request<'_>, index: &str) -> Result<(), RestError> {
+        let record = self.write_stopped(index)?;
         // The bucket's server drops the follow at once, not at its next read.
-        self.nudge_server(&index);
-        if self.indices.held_uuid(req.body(), &index)?.as_deref()
+        self.nudge_server(index);
+        if self.indices.held_uuid(req.body(), index)?.as_deref()
             == Some(record.follower_uuid.as_str())
         {
             req.body().reserve(MANIFEST_BYTES)?;
@@ -50,7 +56,7 @@ impl ReplicationService {
             self.role.follow_ended(&record.follower_uuid);
             req.body().reserve(self.settings.lift_bytes())?;
             self.settings
-                .lift_write_block_of(&index, &record.follower_uuid)
+                .lift_write_block_of(index, &record.follower_uuid)
                 .map_err(unavailable)?;
         }
         let count = self.bucket_count().map_err(unavailable)?;
@@ -58,11 +64,11 @@ impl ReplicationService {
             &*self.store,
             &bucket::replications(&self.base),
             count,
-            &index,
+            index,
             record.started_millis,
         )
         .map_err(unavailable)?;
-        resp.send(200, JSON, br#"{"acknowledged":true}"#)
+        Ok(())
     }
 
     /// The follow into `index`, written stopped unless it ended already.

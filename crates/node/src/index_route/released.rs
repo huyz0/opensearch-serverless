@@ -32,6 +32,9 @@ pub struct Released<'a> {
     /// the follower is created marked with it (`FOLLOWER_KEY`), so no writer
     /// opens its shards until its follow's stop removes the mark.
     pub following: Option<&'a str>,
+    /// Whether the index arrives from another serverless cluster in a slot
+    /// move: the place check lets it be created in a slot moving here.
+    pub arriving: bool,
 }
 
 impl IndexService {
@@ -123,6 +126,10 @@ impl IndexService {
         released: Option<&Released<'_>>,
     ) -> Result<(), RestError> {
         match released {
+            Some(released) if released.arriving => self
+                .descriptors
+                .check_place_arriving(index)
+                .map_err(|e| super::create_failure(index, "", &e)),
             Some(_) => self
                 .descriptors
                 .check_place(index)
@@ -141,6 +148,9 @@ impl IndexService {
         buf: &mut [u8],
     ) -> Result<u64, oss_meta::MetaError> {
         match released {
+            Some(released) if released.arriving => self
+                .descriptors
+                .create_arriving(record, released.check, now, buf),
             Some(released) => self
                 .descriptors
                 .create_checked(record, released.check, now, buf),
