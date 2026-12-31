@@ -227,6 +227,7 @@ mod migrate_guard;
 mod migrate_lapse;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod migrate_run;
+mod migrate_sink;
 mod migration_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod ml_agent_chat;
