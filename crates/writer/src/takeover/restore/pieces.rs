@@ -1,21 +1,23 @@
 //! A restore that reads a commit's large files in ranged parts, several at
-//! once: each file over [`PART`] lands in its directory's sized file, one GET
-//! a part, while the rest of each blob is read as one span, as
+//! once: each file over [`PART`] is held whole, one GET a part, and handed
+//! to its directory with `write_file`, while the rest of each blob is read as one span, as
 //! [`super::restore_value_as`] reads it. The node's [`ReadFanout`] bounds
 //! the reads in flight.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use lucene_store::{Directory, SizedFile};
+use lucene_store::Directory;
+
+use super::whole::WholeFile;
 use oss_blob::{BlobError, BlobStore, ByteRange};
 use oss_format::{CommitManifest, ShardRef};
 
 use oss_blob::state::StateStore;
 
 use super::{
-    FileAt, Member, Reads, RestoreError, Restored, SIZED_MOST, blobs_of, read_manifest,
-    restore_files_as, restore_value_as, spread,
+    FileAt, Member, Reads, RestoreError, Restored, blobs_of, read_manifest, restore_files_as,
+    restore_value_as, spread,
 };
 use crate::takeover::fanout::ReadFanout;
 
@@ -121,7 +123,7 @@ fn fanned(
     fanout: &ReadFanout,
 ) -> Result<(), RestoreError> {
     // ALLOC: one entry a large file of the commit, one a blob of the rest.
-    let mut parted: Vec<(SizedFile, String, u64)> = Vec::new();
+    let mut parted: Vec<(WholeFile, String, u64)> = Vec::new();
     let mut spans: Vec<(String, Vec<Member>)> = Vec::new();
     for (blob, members) in blobs {
         // The files between two parted ones are one span: a span never
@@ -130,11 +132,11 @@ fn fanned(
         let mut rest = Vec::with_capacity(members.len());
         for m in members {
             let sized = match m.length {
-                Some(len) if len > PART && len <= SIZED_MOST => dir
-                    .create_sized_file(&m.name, len)
+                Some(len) if len > PART => WholeFile::create(dir, &m.name, len)
                     // ALLOC: error path; one message.
                     .map_err(|e| RestoreError::Directory(e.to_string()))?,
-                // A directory with no sized files reads it in the span.
+                // A directory that does not keep files in memory reads it in
+                // the span.
                 _ => None,
             };
             match sized {
@@ -151,11 +153,13 @@ fn fanned(
             spans.push((blob, rest));
         }
     }
-    let tasks = plan(&mut parted, &spans);
+    let tasks = plan(&mut parted, &spans)?;
     run(store, &tasks, dir, buf, fanout)?;
     drop(tasks);
     for (file, _, _) in parted {
-        file.publish();
+        file.publish(dir)
+            // ALLOC: error path; one message.
+            .map_err(|e| RestoreError::Directory(e.to_string()))?;
     }
     Ok(())
 }
@@ -179,14 +183,19 @@ enum Task<'a> {
 /// The parts of every large file, then the spans: the long reads start
 /// first.
 fn plan<'a>(
-    parted: &'a mut [(SizedFile, String, u64)],
+    parted: &'a mut [(WholeFile, String, u64)],
     spans: &'a [(String, Vec<Member>)],
-) -> Vec<Task<'a>> {
+) -> Result<Vec<Task<'a>>, RestoreError> {
     // ALLOC: one task a part and one a span, bounded by the commit's files
     // and bytes.
     let mut tasks = Vec::new();
     for (file, blob, offset) in parted.iter_mut() {
-        let (name, bytes) = file.name_and_bytes_mut();
+        let (name, bytes) = file
+            .name_and_bytes_mut()
+            // ALLOC: error path; one message.
+            .ok_or_else(|| {
+                RestoreError::Directory("a restored file shared before it is full".to_owned())
+            })?;
         let mut start = *offset;
         for piece in bytes.chunks_mut(usize::try_from(PART).unwrap_or(usize::MAX)) {
             let len = u64::try_from(piece.len()).unwrap_or(u64::MAX);
@@ -202,7 +211,7 @@ fn plan<'a>(
     for (blob, members) in spans {
         tasks.push(Task::Span { blob, members });
     }
-    tasks
+    Ok(tasks)
 }
 
 /// Runs `tasks` on this thread and on as many helpers as `fanout` has free,

@@ -1,53 +1,6 @@
 //! Reduce and idle-core tests for the segment slices. Compiled only under `#[cfg(test)]`.
 
-use lucene_search::collector::{ScoringCollector, TopDocsCollector, TotalHitsRelation};
-use lucene_search::collectors::CollectorManager;
-
 use super::*;
-
-fn slice(hits: &[(i32, f32)], threshold: u64, window: usize) -> TopDocsCollector {
-    let mut c = TopDocsCollector::with_total_hits_threshold(window, threshold);
-    for &(doc, score) in hits {
-        c.collect(doc, score);
-    }
-    c
-}
-
-// AC-2: the reduce keeps the best window, the lower document among equal
-// scores, and sums the counts.
-#[test]
-fn reduce_keeps_the_best_window_and_sums_the_counts() {
-    let manager = TopManager {
-        window: 3,
-        limit: 100,
-    };
-    let out = manager
-        .reduce(vec![
-            slice(&[(0, 1.0), (1, 5.0), (2, 2.0)], 100, 3),
-            slice(&[(10, 5.0), (11, 4.0)], 100, 3),
-            slice(&[(20, 2.0)], 100, 3),
-        ])
-        .expect("reduces");
-    let docs: Vec<i32> = out.0.iter().map(|h| h.doc_id).collect();
-    assert_eq!(docs, [1, 10, 11]);
-    assert_eq!(out.1.value, 6);
-    assert_eq!(out.1.relation, TotalHitsRelation::EqualTo);
-}
-
-// AC-2: one slice that stopped counting makes the total a lower bound.
-#[test]
-fn reduce_reports_a_lower_bound_when_a_slice_stopped_counting() {
-    let manager = TopManager {
-        window: 2,
-        limit: 3,
-    };
-    let many: Vec<(i32, f32)> = (0..50).map(|d| (d, 1.0)).collect();
-    let out = manager
-        .reduce(vec![slice(&many, 3, 2), slice(&[(100, 1.0)], 3, 2)])
-        .expect("reduces");
-    assert_eq!(out.1.relation, TotalHitsRelation::GreaterThanOrEqualTo);
-    assert!(out.1.value >= 3);
-}
 
 // AC-4: the slices a search may take are the setting, cut to the cores the
 // other searches in flight leave idle; none above the setting, and none

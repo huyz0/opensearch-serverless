@@ -141,6 +141,7 @@ tests/it/registers_on_state.rs	new		commit register, takeover head writes and bu
 src/publish/claim.rs	new		a take's claim of a gated shard's register: the published commit swapped back in under the taker's term
 tests/it/publish_claim.rs	new		a take's claim swaps the published commit in under its term after the gate kept it, fencing the old writer
 src/takeover/fanout.rs	new		the node-wide bound on a writer restore's reads in flight (serverless.writer.restore.read_fanout); no Java counterpart
-src/takeover/restore/pieces.rs	new		a restore reading large files in 16 MiB ranged parts, several at once, into sized in-memory files; the Java restores serially
+src/takeover/restore/pieces.rs	new		a restore reading large files in 16 MiB ranged parts, several at once, held whole and handed to an in-memory directory; the Java restores serially
 src/takeover/restore/pieces_tests.rs	new		the fanned restore's parts, spans, GET counts and failures, tests only
 src/index.rs	new		the shared shard engine re-exported, plus the bucket-format parts: the pruning digest and write-log replay as extension traits
+src/takeover/restore/whole.rs	new		a restored file of known length held once: a zeroed allocation filled in place and handed to a memory directory whole (lucene-store write_file), else streamed

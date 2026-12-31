@@ -1,5 +1,7 @@
 # Search segment slices: a long search uses idle cores
 
+> Superseded 2026-12-30 for searches for hits ([ADR 0173](../../adr/0173-a-long-search-hands-its-segments-to-idle-cores-behind-a-setting.md)): they run as one collector whatever `serverless.search.segment_slices` says. The setting now splits aggregation passes only ([ADR 0174](../../adr/0174-metric-and-histogram-aggregations-split-across-idle-cores-behind-a-setting.md)).
+
 ## Serves
 
 A search over a shard with many segments searches them one after another on its own thread. A query that scans millions of documents (a count of every match, a disjunction nothing prunes) then takes the sum of its segments while the node's other cores sit idle. A search that turns out to be long can hand the segments it has not reached to the idle cores and take the longest slice's time instead.

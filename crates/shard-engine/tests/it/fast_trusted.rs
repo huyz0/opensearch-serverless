@@ -1,10 +1,7 @@
-//! The fast path's documents go to the engine without its schema check in a
-//! release build (`Shard::write_block`, `trusted`). This is the proof that
-//! the check would never have refused one: a generated corpus of every value
-//! shape the plan reads, indexed through `Shard::index` and replaced by id,
-//! in a debug build, where the engine still runs the check and returns its
-//! refusal. A release run of this file proves nothing and is not the gate:
-//! `cargo test` is.
+//! The fast path's documents pass the engine's schema check: a generated
+//! corpus of every value shape the plan reads, indexed through `Shard::index`
+//! and replaced by id. The engine checks every document in every build, so a
+//! refusal here is a fast-path document the slow path would not build.
 
 // ARITH: generator counters are small; an overflow panics the test.
 #![allow(clippy::arithmetic_side_effects)]

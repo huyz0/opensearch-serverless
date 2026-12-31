@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use lucene_store::{DataOutput, Directory, FsIndexOutput};
+use lucene_store::{Directory, FsIndexOutput};
 use oss_blob::state::StateStore;
 use oss_blob::{BlobError, BlobStore, ByteRange, ChunkSink};
 use oss_format::{CommitManifest, FormatError, ShardRef};
@@ -379,7 +379,7 @@ struct Spread<'a> {
     at: u64,
     /// The member being written, or the next to start.
     next: usize,
-    out: Option<FsIndexOutput>,
+    out: Option<whole::Out>,
     failed: Option<String>,
 }
 
@@ -392,9 +392,7 @@ impl Spread<'_> {
         // A whole blob of unknown length ends with the stream.
         if m.length.is_none() && self.next.saturating_add(1) == self.members.len() {
             if let Some(out) = self.out.take() {
-                out.close()
-                    // ALLOC: error path; one message.
-                    .map_err(|e| RestoreError::Directory(e.to_string()))?;
+                out.close(self.dir).map_err(RestoreError::Directory)?;
             } else {
                 empty(self.members.get(self.next..).unwrap_or_default(), self.dir)?;
             }
@@ -427,12 +425,7 @@ impl ChunkSink for Spread<'_> {
                 // Its whole length is allocated before a byte arrives, so a
                 // length past `SIZED_MOST` (no real segment file's) grows as
                 // its bytes arrive instead.
-                let created = match m.length {
-                    // ALLOC: the file's length, at most SIZED_MOST, inside the
-                    // commit bytes the open reserved.
-                    Some(len) if len <= SIZED_MOST => self.dir.create_output_sized(&m.name, len),
-                    _ => self.dir.create_output(&m.name),
-                };
+                let created = whole::Out::create(self.dir, &m.name, m.length);
                 match created {
                     Ok(out) => self.out = Some(out),
                     Err(e) => {
@@ -448,17 +441,20 @@ impl ChunkSink for Spread<'_> {
             });
             let take = room.min(rest.len());
             let (head, tail) = rest.split_at(take);
-            if let Some(out) = self.out.as_mut() {
-                out.write_bytes(head);
+            if let Some(out) = self.out.as_mut()
+                && let Err(e) = out.write(head)
+            {
+                // ALLOC: error path; one message.
+                self.failed = Some(e.to_owned());
+                return Err(BlobError::Stream("the directory refused a file"));
             }
             self.at = self.at.saturating_add(u64::try_from(take).unwrap_or(0));
             rest = tail;
             if end.is_some_and(|end| self.at >= end) {
                 if let Some(out) = self.out.take()
-                    && let Err(e) = out.close()
+                    && let Err(e) = out.close(self.dir)
                 {
-                    // ALLOC: error path; one message.
-                    self.failed = Some(e.to_string());
+                    self.failed = Some(e);
                     return Err(BlobError::Stream("the directory refused a file"));
                 }
                 self.next = self.next.saturating_add(1);
@@ -469,6 +465,7 @@ impl ChunkSink for Spread<'_> {
 }
 
 mod pieces;
+mod whole;
 
 pub use pieces::{PART, restore_fanned, restore_files_fanned, restore_value_fanned};
 
