@@ -230,7 +230,9 @@ fn routes(router: Router, service: Arc<ReplicationService>) -> Result<Router, Ro
             Method::Post,
             "/_serverless/slot_moves/_follow",
             moving::PARAMS,
-            move |req: &mut Request<'_>, resp: &mut Response<'_>| follow_move.follow_move(req, resp),
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| {
+                follow_move.follow_move(req, resp)
+            },
         )?
         .route(
             Method::Post,

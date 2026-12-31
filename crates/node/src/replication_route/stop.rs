@@ -22,7 +22,7 @@ use crate::writer::migrate::bucket;
 use crate::writer::migrate::follow::{self, Follow, State};
 
 /// The most a follower commit register holds, as the writer reads it.
-const MANIFEST_BYTES: usize = 4 << 20;
+pub(super) const MANIFEST_BYTES: usize = 4 << 20;
 /// The tries at a register another write moved first.
 const TRIES: usize = 4;
 
@@ -72,7 +72,7 @@ impl ReplicationService {
     }
 
     /// The follow into `index`, written stopped unless it ended already.
-    fn write_stopped(&self, index: &str) -> Result<Follow, RestError> {
+    pub(super) fn write_stopped(&self, index: &str) -> Result<Follow, RestError> {
         for _ in 0..TRIES {
             let Some((mut record, generation)) =
                 follow::read(&*self.store, &self.base, index).map_err(unavailable)?
@@ -98,6 +98,21 @@ impl ReplicationService {
     /// Fences `shard` of the follower against a step in flight and raises
     /// its head past the manifest's term.
     fn hand_over(&self, record: &Follow, shard: u32, buf: &mut [u8]) -> Result<(), RestError> {
+        match self.fence(record, shard, buf)? {
+            Fenced::Term(term) => self.raise(record, shard, term),
+            Fenced::Written => Ok(()),
+        }
+    }
+
+    /// Swaps `shard`'s follower manifest to its own bytes, so a step that
+    /// read it before conflicts: the term to raise its head to (past term
+    /// 1 when nothing landed), or `Written` when a writer published it.
+    pub(super) fn fence(
+        &self,
+        record: &Follow,
+        shard: u32,
+        buf: &mut [u8],
+    ) -> Result<Fenced, RestError> {
         let at = ShardRef {
             index: &record.follower,
             uuid: &record.follower_uuid,
@@ -111,7 +126,7 @@ impl ReplicationService {
             // itself back once it reads the record. The head is still raised
             // past term 1, where such a create copies.
             let Some(read) = self.shards.read(&key, buf).map_err(unavailable)? else {
-                return self.raise(record, shard, 1);
+                return Ok(Fenced::Term(1));
             };
             let value = buf.get(..read.len).unwrap_or_default();
             let commit =
@@ -119,7 +134,7 @@ impl ReplicationService {
             // A manifest a writer published: a writer took the shard past
             // the follow, so an earlier stop handed it over already.
             if commit.writer.is_some() {
-                return Ok(());
+                return Ok(Fenced::Written);
             }
             let moved = self
                 .shards
@@ -133,10 +148,18 @@ impl ReplicationService {
             let term = i64::try_from(commit.term)
                 .unwrap_or(i64::MAX)
                 .saturating_add(1);
-            return self.raise(record, shard, term);
+            return Ok(Fenced::Term(term));
         }
         Err(kept_changing(&record.follower))
     }
+}
+
+/// What a fence of a follower shard found.
+pub(super) enum Fenced {
+    /// Fenced: its head goes to this term.
+    Term(i64),
+    /// A writer published it: an earlier stop handed it over already.
+    Written,
 }
 
 impl ReplicationService {

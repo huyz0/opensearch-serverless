@@ -243,7 +243,11 @@ impl ReplicationService {
             explicit_shards: true,
             // ALLOC: one mapping a start.
             mapping: leader.mapping.clone(),
-            settings: Vec::new(),
+            settings: if arriving {
+                super::moving::carried(&leader.settings)?
+            } else {
+                Vec::new()
+            },
             aliases: Vec::new(),
         };
         let check = StoreCheck(&self.descriptors, arriving);

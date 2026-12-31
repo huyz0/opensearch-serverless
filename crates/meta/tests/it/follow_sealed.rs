@@ -51,7 +51,10 @@ fn a_shard_with_its_own_head_is_sealed_by_its_head_for_its_incarnation() {
     put(&leader, HEAD, &head("U1", false));
     assert!(!copy.leader_sealed(at, HEAD, &mut buf).unwrap());
     put(&leader, HEAD, &head("U0", true));
-    assert!(!copy.leader_sealed(at, HEAD, &mut buf).unwrap(), "other incarnation");
+    assert!(
+        !copy.leader_sealed(at, HEAD, &mut buf).unwrap(),
+        "other incarnation"
+    );
     put(&leader, HEAD, &head("U1", true));
     assert!(copy.leader_sealed(at, HEAD, &mut buf).unwrap());
 }
@@ -64,7 +67,10 @@ fn a_member_is_sealed_by_its_entry_in_its_buckets_manifest() {
     let at = ("logs", "U1", 0);
     // The head is never read for a member.
     put(&leader, HEAD, &head("U1", true));
-    assert!(!copy.leader_sealed(at, HEAD, &mut buf).unwrap(), "no manifest");
+    assert!(
+        !copy.leader_sealed(at, HEAD, &mut buf).unwrap(),
+        "no manifest"
+    );
     let key = bucket_manifest_key("leader/", "b7").unwrap();
     let member = BucketMember::first("logs", None).unwrap();
     for sealed in [false, true] {
@@ -84,7 +90,13 @@ fn a_member_is_sealed_by_its_entry_in_its_buckets_manifest() {
         .encode()
         .unwrap();
     put(&leader, &key, &other);
-    assert!(copy.leader_sealed(at, HEAD, &mut buf).is_err(), "not a member");
+    assert!(
+        copy.leader_sealed(at, HEAD, &mut buf).is_err(),
+        "not a member"
+    );
     // A member shard past 0 is refused, as every bucketed follow is.
-    assert!(copy.leader_sealed(("logs", "U1", 1), HEAD, &mut buf).is_err());
+    assert!(
+        copy.leader_sealed(("logs", "U1", 1), HEAD, &mut buf)
+            .is_err()
+    );
 }

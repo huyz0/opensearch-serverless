@@ -5,28 +5,37 @@
 //! - `POST /_serverless/slot_moves/_follow?index=<name>&remote=<alias>`
 //!   starts the follow of index `<name>` in remote `<alias>` into the same
 //!   name here, while this cluster's map moves the name's slot to it. The
-//!   follower is created as any follower is, except that the place check
-//!   lets a name in a slot moving here be created; every other create there
-//!   is still refused until the move ends.
+//!   follower is created with the leader's settings and mapping, and the
+//!   place check lets a name in a slot moving here be created; every other
+//!   create there is still refused until the move ends.
 //! - `POST /_serverless/slot_moves/_land?index=<name>`: once the slot is
-//!   frozen and the source sealed every shard of the index, lands each
-//!   shard's last commit, read after its seal was seen, and stops the
-//!   follow, handing the follower to writers. A shard not sealed yet
-//!   answers 503, and nothing is stopped. Asked again after the stop,
-//!   finishes what an interrupted stop left.
+//!   frozen, the follow's first copy ended and the source sealed every
+//!   shard of the index, writes the follow stopped, fences each follower
+//!   manifest so no step in flight lands after it, then steps each shard
+//!   until a step finds nothing more with the seal seen before and after
+//!   it, and hands the follower to writers as `_stop` does. A shard not
+//!   sealed yet answers 503, with nothing written. Asked again after a stop
+//!   and before the flip, it lands what is left and finishes the stop; a
+//!   shard a writer already published is left as it is.
 //!
-//! Cost of a land: the record's GET; per shard one GET of the leader's
-//! seal (its head, or its bucket's manifest for a member) before the step
-//! and one after it, and the step's (one GET of each commit register, the
-//! changed files' copies, one swap); then the stop's.
+//! Cost of a land: the record's GET and the remote's settings GET; per
+//! shard one seal GET (its head, or its bucket's manifest for a member)
+//! before anything is written, the fence's GET and swap, and per step one
+//! seal GET after it and the step's (one GET of each commit register, the
+//! changed files' copies, one swap when it lands): two steps for a shard
+//! that landed, one for one already up to date; then the stop's.
 
 use std::sync::Arc;
 
 use oss_meta::{CopyBuffers, FollowCopy, Followed, RestoreError};
 use oss_rest::{JSON, Request, Response, RestError};
 
+use super::stop::Fenced;
 use super::{ReplicationService, not_following, refuse, unavailable};
 use crate::writer::migrate::follow::{self, Follow, State};
+
+/// Whether a leader shard is sealed, read into the buffer given.
+type SealedOf<'a> = dyn Fn(u32, &mut [u8]) -> Result<bool, RestError> + 'a;
 
 /// The query parameters the routes take.
 pub(super) const PARAMS: &[&str] = &["index", "remote"];
@@ -85,28 +94,39 @@ impl ReplicationService {
             return Err(not_following(&index));
         };
         match record.state {
-            State::Stopped => {}
+            State::Syncing | State::Stopped => self.land_shards(req, &record)?,
+            State::Bootstrapping => {
+                return Err(refuse(
+                    409,
+                    "illegal_state_exception",
+                    // ALLOC: error path; one message.
+                    format!("the first copy into [{index}] still runs; land once its follow syncs"),
+                ));
+            }
             State::Failed => {
                 return Err(refuse(
                     409,
                     "illegal_state_exception",
                     // ALLOC: error path; one message.
                     format!(
-                        "the follow into [{index}] failed ({}); start the move's follow again",
+                        "the follow into [{index}] failed ({}); the move is to be called off",
                         record.reason.as_deref().unwrap_or("no reason")
                     ),
                 ));
             }
-            State::Bootstrapping | State::Syncing => self.land_shards(req, &record)?,
         }
         self.end(req, &index)?;
         resp.send(200, JSON, br#"{"acknowledged":true}"#)
     }
 
     /// Lands each shard of `record`'s follower at its leader's last
-    /// commit: refused 503, with nothing stopped, while any leader shard is
-    /// not sealed.
+    /// commit: refused 503, with nothing written, while any leader shard
+    /// is not sealed. The follow is written stopped and each follower
+    /// manifest fenced first, so no other step lands after the land.
     fn land_shards(&self, req: &mut Request<'_>, record: &Follow) -> Result<(), RestError> {
+        if !self.role.lease_standing() {
+            return Err(unavailable("this node's lease does not stand; retry"));
+        }
         let (remote, leader_base) = self.remote(&record.leader_alias)?;
         let copy = FollowCopy::new(
             Arc::new(remote),
@@ -116,34 +136,92 @@ impl ReplicationService {
         )
         .with_state(Arc::clone(&self.shards))
         .with_leader_bucket(record.leader_bucket.as_deref());
-        req.body()
-            .reserve(COPY_BYTES.saturating_mul(2).saturating_add(REGISTER_BYTES))?;
+        let held = COPY_BYTES.saturating_mul(2).saturating_add(REGISTER_BYTES);
+        req.body().reserve(held)?;
         // ALLOC: two copy buffers and one register buffer a land, reserved above.
         let (mut read, mut write) = (vec![0u8; COPY_BYTES], vec![0u8; COPY_BYTES]);
         // ALLOC: as above.
         let mut register = vec![0u8; REGISTER_BYTES];
+        let sealed = |shard: u32, register: &mut [u8]| {
+            let leader = (
+                record.leader_index.as_str(),
+                record.leader_uuid.as_str(),
+                shard,
+            );
+            let head =
+                oss_cluster::heads::shard_head_key(&leader_base, &record.leader_index, shard);
+            copy.leader_sealed(leader, &head, register)
+                .map_err(|e| unavailable(e.to_string()))
+        };
+        let mut unsealed = (0u32, None);
+        for shard in 0..record.shards {
+            if !sealed(shard, &mut register)? {
+                unsealed.0 = unsealed.0.saturating_add(1);
+                unsealed.1.get_or_insert(shard);
+            }
+        }
+        if let (count, Some(first)) = unsealed {
+            return Err(refuse(
+                503,
+                "serverless_slot_unsealed_exception",
+                // ALLOC: error path; one message.
+                format!(
+                    "[{count}] shards of [{}] are not sealed yet, shard [{first}] first; seal them on the source and retry",
+                    record.leader_index
+                ),
+            ));
+        }
+        // No step of the stream or of a first copy lands after this: each
+        // asks the record before it swaps, and one that asked before swaps
+        // over a manifest the fence moved.
+        self.write_stopped(&record.follower)?;
         let mut buffers = CopyBuffers {
             read: &mut read,
             write: &mut write,
         };
-        let mut unsealed = 0u32;
-        let mut first = None;
         for shard in 0..record.shards {
-            let leader = (record.leader_index.as_str(), record.leader_uuid.as_str(), shard);
-            let head = oss_cluster::heads::shard_head_key(&leader_base, &record.leader_index, shard);
-            if !copy
-                .leader_sealed(leader, &head, &mut register)
-                .map_err(|e| unavailable(e.to_string()))?
-            {
-                unsealed = unsealed.saturating_add(1);
-                first.get_or_insert(shard);
+            if let Fenced::Written = self.fence(record, shard, &mut register)? {
+                // A writer took it: an earlier land handed it over.
                 continue;
             }
-            self.land_one(&copy, record, shard, (&mut register, &mut buffers))?;
-            if !copy
-                .leader_sealed(leader, &head, &mut register)
-                .map_err(|e| unavailable(e.to_string()))?
-            {
+            self.land_one(&copy, record, shard, &sealed, (&mut register, &mut buffers))?;
+        }
+        req.body().release(held);
+        Ok(())
+    }
+
+    /// Steps `shard` until a step after a seal was seen finds nothing to
+    /// land and the seal holds after it: the follower then names the
+    /// commit the leader still holds sealed, its last.
+    fn land_one(
+        &self,
+        copy: &FollowCopy,
+        record: &Follow,
+        shard: u32,
+        sealed: &SealedOf<'_>,
+        (register, buffers): (&mut [u8], &mut CopyBuffers<'_>),
+    ) -> Result<(), RestError> {
+        for _ in 0..TRIES {
+            let step = copy.follow_shard(
+                (&record.leader_index, &record.leader_uuid, shard),
+                (&record.follower, &record.follower_uuid, shard),
+                register,
+                buffers,
+                &|| false,
+                &|| true,
+            );
+            let settled = match step {
+                Ok(Followed::Landed { term, manifest, .. }) => {
+                    let (name, uuid) = (&record.follower, &record.follower_uuid);
+                    self.role.follow_landed(name, uuid, shard, term);
+                    self.role.follow_published(name, uuid, shard, &manifest);
+                    false
+                }
+                Ok(_) => true,
+                Err(RestoreError::Conflict { .. }) => false,
+                Err(e) => return Err(unavailable(e.to_string())),
+            };
+            if !sealed(shard, register)? {
                 return Err(refuse(
                     409,
                     "illegal_state_exception",
@@ -154,59 +232,8 @@ impl ReplicationService {
                     ),
                 ));
             }
-        }
-        match first {
-            None => Ok(()),
-            Some(shard) => Err(refuse(
-                503,
-                "serverless_slot_unsealed_exception",
-                // ALLOC: error path; one message.
-                format!(
-                    "[{unsealed}] shards of [{}] are not sealed yet, shard [{shard}] first; seal them on the source and retry",
-                    record.leader_index
-                ),
-            )),
-        }
-    }
-
-    /// One step of `shard`, read after its seal was seen: the leader's
-    /// commit it reads is the shard's last.
-    fn land_one(
-        &self,
-        copy: &FollowCopy,
-        record: &Follow,
-        shard: u32,
-        (register, buffers): (&mut [u8], &mut CopyBuffers<'_>),
-    ) -> Result<(), RestError> {
-        let following = || self.still_following(record).unwrap_or(false);
-        for _ in 0..TRIES {
-            let step = copy.follow_shard(
-                (&record.leader_index, &record.leader_uuid, shard),
-                (&record.follower, &record.follower_uuid, shard),
-                register,
-                buffers,
-                &|| false,
-                &following,
-            );
-            match step {
-                Ok(Followed::Landed { term, manifest, .. }) => {
-                    let (name, uuid) = (&record.follower, &record.follower_uuid);
-                    self.role.follow_landed(name, uuid, shard, term);
-                    self.role.follow_published(name, uuid, shard, &manifest);
-                    return Ok(());
-                }
-                Ok(_) => return Ok(()),
-                // Another step landed first: the next reads what it left.
-                Err(RestoreError::Conflict { .. }) => {}
-                Err(RestoreError::Cancelled) => {
-                    return Err(refuse(
-                        409,
-                        "illegal_state_exception",
-                        // ALLOC: error path; one message.
-                        format!("the follow into [{}] ended while it landed", record.follower),
-                    ));
-                }
-                Err(e) => return Err(unavailable(e.to_string())),
+            if settled {
+                return Ok(());
             }
         }
         Err(refuse(
@@ -216,6 +243,58 @@ impl ReplicationService {
             format!("shard [{shard}] of [{}] kept changing", record.follower),
         ))
     }
+}
+
+/// The settings a move's follower is created with: the leader's as its
+/// record holds them, but for the marks a copy never keeps (a follower's,
+/// the slot seal) and the write block the follower sets itself. A key a
+/// create does not take refuses the follow (501), so nothing is dropped
+/// silently.
+pub(super) fn carried(settings: &[u8]) -> Result<Vec<(String, Option<String>)>, RestError> {
+    if settings.iter().all(u8::is_ascii_whitespace) {
+        return Ok(Vec::new());
+    }
+    let parsed = oss_format::ClusterSettings::parse(settings).map_err(|e| {
+        refuse(
+            501,
+            "unsupported_index_option",
+            // ALLOC: error path; one message.
+            format!("the leader's settings do not read ({e}); the index cannot move yet"),
+        )
+    })?;
+    let dropped = [
+        oss_writer::bulk::FOLLOWER_KEY,
+        oss_format::SLOT_SEALED_KEY,
+        "index.blocks.write",
+        // A create writes it beside `index.number_of_routing_shards`.
+        oss_format::SHARED_ROUTING_SHARDS,
+    ];
+    // ALLOC: one entry a leader setting, bounded by its record.
+    let mut out = Vec::with_capacity(parsed.settings().len());
+    for (key, value) in parsed.settings() {
+        if dropped.contains(&key.as_str()) {
+            continue;
+        }
+        match value {
+            // ALLOC: one key and value a leader setting.
+            oss_format::Setting::Value(v) => out.push((key.clone(), Some(v.clone()))),
+            // A create takes a list as the JSON array it was given.
+            oss_format::Setting::List(items) => {
+                // ALLOC: one array's text a list setting, bounded by its record.
+                let mut array = String::from("[");
+                for (at, item) in items.iter().enumerate() {
+                    if at > 0 {
+                        array.push(',');
+                    }
+                    oss_doc::mapping::json::write_str(&mut array, item);
+                }
+                array.push(']');
+                // ALLOC: one key a list setting.
+                out.push((key.clone(), Some(array)));
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// The index the query names, a valid index name.

@@ -52,8 +52,10 @@ fn a_target_lands_a_sealed_index_and_serves_it_after_the_flip() {
             ("OSS_REPLICATION_REMOTE_ROOTS", roots.as_str()),
         ],
     );
+    // The stream reads a shard an hour after its first copy: what the
+    // source writes after that reaches the target only by the land.
     let remote = format!(
-        r#"{{"persistent":{{"cluster.remote.src.store.type":"fs","cluster.remote.src.store.root":"{roots}"}}}}"#
+        r#"{{"persistent":{{"cluster.remote.src.store.type":"fs","cluster.remote.src.store.root":"{roots}","serverless.replication.poll_millis":3600000,"serverless.replication.idle_max_millis":3600000}}}}"#
     );
     let r = call(&b, "PUT", "/_cluster/settings", Some(&remote));
     assert_eq!(r.status, 200, "{}", r.text());
@@ -63,7 +65,9 @@ fn a_target_lands_a_sealed_index_and_serves_it_after_the_flip() {
         &a,
         "PUT",
         "/tenant-42_x",
-        Some(r#"{"settings":{"number_of_shards":2},"mappings":{"properties":{"n":{"type":"integer"}}}}"#),
+        Some(
+            r#"{"settings":{"number_of_shards":2,"refresh_interval":"7s","analysis":{"analyzer":{"lower":{"type":"custom","tokenizer":"keyword","filter":["lowercase"]}}}},"mappings":{"properties":{"n":{"type":"integer"},"tag":{"type":"text","analyzer":"lower"}}}}"#,
+        ),
     );
     assert_eq!(r.status, 200, "{}", r.text());
     write(&a, 0, 20);
@@ -77,6 +81,7 @@ fn a_target_lands_a_sealed_index_and_serves_it_after_the_flip() {
     maps([&a, &b], &origins, "2;_;0-5000=a>b;5001-16383=a");
     let r = post(&b, follow);
     assert_eq!(r.status, 200, "{}", r.text());
+    synced(dir_b.path());
     // Other names of the moving slot are still not created.
     let r = call(&a, "PUT", "/tenant-42_y", None);
     assert_eq!(r.status, 503, "{}", r.text());
@@ -89,9 +94,17 @@ fn a_target_lands_a_sealed_index_and_serves_it_after_the_flip() {
     maps([&a, &b], &origins, "3;_;0-5000=a>b!;5001-16383=a");
     let r = post(&b, land);
     assert_eq!(r.status, 503, "{}", r.text());
-    assert_eq!(kind(&r), "serverless_slot_unsealed_exception", "{}", r.text());
+    assert_eq!(
+        kind(&r),
+        "serverless_slot_unsealed_exception",
+        "{}",
+        r.text()
+    );
     let r = post(&a, "/_serverless/slot_moves/_seal?index=tenant-42_x");
     assert_eq!(r.status, 200, "{}", r.text());
+    let r = post(&b, land);
+    assert_eq!(r.status, 200, "{}", r.text());
+    // Asked again, it finishes what is left: nothing.
     let r = post(&b, land);
     assert_eq!(r.status, 200, "{}", r.text());
 
@@ -99,7 +112,11 @@ fn a_target_lands_a_sealed_index_and_serves_it_after_the_flip() {
         .duration_since(std::time::UNIX_EPOCH)
         .expect("clock")
         .as_millis();
-    maps([&a, &b], &origins, &format!("4;_;0-5000=b@{now};5001-16383=a"));
+    maps(
+        [&a, &b],
+        &origins,
+        &format!("4;_;0-5000=b@{now};5001-16383=a"),
+    );
     for node in [&a, &b] {
         let r = call(node, "GET", "/tenant-42_x/_count", None);
         assert_eq!(r.status, 200, "{}", r.text());
@@ -114,4 +131,47 @@ fn a_target_lands_a_sealed_index_and_serves_it_after_the_flip() {
     assert!(r.status == 200 || r.status == 201, "{}", r.text());
     let r = call(&a, "GET", "/tenant-42_x/_count", None);
     assert_eq!(json(&r)["count"], 26, "{}", r.text());
+    // The index keeps its settings and its analyzer across the move.
+    let r = call(&b, "GET", "/tenant-42_x/_settings?flat_settings=true", None);
+    let settings = &json(&r)["tenant-42_x"]["settings"];
+    assert_eq!(settings["index.refresh_interval"], "7s", "{}", r.text());
+    let r = call(
+        &b,
+        "PUT",
+        "/tenant-42_x/_doc/tagged?refresh=true",
+        Some(r#"{"tag":"MiXeD Case"}"#),
+    );
+    assert!(r.status == 200 || r.status == 201, "{}", r.text());
+    let r = call(
+        &b,
+        "GET",
+        "/tenant-42_x/_count?q=tag:%22mixed%20case%22",
+        None,
+    );
+    assert_eq!(json(&r)["count"], 1, "{}", r.text());
+}
+
+/// Waits until the target's follow ended its first copy, by its record.
+fn synced(root: &std::path::Path) {
+    let record = root.join("replications").join("tenant-42_x");
+    let started = std::time::Instant::now();
+    loop {
+        // A register file is its 8-byte generation, then the value.
+        // A record is far below this.
+        let mut buf = [0u8; 4096];
+        let read = std::fs::File::open(&record)
+            .and_then(|mut file| std::io::Read::read(&mut file, &mut buf))
+            .unwrap_or(0);
+        let bytes = &buf[..read];
+        let text = String::from_utf8_lossy(bytes.get(8..).unwrap_or_default());
+        if text.contains("\"syncing\"") {
+            return;
+        }
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(60),
+            "no syncing record at {}: {text}",
+            record.display()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }

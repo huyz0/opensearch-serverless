@@ -148,9 +148,10 @@ impl IndexService {
         buf: &mut [u8],
     ) -> Result<u64, oss_meta::MetaError> {
         match released {
-            Some(released) if released.arriving => self
-                .descriptors
-                .create_arriving(record, released.check, now, buf),
+            Some(released) if released.arriving => {
+                self.descriptors
+                    .create_arriving(record, released.check, now, buf)
+            }
             Some(released) => self
                 .descriptors
                 .create_checked(record, released.check, now, buf),
