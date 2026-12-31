@@ -187,6 +187,12 @@ impl PluginGates {
         self.stock_upstream.apply(held);
     }
 
+    /// The cluster settings register answered a read, newer or not.
+    pub fn answered(&self) {
+        #[cfg(feature = "writer")]
+        self.clusters.answered();
+    }
+
     /// What `_cluster/health` shows of a route node's check of the stock
     /// cluster (ADR 0218 section 9); none on a node without every role.
     #[cfg(all(feature = "reader", feature = "writer"))]

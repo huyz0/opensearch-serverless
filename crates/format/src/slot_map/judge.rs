@@ -1,7 +1,9 @@
 //! The rules a write of the cluster settings must keep, judged against the
 //! value it replaces.
 
-use super::{Origins, SLOTS, SLOTS_KEY, SlotMap, check_cluster_id, check_separator, parse_epoch};
+use super::{
+    Origins, Placement, SLOTS, SLOTS_KEY, SlotMap, check_cluster_id, check_separator, parse_epoch,
+};
 
 /// The three settings as a register holds them; `None` is unset.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -17,7 +19,9 @@ pub struct ClusterValues<'a> {
 /// Whether `after` may replace `before` in one register: `self` is set
 /// once; a map is never removed, its separator never changes, and a changed
 /// map raises the epoch and gives each slot only to its old owner or its
-/// old target, a move ending before another starts; a slot changing owner
+/// old target, a move ending before another starts; a move ends at its
+/// target only once frozen, is frozen only while it already moves to that
+/// target, and a frozen move thaws before it ends back at its owner; a slot changing owner
 /// says when, no earlier than any gained time the old map holds, and one
 /// keeping its owner keeps its gained time or drops it; the map names only
 /// clusters with an origin, and is set only beside a `self` that has one. A first map may give any slot to any
@@ -106,6 +110,7 @@ fn moves_kept(old: &SlotMap, new: &SlotMap) -> Result<(), String> {
                 was.owner, now.owner
             ));
         }
+        frozen_kept(slot, was, now)?;
         if now.owner != was.owner && now.gained_ms.is_none_or(|g| g < latest) {
             // ALLOC: error path; the refusal's words.
             return Err(format!(
@@ -130,6 +135,35 @@ fn moves_kept(old: &SlotMap, new: &SlotMap) -> Result<(), String> {
                 was.owner
             ));
         }
+    }
+    Ok(())
+}
+
+/// A move ends at its target only from frozen, freezes only a move already
+/// under way to the same target, and goes back to its owner only thawed.
+fn frozen_kept(slot: u16, was: Placement<'_>, now: Placement<'_>) -> Result<(), String> {
+    if now.owner != was.owner && !was.frozen {
+        // ALLOC: error path; the refusal's words.
+        return Err(format!(
+            "[{SLOTS_KEY}]: slot {slot} goes to [{}] before its move is frozen ([{}]>[{}]!)",
+            now.owner, was.owner, now.owner
+        ));
+    }
+    if now.frozen && (now.owner != was.owner || now.target != was.target) {
+        // ALLOC: error path; the refusal's words.
+        return Err(format!(
+            "[{SLOTS_KEY}]: slot {slot} is frozen only while it already moves to [{}]",
+            now.target.unwrap_or_default()
+        ));
+    }
+    if was.frozen && now.owner == was.owner && now.target.is_none() {
+        // ALLOC: error path; the refusal's words.
+        return Err(format!(
+            "[{SLOTS_KEY}]: slot {slot} is frozen: it thaws ([{}]>[{}]) before it goes back to [{}]",
+            was.owner,
+            was.target.unwrap_or_default(),
+            was.owner
+        ));
     }
     Ok(())
 }

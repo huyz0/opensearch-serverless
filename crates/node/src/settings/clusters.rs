@@ -16,7 +16,7 @@ pub(crate) const SLOTS: StrSetting = StrSetting::new(
     "serverless.clusters.slots",
     "",
     Scope::Node,
-    "The slot map of several serverless clusters behind one endpoint: <epoch>;<separator>;<lo>-<hi>=<owner>[><target>];... covering slots 0 to 16383. A change must raise the epoch, keep the separator, and give each slot only to its owner or its target, so a cluster that fell behind is given every map between, in order; once set it is never removed. Only the security administrator writes it. Empty, the default: one cluster.",
+    "The slot map of several serverless clusters behind one endpoint: <epoch>;<separator>;<lo>-<hi>=<owner>[><target>[!]][@<gained millis>];... covering slots 0 to 16383, `!` marking a frozen move. A change must raise the epoch, keep the separator, and give each slot only to its owner or its target; a move ends at its target only once frozen, a slot freezes only while it already moves to that target, and a frozen move thaws before it goes back to its owner; so a cluster that fell behind is given every map between, in order; once set it is never removed. Only the security administrator writes it. Empty, the default: one cluster.",
 )
 .dynamic();
 

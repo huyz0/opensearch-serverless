@@ -65,7 +65,8 @@ fn a_map_places_every_slot() {
         Placement {
             owner: "b",
             target: Some("c"),
-            gained_ms: None
+            gained_ms: None,
+            frozen: false
         }
     );
     assert_eq!(at(8000).owner, "b");
@@ -74,7 +75,8 @@ fn a_map_places_every_slot() {
         Placement {
             owner: "c",
             target: None,
-            gained_ms: None
+            gained_ms: None,
+            frozen: false
         }
     );
     assert_eq!(at(16_383).owner, "c");
@@ -250,12 +252,14 @@ fn a_changed_map_keeps_the_moves() {
             .unwrap_err()
             .contains("removed")
     );
-    // A move finishes at its target, or goes back to its owner.
+    // A move finishes at its target once frozen, or goes back to its owner.
     let moving = values("a", Some("5;_;0-99=a>c;100-8000=a;8001-16383=b"));
+    let frozen = values("a", Some("6;_;0-99=a>c!;100-8000=a;8001-16383=b"));
+    assert_eq!(judge(moving, frozen), Ok(()));
     assert_eq!(
         judge(
-            moving,
-            values("a", Some("6;_;0-99=c@1000;100-8000=a;8001-16383=b"))
+            frozen,
+            values("a", Some("7;_;0-99=c@1000;100-8000=a;8001-16383=b"))
         ),
         Ok(())
     );
@@ -321,7 +325,7 @@ fn a_changed_map_keeps_the_moves() {
 
 #[test]
 fn a_slot_changing_owner_says_when() {
-    let old = values("a", Some("4;_;0-99=a>c;100-8000=a@500;8001-16383=b"));
+    let old = values("a", Some("4;_;0-99=a>c!;100-8000=a@500;8001-16383=b"));
     let judged = |slots| judge(old, values("a", Some(slots)));
     // Finishing the move needs a gained time no earlier than the latest held.
     assert!(
@@ -338,15 +342,17 @@ fn a_slot_changing_owner_says_when() {
     // A slot keeping its owner keeps its time or drops it, never moves it.
     assert_eq!(judged("5;_;0-99=a>c;100-8000=a;8001-16383=b"), Ok(()));
     assert!(
-        judged("5;_;0-99=a>c;100-8000=a@600;8001-16383=b")
+        judged("5;_;0-99=a>c!;100-8000=a@600;8001-16383=b")
             .unwrap_err()
             .contains("keeps its gained time")
     );
     // Going back to the owner is a change of owner only when it changed.
-    assert_eq!(judged("5;_;0-8000=a@500;8001-16383=b"), Err(
+    let thawed = values("a", Some("5;_;0-99=a>c;100-8000=a@500;8001-16383=b"));
+    let back = |slots| judge(thawed, values("a", Some(slots)));
+    assert_eq!(back("6;_;0-8000=a@500;8001-16383=b"), Err(
         "[serverless.clusters.slots]: slot 0 stays with [a] and keeps its gained time or drops it".into()
     ));
-    assert_eq!(judged("5;_;0-99=a;100-8000=a@500;8001-16383=b"), Ok(()));
+    assert_eq!(back("6;_;0-99=a;100-8000=a@500;8001-16383=b"), Ok(()));
     // Bad times are refused at parse.
     assert!(
         SlotMap::parse("1;;0-16383=a@x")
@@ -381,4 +387,67 @@ fn creates_wait_for_the_owner_the_move_and_the_pause() {
     assert_eq!(gate("initech_x", "b"), SlotGate::Paused { until_ms: 2_000 });
     assert_eq!(map.gate("initech_x", "b", 2_000, 1_000), SlotGate::Here);
     assert_eq!(gate("globex_x", "c"), SlotGate::Here);
+}
+
+#[test]
+fn a_move_ends_at_its_target_only_once_frozen() {
+    let held = |slots| values("a", Some(slots));
+    let moving = held("5;_;0-99=a>c;100-8000=a;8001-16383=b");
+    let frozen = held("6;_;0-99=a>c!;100-8000=a;8001-16383=b");
+    let at = SlotMap::parse("6;_;0-99=a>c!@7;100-8000=a;8001-16383=b").unwrap();
+    let placed = at.place(0).unwrap();
+    assert!(placed.frozen);
+    assert_eq!(
+        (placed.owner, placed.target, placed.gained_ms),
+        ("a", Some("c"), Some(7))
+    );
+    assert!(!at.place(100).unwrap().frozen);
+    assert!(SlotMap::parse("1;;0-16383=a!").is_err());
+    assert!(SlotMap::parse("1;;0-16383=a>!").is_err());
+    assert!(SlotMap::parse("1;;0-16383=a>b!!").is_err());
+    assert!(SlotMap::parse("1;;0-16383=a!>b").is_err());
+    assert!(SlotMap::parse("1;;0-16383=a>b@5!").is_err());
+    assert!(
+        SlotMap::parse("1;;0-16383=a>a!")
+            .unwrap_err()
+            .contains("moves to the cluster that owns it")
+    );
+    // Frozen slots take no creates on either side.
+    assert_eq!(slot_of("t457"), 85);
+    assert_eq!(at.gate("t457", "a", 0, 0), SlotGate::Moving);
+    assert_eq!(at.gate("t457", "c", 0, 0), SlotGate::Moving);
+    // A move goes to its target only from frozen.
+    let flip = held("7;_;0-99=c@1;100-8000=a;8001-16383=b");
+    assert!(
+        judge(moving, flip)
+            .unwrap_err()
+            .contains("before its move is frozen")
+    );
+    assert_eq!(judge(frozen, flip), Ok(()));
+    // Only a move already under way to that target freezes.
+    let still = held("4;_;0-8000=a;8001-16383=b");
+    assert!(
+        judge(still, frozen)
+            .unwrap_err()
+            .contains("frozen only while it already moves")
+    );
+    let elsewhere = held("5;_;0-99=a>b;100-8000=a;8001-16383=b");
+    assert!(
+        judge(elsewhere, frozen)
+            .unwrap_err()
+            .contains("frozen only while it already moves")
+    );
+    // A frozen move thaws before it goes back to its owner.
+    let back = held("7;_;0-8000=a;8001-16383=b");
+    assert!(judge(frozen, back).unwrap_err().contains("thaws"));
+    let thawed = held("7;_;0-99=a>c;100-8000=a;8001-16383=b");
+    assert_eq!(judge(frozen, thawed), Ok(()));
+    assert_eq!(judge(thawed, held("8;_;0-8000=a;8001-16383=b")), Ok(()));
+    // Staying frozen is kept.
+    assert_eq!(
+        judge(frozen, held("7;_;0-99=a>c!;100-8000=a;8001-16383=b")),
+        Ok(())
+    );
+    // A first map may say anything.
+    assert_eq!(judge(ClusterValues::default(), frozen), Ok(()));
 }

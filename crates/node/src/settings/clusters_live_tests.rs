@@ -21,9 +21,25 @@ const MAP: &str = "3;_;0-5000=a;5001-8000=a>b;8001-12000=b@1000000;12001-16383=c
 #[test]
 fn without_a_map_every_name_is_created() {
     let live = LiveClusters::default();
+    live.answered();
     assert_eq!(status(live.may_create("acme_x", 0)), None);
     live.apply(&source(&[(SELF_KEY, "a")]));
     assert_eq!(status(live.may_create("acme_x", 0)), None);
+}
+
+#[test]
+fn nothing_is_created_before_the_register_answers() {
+    let live = LiveClusters::default();
+    assert_eq!(status(live.may_create("acme_x", 0)), Some(503));
+    // The cluster's own names are not placed, so they wait for nothing.
+    assert_eq!(status(live.may_create(".plugins-ml-config", 0)), None);
+    // A register never written answers with no newer value: still read.
+    live.answered();
+    assert_eq!(status(live.may_create("acme_x", 0)), None);
+    // A register that answered with values marks it answered too.
+    let applied = LiveClusters::default();
+    applied.apply(&source(&[(SELF_KEY, "a")]));
+    assert_eq!(status(applied.may_create("acme_x", 0)), None);
 }
 
 #[test]
