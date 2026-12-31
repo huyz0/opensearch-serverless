@@ -37,6 +37,7 @@ use oss_stock_manager::{
     CoordinationError, CoordinationState, DefaultElectionStrategy, DiskPersistedState,
     PersistedState,
 };
+use oss_transport::exception::RemoteException;
 use oss_transport::node::DiscoveryNode;
 
 use super::files::DirFiles;
@@ -61,11 +62,18 @@ pub(crate) enum Out {
         to: Box<DiscoveryNode>,
         action: &'static str,
         body: Arc<[u8]>,
+        /// How long the call may take; `None` for the driver's default.
+        timeout: Option<Duration>,
     },
     /// Answer a request the driver routed here.
     Reply {
         request: RequestId,
         result: Result<Vec<u8>, Rejection>,
+    },
+    /// Fail a request the driver routed here with a Java exception.
+    Fail {
+        request: RequestId,
+        exception: Box<RemoteException>,
     },
     /// The state this node committed as the manager: apply it.
     Apply(Arc<ClusterState>),
@@ -74,11 +82,8 @@ pub(crate) enum Out {
 enum Purpose {
     PreVote(DiscoveryNode),
     Publish(DiscoveryNode),
-    /// A joiner's validation, for the join request it answers.
-    Validate {
-        request: RequestId,
-        joiner: Box<DiscoveryNode>,
-    },
+    /// A call of the full leader.
+    Lead(LeadCall),
 }
 
 /// The standing machine of an eligible member.
@@ -89,6 +94,8 @@ pub(crate) struct Stand {
     next_election: Option<Millis>,
     publish_deadline: Option<Millis>,
     keeper: Option<Keeper>,
+    /// The full leader the caretaker handed over to, while it leads.
+    lead: Option<Box<Lead>>,
     calls: HashMap<u64, Purpose>,
     next_call: u64,
     out: VecDeque<Out>,
@@ -113,6 +120,7 @@ impl Stand {
             next_election: None,
             publish_deadline: None,
             keeper: None,
+            lead: None,
             calls: HashMap::new(),
             next_call: 0,
             out: VecDeque::new(),
@@ -123,44 +131,14 @@ impl Stand {
         }
     }
 
-    /// Whether the caretaker holds the term.
+    /// Whether the caretaker or the full leader holds the term.
     pub(crate) fn holds(&self) -> bool {
-        self.keeper.is_some()
-    }
-
-    /// Whether a request of an action no handler serves gets the answer
-    /// a Java sender retries after the next state (`handing_on`): from
-    /// winning until this node applied a state of a later term that names
-    /// another manager. A Java node applies that state at about the same
-    /// time, so one that still holds the state this node published
-    /// retries rather than fails. A halted follower answers nothing.
-    pub(crate) fn handing_on(&mut self, follower: &Follower<StateApplier>) -> bool {
-        if follower.halted().is_some() {
-            self.led = None;
-        } else if matches!(
-            self.keeper.as_ref().map(Keeper::mode),
-            Some(Standing::Leader)
-        ) {
-            self.led = Some(self.term());
-        } else if let Some(led) = self.led {
-            let moved_on = follower.applier().committed_shared().is_some_and(|state| {
-                state.metadata.coordination.term > led
-                    && state
-                        .nodes
-                        .cluster_manager
-                        .as_ref()
-                        .is_some_and(|manager| *manager != self.local.id)
-            });
-            if moved_on {
-                self.led = None;
-            }
-        }
-        self.led.is_some()
+        self.keeper.is_some() || self.lead.is_some()
     }
 
     /// When [`Stand::tick`] next has work.
     pub(crate) fn next_wake(&self) -> Option<Millis> {
-        [self.next_election, self.publish_deadline]
+        [self.next_election, self.publish_deadline, self.lead_wake()]
             .into_iter()
             .flatten()
             .min()
@@ -176,7 +154,12 @@ impl Stand {
     pub(crate) fn tick(&mut self, follower: &mut Follower<StateApplier>, now: Millis) {
         if follower.halted().is_some() {
             self.keeper = None;
+            self.lead = None;
             self.next_election = None;
+            return;
+        }
+        if self.lead.is_some() {
+            self.lead_tick(follower, now);
             return;
         }
         if self.publish_deadline.is_some_and(|at| at <= now) {
@@ -277,9 +260,11 @@ impl Stand {
     }
 
     fn term(&self) -> i64 {
-        self.keeper
-            .as_ref()
-            .map_or(0, |keeper| keeper.coordination().current_term())
+        match (&self.keeper, &self.lead) {
+            (Some(keeper), _) => keeper.coordination().current_term(),
+            (None, Some(lead)) => lead.term(),
+            (None, None) => 0,
+        }
     }
 
     /// Gives the term back to the follower, as the disk holds it.
@@ -310,6 +295,13 @@ impl Stand {
         (request, action): (RequestId, &str),
         body: &[u8],
     ) -> bool {
+        if self.lead.is_some() {
+            return self.lead_request(follower, now, (request, action), body);
+        }
+        if is_shard_report(action) {
+            self.not_cluster_manager(request);
+            return true;
+        }
         let Some(keeper) = self.keeper.as_mut() else {
             return false;
         };
@@ -321,10 +313,7 @@ impl Stand {
                 }),
                 Err(e) => Err(unreadable(&e)),
             },
-            JOIN if *keeper.mode() == Standing::Leader => {
-                self.join_while_leading(follower, now, request, body);
-                return true;
-            }
+            JOIN if *keeper.mode() == Standing::Leader => Err(refused_while_publishing()),
             JOIN => match decode(body, "a join request", JoinRequest::read) {
                 Ok(JoinRequest {
                     join: Some(join), ..
@@ -376,6 +365,7 @@ impl Stand {
     }
 
     /// A call's answer, for a call this machine sent.
+    #[cfg(test)]
     pub(crate) fn answered(
         &mut self,
         follower: &mut Follower<StateApplier>,
@@ -383,12 +373,23 @@ impl Stand {
         call: CallId,
         result: Result<&[u8], CallFailure>,
     ) {
+        self.answered_from(follower, now, call, (result, None));
+    }
+
+    /// As [`Stand::answered`], with the node's failure as it answered it,
+    /// when it did.
+    pub(crate) fn answered_from(
+        &mut self,
+        follower: &mut Follower<StateApplier>,
+        now: Millis,
+        call: CallId,
+        (result, remote): (Result<&[u8], CallFailure>, Option<&RemoteException>),
+    ) {
         let Some(purpose) = self.calls.remove(&call.0) else {
             return;
         };
-        if let Purpose::Validate { request, joiner } = purpose {
-            let answer = result.map(|_| ());
-            self.validated(follower, now, (request, &joiner), answer);
+        if let Purpose::Lead(lead_call) = purpose {
+            self.lead_answered(follower, now, lead_call, (result, remote));
             return;
         }
         let (Some(keeper), Ok(body)) = (self.keeper.as_mut(), result) else {
@@ -407,7 +408,7 @@ impl Stand {
                     Err(_) => Ok(()),
                 }
             }
-            Purpose::Validate { .. } => Ok(()),
+            Purpose::Lead(_) => Ok(()),
         };
         if self.checked(follower, result) {
             self.drain(follower, now);
@@ -431,6 +432,7 @@ impl Stand {
 
     fn failed(&mut self, follower: &mut Follower<StateApplier>, error: &CoordinationError) {
         self.keeper = None;
+        self.lead = None;
         self.clear_calls();
         self.publish_deadline = None;
         self.next_election = None;
@@ -459,12 +461,15 @@ fn unreadable(error: &oss_transport::WireError) -> Rejection {
 
 #[path = "stand_admit.rs"]
 mod admit;
-use admit::stale;
+use admit::{refused_while_publishing, stale};
 #[path = "stand_effects.rs"]
 mod effects;
 
 use effects::new_uuid_source;
 pub(crate) use effects::random_long;
+#[path = "stand_lead.rs"]
+mod lead;
+use lead::{Lead, LeadCall, is_shard_report};
 
 #[cfg(test)]
 #[path = "stand_tests.rs"]

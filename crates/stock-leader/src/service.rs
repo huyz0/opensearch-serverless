@@ -176,6 +176,11 @@ impl<K: Hash + Eq + Clone, T> ManagerService<K, T> {
             .submit(key, priority, source, tasks, now_ms, timeout_ms)
     }
 
+    /// How many tasks are queued.
+    pub fn queued(&self) -> usize {
+        self.queue.len()
+    }
+
     /// Whether `tasks` more tasks fit in the queue, so a submission of
     /// them is not refused as full.
     pub fn has_room(&self, tasks: usize) -> bool {

@@ -215,14 +215,14 @@ fn a_member_stands_wins_publishes_and_hands_the_role_on() {
     );
     assert!(
         rig.ask(3, JOIN, &join_body(&j1, &local, TERM + 1)),
-        "a leader answers a join itself"
+        "a caretaker answers a join itself"
     );
     let refused = rig.outs();
     assert!(
         matches!(
             refused.first(),
             Some(Out::Reply { request: RequestId(3), result: Err(r) })
-                if r.message.starts_with("this node takes a joiner only once it found no Java node")
+                if r.message == "this node takes no joiner until its election state is committed"
         ),
         "{refused:?}"
     );
@@ -449,3 +449,6 @@ mod route;
 
 #[path = "stand_admit_tests.rs"]
 mod admit;
+
+#[path = "stand_lead_tests.rs"]
+mod lead;

@@ -33,10 +33,6 @@
 //! No disk usage or shard size is known ([`ClusterInfo::empty`]): the disk
 //! deciders allow everything, as Java's do with no cluster info.
 
-// The leader hand-over in `Stand` is what builds an allocation; until it
-// lands, only the tests do.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -186,6 +182,12 @@ impl Allocation {
         };
         self.out.swap_remove(at);
         self.gateway.answer(fetch, answer)
+    }
+
+    /// Queues `fetch` as a round would.
+    #[cfg(test)]
+    pub(crate) fn queue_fetch(&mut self, fetch: Fetch) {
+        self.waiting.push_back(fetch);
     }
 
     /// Whether a round since the last call asked for another reroute
@@ -450,8 +452,6 @@ fn failure(error: AllocationError) -> TaskFailure {
 
 #[path = "allocation_fetch.rs"]
 mod fetch;
-// Used by the hand-over in `Stand` once it lands, and the tests now.
-#[cfg_attr(not(test), allow(unused_imports))]
 pub(crate) use fetch::{answer_of, fetch_request};
 
 #[cfg(test)]

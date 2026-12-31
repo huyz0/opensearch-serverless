@@ -92,6 +92,9 @@ impl Stand {
         if abdicated {
             self.hand_back(follower);
             self.hold(now);
+        } else {
+            // No one to hand to: a full leader goes on from here.
+            self.take_lead(follower, now);
         }
     }
 
@@ -104,27 +107,15 @@ impl Stand {
         self.next_election = Some(now.saturating_add(millis(hold)));
     }
 
-    /// `state` as a publication's payload (`publication`: led by the
-    /// whole-state flag) or a join validation's (the state alone),
+    /// `state` as a publication's payload, led by the whole-state flag,
     /// deflated, shared by every addressee.
-    pub(super) fn state_body(
-        &self,
-        state: &ClusterState,
-        publication: bool,
-    ) -> Result<Arc<[u8]>, String> {
+    pub(super) fn state_body(&self, state: &ClusterState) -> Result<Arc<[u8]>, String> {
         let ctx = WireCtx::new(WireVersion::SHELL, &self.customs).map_err(|e| e.to_string())?;
         // ALLOC: one encoded state, bounded by the state limit.
         let mut bytes = Vec::new();
         state
             .write(&mut Output::new(&mut bytes, STATE_LIMIT), &ctx)
             .map_err(|e| e.to_string())?;
-        if !publication {
-            return encode(STATE_LIMIT, |o| {
-                write_state_payload(o, &TaskId::EMPTY, &bytes)
-            })
-            .map(Arc::<[u8]>::from)
-            .map_err(|e| e.to_string());
-        }
         // ALLOC: the flagged copy; the plain one goes before the deflated
         // one is made.
         let flagged = Publication::full(&bytes);
@@ -137,7 +128,7 @@ impl Stand {
     }
 
     pub(super) fn publish(&mut self, to: Vec<DiscoveryNode>, state: &ClusterState, now: Millis) {
-        let body = self.state_body(state, true);
+        let body = self.state_body(state);
         match body {
             Ok(body) => {
                 self.publish_deadline = Some(now.saturating_add(PUBLISH_TIMEOUT));
@@ -149,6 +140,7 @@ impl Stand {
                         to: Box::new(node),
                         action: PUBLISH_STATE,
                         body: Arc::clone(&body),
+                        timeout: None,
                     });
                 }
             }
@@ -190,6 +182,7 @@ impl Stand {
             action,
             // ALLOC: one small message.
             body: Arc::from(body),
+            timeout: None,
         });
     }
 }

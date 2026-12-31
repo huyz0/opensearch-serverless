@@ -140,11 +140,13 @@ impl Jobs {
         )
     }
 
-    /// Sends `body` as `action` to `to`; a publication's body is shared by
-    /// every addressee.
+    /// Sends `body` as `action` to `to`, failing it past `timeout` (by
+    /// default the follower's: [`JOIN_TIMEOUT`] for a join, else
+    /// [`CALL_TIMEOUT`]); a publication's body is shared by every
+    /// addressee.
     pub(crate) fn send(
         &self,
-        call: CallId,
+        (call, timeout): (CallId, Option<Duration>),
         to: DiscoveryNode,
         action: &'static str,
         body: impl AsRef<[u8]> + Send + 'static,
@@ -153,14 +155,21 @@ impl Jobs {
             call,
             result: Err(CallFailure::TimedOut),
             lost: None,
+            remote: None,
         };
         let Ok(address) = socket(&to.address) else {
             return Some(Event::Answered {
                 call,
                 result: Err(CallFailure::Disconnected),
                 lost: None,
+                remote: None,
             });
         };
+        let timeout = timeout.unwrap_or(if action == JOIN {
+            JOIN_TIMEOUT
+        } else {
+            CALL_TIMEOUT
+        });
         let client = Arc::clone(&self.client);
         self.spawn(
             move || {
@@ -173,17 +182,14 @@ impl Jobs {
                     action,
                     headers: &[],
                     compress: false,
-                    deadline: deadline(if action == JOIN {
-                        JOIN_TIMEOUT
-                    } else {
-                        CALL_TIMEOUT
-                    }),
+                    deadline: deadline(timeout),
                 };
                 match client.call(&peer, call_spec, |out| out.bytes(body.as_ref())) {
                     Ok(answer) => Event::Answered {
                         call,
                         result: Ok(answer.message().to_vec()),
                         lost: None,
+                        remote: None,
                     },
                     Err(error) => {
                         if let CallError::OtherVersion(version) = &error {
@@ -193,11 +199,19 @@ impl Jobs {
                                 version = version.to_string().as_str()
                             );
                         }
+                        let remote = match &error {
+                            CallError::Remote(remote) | CallError::Unauthorized(remote) => {
+                                // ALLOC: the node's failure, once per failed call.
+                                Some(Box::new(remote.clone()))
+                            }
+                            _ => None,
+                        };
                         let (failure, gone) = errors::failure(error);
                         Event::Answered {
                             call,
                             result: Err(failure),
                             lost: gone.then(|| Box::new(to)),
+                            remote,
                         }
                     }
                 }
