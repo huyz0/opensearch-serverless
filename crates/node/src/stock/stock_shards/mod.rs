@@ -10,10 +10,12 @@ mod on_disk;
 mod peers;
 mod permits;
 mod primary_broadcast;
+mod primary_bulk;
 mod primary_group;
 mod primary_source;
 mod primary_writes;
 mod promotion;
+mod read_ahead;
 mod recovery;
 mod recovery_after;
 mod relocation_source;
@@ -129,6 +131,8 @@ mod lease_tests;
 mod over_client_tests;
 #[cfg(test)]
 mod primary_broadcast_tests;
+#[cfg(test)]
+mod primary_bulk_tests;
 #[cfg(test)]
 mod primary_source_tests;
 #[cfg(test)]

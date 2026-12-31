@@ -15,21 +15,19 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use oss_mem::MemoryBudget;
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_engine::engine::{EngineError, LocalShard};
+
 use oss_stock_engine::seqno::UNASSIGNED_SEQ_NO;
 use oss_stock_wire::shard::{Index, ShardId};
 use oss_stock_wire::stats::{CommonStats, CommonStatsFlags, DocsStats, Flag, StoreStats};
 use oss_transport::actions::read::{GetRequest, GetResponse};
-use oss_transport::actions::write::{
-    BulkOperation, BulkOutcome, BulkRequest, BulkResponse, Versioned,
-};
+use oss_transport::actions::write::{BulkRequest, BulkResponse};
 use oss_transport::exception::RemoteException;
 pub(super) use oss_writer::index::GrowthGate as ShardGate;
-use oss_writer::index::{Expect, Outcome, Refused, VersionType};
 
 use super::super::data_plane::{Assigned, Engine, Lost, Prepared};
 use super::super::shard_actions::{SearchAsk, Searched, refuse};
@@ -67,7 +65,7 @@ pub(crate) struct StockShards {
     /// `stock/` under the member's local copy directory.
     pub(super) root: PathBuf,
     /// The node this member is, named in answers.
-    node_id: String,
+    pub(super) node_id: String,
     /// The gate a write's new fields wait on: the cluster's mapping.
     pub(super) gate: Arc<dyn GrowthGate>,
     /// By index uuid and shard: the copy.
@@ -83,7 +81,23 @@ pub(crate) struct StockShards {
     pub(super) lost: Mutex<Vec<Lost>>,
 }
 
-pub(super) fn lock(slot: &Mutex<Slot>) -> std::sync::MutexGuard<'_, Slot> {
+/// Locks `slot` once no bulk builds a segment for it: whatever holds a
+/// copy may commit or shut it, which waits for the segment in flight.
+pub(super) fn lock(slot: &Mutex<Slot>) -> MutexGuard<'_, Slot> {
+    loop {
+        let held = lock_now(slot);
+        if !held.building.is_busy() {
+            return held;
+        }
+        let building = Arc::clone(&held.building);
+        drop(held);
+        building.wait(true);
+    }
+}
+
+/// Locks `slot` even while a bulk builds a segment for it: only a bulk
+/// that neither commits nor shuts the copy, or the build publishing.
+pub(super) fn lock_now(slot: &Mutex<Slot>) -> MutexGuard<'_, Slot> {
     slot.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -158,7 +172,7 @@ impl StockShards {
     }
 
     /// The copy of the request's shard, or the refusal a coordinator retries.
-    fn requested(
+    pub(super) fn requested(
         &self,
         index: &str,
         uuid: Option<&str>,
@@ -177,99 +191,36 @@ impl StockShards {
         slot: &Arc<Mutex<Slot>>,
         f: impl FnOnce(&mut LocalShard<'_>, Option<&mut Group>) -> Result<T, EngineError>,
     ) -> Result<T, RemoteException> {
-        let mut held = lock(slot);
+        self.run_held(shard, slot, lock(slot), f)
+    }
+
+    /// [`Self::run`] over a copy `held` already locked.
+    pub(super) fn run_held<'s, T>(
+        &self,
+        shard: &ShardId,
+        slot: &'s Arc<Mutex<Slot>>,
+        mut held: MutexGuard<'s, Slot>,
+        f: impl FnOnce(&mut LocalShard<'_>, Option<&mut Group>) -> Result<T, EngineError>,
+    ) -> Result<T, RemoteException> {
         let Some(answer) = held.with_group(f) else {
             return Err(refuse::not_held(shard));
         };
-        answer.map_err(|e| {
-            if held.with(|s| s.failure().is_some()).unwrap_or(false) {
-                self.lose((shard, slot), held, &e.to_string());
-            }
-            // ALLOC: the reason, once a failed request.
-            refuse::unavailable(shard, &e.to_string())
-        })
+        answer.map_err(|e| self.failed(shard, (slot, held), &e))
     }
-}
 
-/// What a write expects: its version, or its sequence number and term.
-fn expect(op: &BulkOperation<'_>) -> Expect {
-    let (version, version_type) = match op.version {
-        None => (Expect::default().version, VersionType::Internal),
-        Some(Versioned::External(v)) => (v, VersionType::External),
-        Some(Versioned::ExternalGte(v)) => (v, VersionType::ExternalGte),
-    };
-    Expect {
-        version,
-        version_type,
-        if_seq_no: op.if_seq_no,
-        if_primary_term: op.if_primary_term,
-    }
-}
-
-/// The status of a refused document, as a hybrid shard answers it.
-fn mapping_status(ty: &str) -> u16 {
-    match ty {
-        "illegal_state_exception" => 500,
-        "extension_busy" | "circuit_breaking_exception" => 429,
-        "extension_malformed" => 502,
-        _ => 400,
-    }
-}
-
-/// An operation that took no sequence number, failed with `status`.
-fn refused(op: &BulkOperation<'_>, status: u16, reason: &str) -> BulkOutcome {
-    BulkOutcome {
-        // ALLOC: the id, once an operation.
-        id: op.id.clone(),
-        // ALLOC: the reason, once a refused operation.
-        failure: Some(crate::cluster_owner::wire_reason(status, reason)),
-        conflict: status == 409,
-        retryable: status == 429,
-        deletion: op.deletion,
-        seq_no: UNASSIGNED_SEQ_NO,
-        ..BulkOutcome::default()
-    }
-}
-
-/// One operation of a bulk, applied on the primary.
-///
-/// # Errors
-///
-/// The engine failing, which fails the request.
-fn apply(engine: &mut LocalShard<'_>, op: &BulkOperation<'_>) -> Result<BulkOutcome, EngineError> {
-    let expect = expect(op);
-    let routing = op.routing.as_deref();
-    let written = if op.deletion {
-        engine.delete(&op.id, routing, &expect)
-    } else {
-        engine.index(
-            &op.id,
-            op.source.as_bytes(),
-            routing,
-            op.require_absent,
-            &expect,
-        )
-    };
-    Ok(match written {
-        Ok(written) => BulkOutcome {
-            // ALLOC: the id, once an operation.
-            id: op.id.clone(),
-            deletion: op.deletion,
-            found: written.outcome == Outcome::Deleted,
-            seq_no: written.seq_no,
-            primary_term: written.primary_term,
-            version: written.version,
-            created: written.outcome == Outcome::Created,
-            ..BulkOutcome::default()
-        },
-        Err(EngineError::Refused(Refused::Conflict(why))) => refused(op, 409, &why),
-        // The bare reason: a growth mark starts it, so the shard bulk
-        // handler puts the update through the manager and sends again.
-        Err(EngineError::Refused(Refused::Mapping(e))) => {
-            refused(op, mapping_status(e.ty), &e.reason)
+    /// The refusal for an engine call that failed with `e`; a copy whose
+    /// engine failed is let go and reported lost.
+    pub(super) fn failed<'s>(
+        &self,
+        shard: &ShardId,
+        (slot, mut held): (&'s Arc<Mutex<Slot>>, MutexGuard<'s, Slot>),
+        e: &EngineError,
+    ) -> RemoteException {
+        if held.with(|s| s.failure().is_some()).unwrap_or(false) {
+            self.lose((shard, slot), held, &e.to_string());
         }
-        Err(e) => return Err(e),
-    })
+        refuse::unavailable(shard, &e.to_string())
+    }
 }
 
 impl Engine for StockShards {
@@ -379,31 +330,7 @@ impl Engine for StockShards {
     }
 
     fn bulk(&self, request: BulkRequest<'_>) -> Result<BulkResponse, RemoteException> {
-        let uuid = request.index_uuid.as_deref();
-        let (shard, slot) = self.requested(&request.index, uuid, request.shard)?;
-        let outcomes = self.run(&shard, &slot, |engine, group| {
-            engine.begin_group();
-            // ALLOC: one outcome an operation of the request.
-            let outcomes = request
-                .operations
-                .iter()
-                .map(|op| apply(engine, op))
-                .collect::<Result<Vec<BulkOutcome>, EngineError>>()?;
-            // Bounded by every in-sync copy, this one at what it processed.
-            let processed = engine.processed_checkpoint();
-            engine.set_global_checkpoint(group.map_or(processed, |g| g.advance(processed)));
-            engine.sync()?;
-            if request.refresh {
-                engine.refresh()?;
-            }
-            Ok(outcomes)
-        })?;
-        Ok(BulkResponse {
-            // ALLOC: the node id, once a request.
-            owner_node_id: self.node_id.clone(),
-            outcomes,
-            refreshed: request.refresh,
-        })
+        self.bulk_copy(request)
     }
 
     fn get(&self, request: &GetRequest) -> Result<GetResponse, RemoteException> {

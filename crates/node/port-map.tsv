@@ -1910,3 +1910,6 @@ src/stock/stock_shards/over_client_tests.rs	new		tests of a member's peer, recov
 src/stock/stock_shards/search_budget_tests.rs	new		tests of a stock search held to its query pool
 src/route_util/continuation.rs	new		where a point in time or scroll id tagged with a serverless cluster is served, and sending it there
 src/route_util/served.rs	new		where a request whose body names several indices and aliases is served when serverless clusters share one endpoint
+src/stock/stock_shards/read_ahead.rs	new		reads a shard bulk's sources against the fast plan before the copy is locked, bounded by bytes; Java builds documents on each indexing thread
+src/stock/stock_shards/primary_bulk.rs	new		a stock primary bulk that builds the segment its writer is due to flush after letting the copy go; Java flushes a DWPT on the indexing thread with the others still adding
+src/stock/stock_shards/primary_bulk_tests.rs	new		tests of bulks building segments off the copy lock and of holders waiting for the build
