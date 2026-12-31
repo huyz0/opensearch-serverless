@@ -356,6 +356,13 @@ impl WriterRole {
         Some((source, gate))
     }
 
+    /// The node's merge settings and gate, when merging is on: what a stock
+    /// copy on this node merges through too.
+    pub(crate) fn merging_shared(&self) -> Option<(MergeSettings, Arc<dyn MergeGate>)> {
+        let (settings, gate) = self.merging.get()?;
+        Some((settings.clone(), Arc::clone(gate) as Arc<dyn MergeGate>))
+    }
+
     /// How many merges this node's shards started.
     pub fn merges_started(&self) -> u64 {
         self.merging

@@ -56,25 +56,41 @@ pub(in super::super) struct Member {
     _root: TempDir,
     committed: Arc<Committed>,
     pub(in super::super) stock: Arc<StockShards>,
-    shard: ShardId,
+    pub(in super::super) shard: ShardId,
 }
 
 /// A member holding the only copy of `logs` shard 0 as primary, the state
 /// `state` applied.
 pub(in super::super) fn member(name: &str, state: ClusterState) -> Member {
+    member_with(name, state, |_| None)
+}
+
+/// [`member`], its copies merging as `merging` says over its applied state.
+pub(in super::super) fn member_with(
+    name: &str,
+    state: ClusterState,
+    merging: impl FnOnce(&Arc<Committed>) -> Option<super::super::StockMerging>,
+) -> Member {
     let root = TempDir::new(name);
     let committed = Arc::new(Committed::default());
-    let recoveries = Arc::new(Recoveries::new(
-        Arc::clone(&committed),
-        "rust-1".into(),
-        (Arc::new(NoStart), Arc::new(super::super::peers::NoPeers)),
-    ));
-    let stock = Arc::new(StockShards::new(
-        root.path().join("stock"),
-        "rust-1".into(),
-        Arc::new(super::super::tests::Holds(true)),
-        recoveries,
-    ));
+    let merging = merging(&committed);
+    let recoveries = Arc::new(
+        Recoveries::new(
+            Arc::clone(&committed),
+            "rust-1".into(),
+            (Arc::new(NoStart), Arc::new(super::super::peers::NoPeers)),
+        )
+        .merging(merging.clone()),
+    );
+    let stock = Arc::new(
+        StockShards::new(
+            root.path().join("stock"),
+            "rust-1".into(),
+            Arc::new(super::super::tests::Holds(true)),
+            recoveries,
+        )
+        .merging(merging),
+    );
     let uuid = state
         .metadata
         .indices
@@ -264,27 +280,6 @@ fn a_search_refreshes_a_copy_whose_interval_passed() {
     );
     write(&member, &[("1", 1, "a")]);
     assert_eq!(hits(&member, None), (0, vec![]), "within the minute");
-}
-
-#[test]
-fn the_refresh_interval_reads_as_stock_writes_it() {
-    use std::time::Duration;
-    assert_eq!(super::refresh_every(None), Some(Duration::from_secs(1)));
-    assert_eq!(super::refresh_every(Some("-1")), None);
-    assert_eq!(super::refresh_every(Some(" -1 ")), None);
-    assert_eq!(
-        super::refresh_every(Some("500ms")),
-        Some(Duration::from_millis(500))
-    );
-    assert_eq!(
-        super::refresh_every(Some("2h")),
-        Some(Duration::from_secs(7_200))
-    );
-    assert_eq!(super::refresh_every(Some("0")), Some(Duration::ZERO));
-    assert_eq!(
-        super::refresh_every(Some("soon")),
-        Some(Duration::from_secs(1))
-    );
 }
 
 #[test]

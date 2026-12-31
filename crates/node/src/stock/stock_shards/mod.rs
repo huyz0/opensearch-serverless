@@ -6,6 +6,7 @@ mod handoff;
 mod lease_state;
 mod lease_sync;
 mod lost;
+mod merging;
 mod on_disk;
 mod peers;
 mod permits;
@@ -47,6 +48,7 @@ use super::shard_actions::cluster_growth::gate;
 use super::shard_actions::replicate::Replicate;
 use super::shard_actions::{Member, Shards};
 
+pub(crate) use merging::StockMerging;
 pub(crate) use shards::StockShards;
 pub(crate) use split::Split;
 
@@ -62,17 +64,22 @@ pub(crate) fn over(
     let Some(root) = &config.stock_dir else {
         return (engine, None);
     };
-    let recoveries = Arc::new(recovery::Recoveries::new(
-        Arc::clone(committed),
-        config.id.clone(),
-        (
-            Arc::new(recovery::OverClient(Arc::clone(client))),
-            Arc::new(peers::OverClient(Arc::clone(client))),
-        ),
-    ));
+    let merging = StockMerging::of(&config.stock_merge, committed);
+    let recoveries = Arc::new(
+        recovery::Recoveries::new(
+            Arc::clone(committed),
+            config.id.clone(),
+            (
+                Arc::new(recovery::OverClient(Arc::clone(client))),
+                Arc::new(peers::OverClient(Arc::clone(client))),
+            ),
+        )
+        .merging(merging.clone()),
+    );
     let stock = Arc::new(
         StockShards::new(root.clone(), config.id.clone(), gate(committed), recoveries)
-            .searching(config.stock_query_bytes),
+            .searching(config.stock_query_bytes)
+            .merging(merging),
     );
     upkeep::start(&stock);
     let split = Arc::new(Split {
@@ -157,6 +164,8 @@ mod replica_support;
 mod replica_writes_tests;
 #[cfg(test)]
 mod search_budget_tests;
+#[cfg(test)]
+mod search_refresh_tests;
 #[cfg(test)]
 mod source_leases_tests;
 #[cfg(test)]

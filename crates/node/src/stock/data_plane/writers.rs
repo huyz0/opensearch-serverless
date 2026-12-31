@@ -69,7 +69,8 @@ struct Owed {
 
 /// The member's writers: one role for every primary held here.
 pub(crate) struct Writers {
-    pub(super) role: Arc<WriterRole>,
+    /// The writer role every primary held here writes through.
+    pub(crate) role: Arc<WriterRole>,
     /// The member's memory, whose `writer_shards` pool its shards fill.
     budget: MemoryBudget,
     catalog: Catalog,
