@@ -39,7 +39,9 @@ fn boot(endpoint: &str) -> Node {
                 "OSS_LEASE_TTL_MS" => "3600000",
                 // Nor may an index's periodic re-confirmation.
                 "OSS_INDEX_CONFIRM_MS" => "3600000",
-                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" | "OSS_EDGE_GRPC_ADDR" => crate::spare_addr(),
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" | "OSS_EDGE_GRPC_ADDR" => {
+                    crate::spare_addr()
+                }
                 _ => return None,
             }
             .to_owned(),
