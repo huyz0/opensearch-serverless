@@ -68,6 +68,7 @@ def retire(move, source):
                            "an administrator decides")
     say(f"[{source}] holds no copy in slots {move.lo}-{move.hi}")
 
+
 def target_holds(move, name):
     """Whether the target's catalog holds an index `name`."""
     path = f"/_cat/indices/{q(name)}?format=json&h=index"

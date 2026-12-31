@@ -125,7 +125,9 @@ def latest_gained(slot_map):
 
 
 def designated(clusters):
-    """The cluster every new epoch is written to first: the lowest id.
+    """The cluster every new epoch is written to first: the lowest id
+    `--cluster` names, compared as text (each run checks the clusters'
+    origins name the same ids).
     Its judge lets one map stand at an epoch, so a run that writes there
     first never leaves two maps at one epoch across the clusters."""
     return min(clusters)
@@ -168,6 +170,20 @@ def step(where, to):
     if where[2] != to:
         raise Refused(f"the slots move to [{where[2]}], not [{to}]: call that move off first")
     return "follow" if where[0] == "moving" else "land"
+
+
+def progress(where, to):
+    """How far a move to `to` stands, rising with each step: 0 owned
+    elsewhere, 1 moving, 2 frozen, 3 owned by `to`."""
+    if where[0] == "owned":
+        return 3 if where[1] == to else 0
+    return 1 if where[0] == "moving" else 2
+
+
+def abort_progress(where):
+    """How far calling a move off stands, rising with each step: 0 frozen,
+    1 moving, 2 owned."""
+    return {"frozen": 0, "moving": 1, "owned": 2}[where[0]]
 
 
 def abort_step(where):

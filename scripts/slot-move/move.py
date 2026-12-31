@@ -16,17 +16,19 @@ which the target reads the source's store (`cluster.remote.<alias>.store.*`).
 The move reads every cluster's map first and goes on from the newest: a
 cluster one step behind, left so by a run stopped between two writes, is
 brought to it before any new epoch is written (one further behind is
-refused by its judge, and named). Each new epoch, and each catch-up, is
-written first to the designated cluster, the lowest id, then to the
-target, the source and the rest. So a run stopped anywhere is resumed by
-running it again. The designated cluster's judge lets one map stand at an
-epoch: a run whose write there is refused because another run's map
-stands reads the maps again and goes on from it (its step, if still due,
-is asked again), for up to `--wait-seconds`. So two runs never leave two
-maps at one epoch, as long as every map is written through this tool; a
-map PUT by hand to another cluster is not fenced. While an epoch is
-written, a cluster that holds it forwards to one that does not yet, which
-answers 503 until it does.
+refused by its judge, and named). Each new epoch is written first to the
+designated cluster, the lowest `--cluster` id as text, then to the target,
+the source and the rest; a catch-up to the designated cluster, then the
+others by id. So a run stopped anywhere is resumed by running it again.
+The designated cluster's judge lets one map stand at an epoch: a run whose
+write is refused because another run's map stands (there at its epoch or
+later, elsewhere at a later one) reads the maps again and goes on from it
+(its step, if still due, is asked again), for up to `--wait-seconds`; a
+span another run sent back ends it. So two runs never leave two maps at
+one epoch, as long as every map is written through this tool; a map PUT
+by hand to another cluster is not fenced. At the flip, a cluster holding
+the new epoch forwards requests in the span to the target, which answers
+503 until it reads the epoch too.
 
 After each epoch it writes, and before its first listing of a resumed
 move, the run waits the longest `serverless.cluster.settings_poll_millis`
@@ -144,9 +146,8 @@ class Cluster:
         return held, millis / 1000
 
 
-
 class Lost(Exception):
-    """Another run wrote the designated cluster's map first."""
+    """Another run's map stands where this run's write was refused."""
 
 
 class Move:
@@ -161,6 +162,9 @@ class Move:
         self.settled = False
         self.followed = None
         self.losses = 0
+        # How far the span went in this run, so a span sent back by another
+        # run ends it instead of being moved again.
+        self.reached = 0
 
     def read(self):
         """The newest map, every cluster brought to it."""
@@ -184,19 +188,23 @@ class Move:
         return current
 
     def put_map(self, cid, slot_map):
-        """Writes `slot_map` to cluster `cid`. Lost when `cid` is the
-        designated cluster and it holds another map at that epoch or a
-        later one: its judge lets one map stand at an epoch."""
+        """Writes `slot_map` to cluster `cid`. Lost when another run's map
+        stands there: on the designated cluster, another map at that epoch
+        or a later one (its judge lets one map stand at an epoch); on any
+        other, a later epoch, which went through the designated cluster
+        after this run's."""
         cluster = self.clusters[cid]
         status, answer = cluster.call("PUT", "/_cluster/settings",
                                       {"persistent": {SLOTS_KEY: slot_map.text()}})
         if status == 200:
             return
-        if cid == plan.designated(self.clusters):
-            held, _ = cluster.settings()
-            text = held.get(SLOTS_KEY)
-            if text and text != slot_map.text() and plan.parse(text).epoch >= slot_map.epoch:
-                raise Lost(f"[{cid}] holds epoch {plan.parse(text).epoch}: {text}")
+        held, _ = cluster.settings()
+        text = held.get(SLOTS_KEY)
+        if text and text != slot_map.text():
+            epoch = plan.parse(text).epoch
+            first = cid == plan.designated(self.clusters)
+            if epoch > slot_map.epoch or (first and epoch == slot_map.epoch):
+                raise Lost(f"[{cid}] holds epoch {epoch}: {text}")
         raise plan.Refused(f"[{cid}] PUT /_cluster/settings answered {status}: {answer}")
 
     def lost(self, why):
@@ -302,7 +310,18 @@ class Move:
                 if self.run_once():
                     return
             except Lost as e:
+                # The freeze that stands may be another run's, later.
+                self.frozen_at = None
                 self.lost(e)
+
+    def check_progress(self, rank):
+        """Ends the run when another run sent the span back from where
+        this run had it (`rank`, how far it stands, only ever rises)."""
+        if rank < self.reached:
+            raise plan.Refused(f"slots {self.lo}-{self.hi} went back while this run ran: "
+                               "another run called the move off or moved it again; "
+                               "run again to go on from where they stand")
+        self.reached = rank
 
     def run_once(self):
         """One step of the move; True once it ended."""
@@ -310,6 +329,7 @@ class Move:
             current = self.read()
             where = plan.state(current, self.lo, self.hi)
             todo = plan.step(where, self.to)
+            self.check_progress(plan.progress(where, self.to))
             if todo == "done":
                 say(f"slots {self.lo}-{self.hi} are [{self.to}]'s")
                 return True
@@ -389,6 +409,7 @@ class Move:
         while True:
             current = self.read()
             where = plan.state(current, self.lo, self.hi)
+            self.check_progress(plan.abort_progress(where))
             if plan.abort_step(where) == "done":
                 say(f"slots {self.lo}-{self.hi} are [{where[1]}]'s; no move to call off")
                 return True

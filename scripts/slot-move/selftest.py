@@ -58,6 +58,41 @@ def racing_runs_leave_one_map_an_epoch():
     second.write(plan.with_span(now, 200, 299, "a", "c"), "a")
     texts = {c.text for c in clusters.values()}
     assert texts == {"3;_;0-99=a>b;100-199=a;200-299=a>c;300-16383=a"}, texts
+    # A write stalled past a later epoch that went through the designated
+    # cluster is lost on any cluster, not refused.
+    try:
+        first.put_map("b", mine)
+        raise AssertionError("a stale epoch stood")
+    except move.Lost:
+        pass
+
+
+def a_lost_step_is_asked_again_unless_the_span_went_back():
+    """`run` reads again after a loss, forgets its freeze time, and ends
+    refused when another run sent the span back."""
+    ids = ("a", "b")
+    clusters = {c: FakeCluster(c, ids, "1;_;0-16383=a") for c in ids}
+    run = move.Move(clusters, 0, 99, "b", "r", 10, settle=0)
+    move.POLL = 0
+    seen = []
+
+    def once():
+        seen.append(run.frozen_at)
+        if len(seen) == 1:
+            run.frozen_at = 5
+            raise move.Lost("another run")
+        return True
+    run.run_once = once
+    run.run()
+    assert seen == [None, None] and run.losses == 1, (seen, run.losses)
+    # Frozen in this run, then found moving again: called off meanwhile.
+    run.reached = plan.progress(("frozen", "a", "b"), "b")
+    clusters["a"].text = clusters["b"].text = "2;_;0-99=a>b;100-16383=a"
+    try:
+        move.Move.run_once(run)
+        raise AssertionError("a span sent back was moved again")
+    except plan.Refused as e:
+        assert "went back" in str(e), e
 
 
 def refused(fn, *args):
@@ -101,6 +136,13 @@ def main():
     # A span moving elsewhere is not this move's.
     assert refused(plan.step, ("moving", "a", "c"), "b")
     assert plan.step(("owned", "a"), "b") == "start"
+    # Each step raises how far a move, or calling it off, stands.
+    ranks = [plan.progress(w, "b") for w in
+             (("owned", "a"), ("moving", "a", "b"), ("frozen", "a", "b"), ("owned", "b"))]
+    assert ranks == [0, 1, 2, 3], ranks
+    ranks = [plan.abort_progress(w) for w in
+             (("frozen", "a", "b"), ("moving", "a", "b"), ("owned", "a"))]
+    assert ranks == [0, 1, 2], ranks
     assert plan.abort_step(("owned", "a")) == "done"
     assert plan.abort_step(("frozen", "a", "b")) == "drop"
 
@@ -124,6 +166,7 @@ def main():
     assert plan.origin_ids("a=http://h:1,b=https://g") == {"a", "b"}
     assert plan.origin_ids("") == set()
     racing_runs_leave_one_map_an_epoch()
+    a_lost_step_is_asked_again_unless_the_span_went_back()
     print("selftest: ok")
 
 
