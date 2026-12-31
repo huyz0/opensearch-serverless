@@ -12,6 +12,9 @@ use oss_stock_cluster_state::ClusterState;
 use oss_stock_coordination::wire::node_text;
 use oss_transport::node::DiscoveryNode;
 
+use oss_stock_manager::{ElectionStrategy, PersistedState};
+
+use super::{Leader, LeaderTask, Life, TaskKey};
 use crate::service::{BatchResult, NextState, TaskFailure};
 use crate::tasks::Priority;
 
@@ -175,5 +178,117 @@ pub(super) fn remove_nodes<'n>(
     match allocator.disassociate_dead_nodes(&remaining, &reason, now_ms) {
         Ok(routed) => succeeded(tasks, state, Some(routed.unwrap_or(remaining))),
         Err(failure) => failed(tasks, &failure),
+    }
+}
+
+impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
+    /// `Coordinator.removeNode`: queues the node's removal
+    /// (`node-left`, `IMMEDIATE`). Not leading, nothing happens. The
+    /// Java's queue has no bound: past the bound, a removal of a node
+    /// still in the state is held and queued once there is room.
+    pub fn remove_node(&mut self, node: DiscoveryNode, reason: &str, now_ms: u64) {
+        if self.life != Life::Leading {
+            return;
+        }
+        // ALLOC: the removal's reason, kept with its task.
+        self.owe_removal(node, reason.to_owned());
+        self.drive(now_ms);
+    }
+
+    /// `RerouteService.reroute`: a reroute at `priority` unless one at
+    /// the same or a more urgent priority is pending. The host asks for
+    /// one when its gateway fetches are answered or a round asked for
+    /// another.
+    pub fn reroute(&mut self, reason: &str, priority: Priority, now_ms: u64) {
+        if self.life != Life::Leading {
+            return;
+        }
+        self.request_reroute(reason, priority, now_ms);
+        self.drive(now_ms);
+    }
+
+    /// Holds a removal for [`Self::submit_owed`], once per process of a
+    /// node in the applied state or the one being published (a node
+    /// checked from its join's publication can fail before it is
+    /// applied); a removal of any other does nothing.
+    pub(super) fn owe_removal(&mut self, node: DiscoveryNode, reason: String) {
+        let same = |n: &DiscoveryNode| n.ephemeral_id == node.ephemeral_id;
+        let present = self.applied.nodes.nodes.get(&node.id).is_some_and(same)
+            || self
+                .round
+                .as_ref()
+                .and_then(|r| r.state.nodes.nodes.get(&node.id))
+                .is_some_and(same);
+        let owed = self
+            .owed_removals
+            .iter()
+            .any(|(n, _)| n.ephemeral_id == node.ephemeral_id);
+        if present && !owed {
+            // ALLOC: at most one held removal per node of the state.
+            self.owed_removals.push_back((node, reason));
+        }
+    }
+
+    /// Submits the held removals, then the held reroute, while the queue
+    /// has room.
+    pub(super) fn submit_owed(&mut self, now_ms: u64) {
+        while self.service.has_room(1) {
+            let Some((node, reason)) = self.owed_removals.pop_front() else {
+                break;
+            };
+            let task = LeaderTask::NodeLeft {
+                // ALLOC: the removed node, one per task.
+                node: Box::new(node),
+                reason,
+            };
+            let submitted = self.service.submit(
+                TaskKey::NodeLeft,
+                Priority::Immediate,
+                NODE_LEFT_SOURCE,
+                vec![task],
+                now_ms,
+                None,
+            );
+            debug_assert!(submitted.is_ok(), "room was checked");
+        }
+        if let Some((priority, reason)) = self.owed_reroute.take() {
+            self.request_reroute(&reason, priority, now_ms);
+        }
+    }
+
+    /// Submits a reroute task unless the pending one covers it. With no
+    /// room, the most urgent request is held for [`Self::submit_owed`].
+    pub(super) fn request_reroute(&mut self, reason: &str, priority: Priority, now_ms: u64) {
+        if self.reroutes.covers(priority) {
+            return;
+        }
+        if !self.service.has_room(1) {
+            if self
+                .owed_reroute
+                .as_ref()
+                .is_none_or(|(owed, _)| priority < *owed)
+            {
+                // ALLOC: the held reroute's reason, one at a time.
+                self.owed_reroute = Some((priority, reason.to_owned()));
+            }
+            return;
+        }
+        let generation = self.reroutes.start(priority);
+        let task = LeaderTask::Reroute {
+            generation,
+            // ALLOC: the reroute's reason, kept with its task.
+            reason: reason.to_owned(),
+        };
+        // ALLOC: the task's source, `cluster_reroute(<reason>)`.
+        let source = format!("{REROUTE_SOURCE}({reason})");
+        let submitted = self.service.submit(
+            TaskKey::Reroute,
+            priority,
+            &source,
+            vec![task],
+            now_ms,
+            None,
+        );
+        debug_assert!(submitted.is_ok(), "room was checked");
     }
 }

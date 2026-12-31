@@ -19,8 +19,17 @@
 //!
 //! - Send each [`Effect`] in order. A publication's own node is handled
 //!   inside: this node accepts and commits its state without the host.
-//!   [`Effect::Committed`], [`Effect::NodeAck`] and [`Effect::Abdicated`]
-//!   are for the host's log and, later, its lag detector.
+//!   [`Effect::Committed`], [`Effect::NodeAck`], [`Effect::Abdicated`]
+//!   and [`Effect::TaskFailed`] are for the host's log.
+//! - Send each [`Effect::FollowerCheck`] with its term, waiting at most
+//!   its time-out, and call [`Leader::follower_check_answered`] exactly
+//!   once per check: [`crate::CheckAnswer::Unreachable`] for a connection
+//!   failure, [`crate::CheckAnswer::Unhealthy`] for
+//!   `NodeHealthCheckFailureException`, [`crate::CheckAnswer::Failed`]
+//!   for a time-out or any other failure. A check never answered leaves
+//!   its node unchecked. Call [`Leader::disconnected`] for each dropped
+//!   connection to a node. The leader removes failed and lagging nodes
+//!   itself; answers after it stepped down are ignored.
 //! - [`Effect::SteppedDown`] and [`Effect::Halted`] come last, after an
 //!   answer to every task; the host sends everything before them, then
 //!   takes the state back with [`Leader::into_handback`] (not after a halt).
@@ -48,11 +57,14 @@
 //! committed; a node of a later term's join is handed back rather than
 //! held; the abdication target is a voter first where the Java picks at
 //! random, and the Rust leader always hands on when it can (ADR 0227);
-//! tasks wait in a bounded queue.
+//! tasks wait in a bounded queue; the lag detector starts with the first
+//! publication of this leader, not the caretaker's electing one.
 
+mod checks;
 mod effects;
 mod exec;
 mod incoming;
+mod pump;
 mod round;
 mod routing;
 
@@ -66,10 +78,13 @@ use oss_stock_manager::state::term_of;
 use oss_stock_manager::{CoordinationState, ElectionStrategy, PersistedState};
 use oss_transport::node::DiscoveryNode;
 
+pub use checks::LAGGING;
 pub use effects::{Effect, Handback, LeaderSettings, LeaderTask, StateBudget, TaskKey, Unbounded};
 pub use routing::{Allocator, NODE_LEFT_SOURCE, POST_JOIN_REROUTE, REROUTE_SOURCE};
 
+use crate::followers::FollowersChecker;
 use crate::joins::JoinIntake;
+use crate::lag::LagDetector;
 use crate::service::TaskFailure;
 use crate::service::{ManagerService, Outcome};
 use crate::tasks::{PendingTask, Priority, Queued};
@@ -89,6 +104,8 @@ enum Life {
 pub struct Limits {
     /// The most cluster-state update tasks queued.
     pub queued_tasks: usize,
+    /// The most lag checks kept per node (at least two).
+    pub lag_checks: usize,
 }
 
 /// An elected Rust cluster manager.
@@ -108,6 +125,8 @@ pub struct Leader<P, S, C> {
     budget: Box<dyn StateBudget + Send>,
     allocator: Box<dyn Allocator + Send>,
     reroutes: Reroutes,
+    followers: FollowersChecker,
+    lag: LagDetector,
     /// Removals and the reroute the queue had no room for, submitted
     /// once it has: at most one removal per node of the state.
     owed_removals: VecDeque<(DiscoveryNode, String)>,
@@ -153,7 +172,7 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
         // A leader holds no request, so the bound never applies.
         let mut intake = JoinIntake::new(0);
         let _ = intake.became_leader();
-        Ok(Self {
+        let mut leader = Self {
             coordination: handover.coordination,
             local,
             max_term_seen: handover.max_term_seen,
@@ -169,12 +188,26 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
             budget,
             allocator,
             reroutes: Reroutes::default(),
+            followers: FollowersChecker::new(settings.follower_check),
+            lag: LagDetector::new(settings.lag_timeout_ms, limits.lag_checks),
             owed_removals: VecDeque::new(),
             owed_reroute: None,
             reconfiguring: false,
             life: Life::Leading,
             effects: VecDeque::new(),
-        })
+        };
+        leader.start_checks();
+        Ok(leader)
+    }
+
+    /// The nodes of the state handed over are checked and tracked at
+    /// once, as the Java's are from the publication that elected it.
+    fn start_checks(&mut self) {
+        let applied = Arc::clone(&self.applied);
+        let steps = self.followers.set_nodes(&applied.nodes, &self.local.id);
+        // Setting nodes only sends checks: no time is read.
+        self.check_steps(steps, 0);
+        self.lag.set_tracked(&applied.nodes, &self.local.id);
     }
 
     /// The next thing for the host to do, in order.
@@ -227,113 +260,8 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
     /// New dynamic settings, read from the applied cluster settings.
     pub fn set_settings(&mut self, settings: LeaderSettings) {
         self.settings = settings;
-    }
-
-    /// `Coordinator.removeNode`: queues the node's removal
-    /// (`node-left`, `IMMEDIATE`). Not leading, nothing happens. The
-    /// Java's queue has no bound: past the bound, a removal of a node
-    /// still in the state is held and queued once there is room.
-    pub fn remove_node(&mut self, node: DiscoveryNode, reason: &str, now_ms: u64) {
-        if self.life != Life::Leading {
-            return;
-        }
-        // ALLOC: the removal's reason, kept with its task.
-        self.owe_removal(node, reason.to_owned());
-        self.drive(now_ms);
-    }
-
-    /// `RerouteService.reroute`: a reroute at `priority` unless one at
-    /// the same or a more urgent priority is pending. The host asks for
-    /// one when its gateway fetches are answered or a round asked for
-    /// another.
-    pub fn reroute(&mut self, reason: &str, priority: Priority, now_ms: u64) {
-        if self.life != Life::Leading {
-            return;
-        }
-        self.request_reroute(reason, priority, now_ms);
-        self.drive(now_ms);
-    }
-
-    /// Holds a removal for [`Self::submit_owed`], once per process of a
-    /// node still in the state; a removal of any other does nothing.
-    fn owe_removal(&mut self, node: DiscoveryNode, reason: String) {
-        let present = self
-            .applied
-            .nodes
-            .nodes
-            .get(&node.id)
-            .is_some_and(|n| n.ephemeral_id == node.ephemeral_id);
-        let owed = self
-            .owed_removals
-            .iter()
-            .any(|(n, _)| n.ephemeral_id == node.ephemeral_id);
-        if present && !owed {
-            // ALLOC: at most one held removal per node of the state.
-            self.owed_removals.push_back((node, reason));
-        }
-    }
-
-    /// Submits the held removals, then the held reroute, while the queue
-    /// has room.
-    fn submit_owed(&mut self, now_ms: u64) {
-        while self.service.has_room(1) {
-            let Some((node, reason)) = self.owed_removals.pop_front() else {
-                break;
-            };
-            let task = LeaderTask::NodeLeft {
-                // ALLOC: the removed node, one per task.
-                node: Box::new(node),
-                reason,
-            };
-            let submitted = self.service.submit(
-                TaskKey::NodeLeft,
-                Priority::Immediate,
-                NODE_LEFT_SOURCE,
-                vec![task],
-                now_ms,
-                None,
-            );
-            debug_assert!(submitted.is_ok(), "room was checked");
-        }
-        if let Some((priority, reason)) = self.owed_reroute.take() {
-            self.request_reroute(&reason, priority, now_ms);
-        }
-    }
-
-    /// Submits a reroute task unless the pending one covers it. With no
-    /// room, the most urgent request is held for [`Self::submit_owed`].
-    fn request_reroute(&mut self, reason: &str, priority: Priority, now_ms: u64) {
-        if self.reroutes.covers(priority) {
-            return;
-        }
-        if !self.service.has_room(1) {
-            if self
-                .owed_reroute
-                .as_ref()
-                .is_none_or(|(owed, _)| priority < *owed)
-            {
-                // ALLOC: the held reroute's reason, one at a time.
-                self.owed_reroute = Some((priority, reason.to_owned()));
-            }
-            return;
-        }
-        let generation = self.reroutes.start(priority);
-        let task = LeaderTask::Reroute {
-            generation,
-            // ALLOC: the reroute's reason, kept with its task.
-            reason: reason.to_owned(),
-        };
-        // ALLOC: the task's source, `cluster_reroute(<reason>)`.
-        let source = format!("{REROUTE_SOURCE}({reason})");
-        let submitted = self.service.submit(
-            TaskKey::Reroute,
-            priority,
-            &source,
-            vec![task],
-            now_ms,
-            None,
-        );
-        debug_assert!(submitted.is_ok(), "room was checked");
+        self.followers.set_settings(settings.follower_check);
+        self.lag.set_timeout(settings.lag_timeout_ms);
     }
 
     /// The host steps it down: a message of a later term arrived.
@@ -363,6 +291,7 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
         }
         let expired = self.service.expire(now_ms);
         self.answer(expired.into_iter().map(|(task, f)| (task, Err(f))));
+        self.wake_checks(now_ms);
         if let Some(version) = self
             .round
             .as_ref()
@@ -387,10 +316,14 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
             .as_ref()
             .filter(|r| !r.is_finished())
             .map(|r| r.deadline_ms);
-        [publication, self.service.next_deadline_ms()]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            publication,
+            self.service.next_deadline_ms(),
+            self.next_check_ms(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     /// Runs task batches until one publishes or none is left.
@@ -471,6 +404,8 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
     fn leave(&mut self, life: Life, reason: &str) {
         self.life = life;
         self.trailing = None;
+        self.followers.clear();
+        self.lag.clear();
         if let Some(round) = self.round.take() {
             let version = round.version();
             self.budget.release(version);
