@@ -25,6 +25,10 @@ const PARAMS: &[&str] = &["index", "lift"];
 /// The most failures an answer names; the rest are counted.
 const MAX_NAMED: usize = 16;
 
+/// The longest a seal asks other nodes for, all shards together; shards
+/// past it fail, for the caller to ask again.
+const SEAL_DEADLINE: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// The bytes a failure's reason is cut to.
 const MAX_REASON_BYTES: usize = 512;
 
@@ -102,8 +106,11 @@ impl Seal {
         }
         // ALLOC: one entry a shard that failed, at most the index's shards.
         let mut failed: Vec<(u32, String)> = Vec::new();
+        let deadline = std::time::Instant::now()
+            .checked_add(SEAL_DEADLINE)
+            .unwrap_or_else(std::time::Instant::now);
         for shard in 0..info.shards {
-            if let Err(mut why) = self.role.seal_where_held(&info, shard, !lift) {
+            if let Err(mut why) = self.role.seal_where_held(&info, shard, !lift, deadline) {
                 why.truncate(why.floor_char_boundary(MAX_REASON_BYTES));
                 failed.push((shard, why));
             }

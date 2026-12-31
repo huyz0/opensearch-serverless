@@ -63,7 +63,12 @@ pub enum SealResponse {
     Done,
     /// Why the node did not: it could not hold the shard, a publish failed,
     /// or the head moved.
-    Refused(String),
+    Refused {
+        /// Why, as a message.
+        reason: String,
+        /// The live node whose head holds the shard, when that is why.
+        holder: Option<String>,
+    },
 }
 
 impl SealResponse {
@@ -75,9 +80,10 @@ impl SealResponse {
     pub fn write(&self, out: &mut Output<'_>) -> Result<(), WireError> {
         match self {
             Self::Done => out.bool(true),
-            Self::Refused(why) => {
+            Self::Refused { reason, holder } => {
                 out.bool(false)?;
-                out.string(why)
+                out.string(reason)?;
+                out.optional_string(holder.as_deref())
             }
         }
     }
@@ -92,7 +98,9 @@ impl SealResponse {
         if input.bool(WHAT)? {
             Ok(Self::Done)
         } else {
-            Ok(Self::Refused(input.string(WHAT)?))
+            let reason = input.string(WHAT)?;
+            let holder = input.optional_string(WHAT)?;
+            Ok(Self::Refused { reason, holder })
         }
     }
 }

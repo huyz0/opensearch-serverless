@@ -132,9 +132,12 @@ impl<S: IndexSource, L: Leases, B: BulkSend> ClusterRoutes<S, L, B> {
         shard: u32,
         sealed: bool,
         wait: std::time::Duration,
-    ) -> Result<(), String> {
-        let number = i32::try_from(shard).map_err(|_| "a shard number past the wire's range")?;
-        let request = oss_transport::actions::slot_seal::SealRequest {
+    ) -> Result<(), crate::writer::OpenRefused> {
+        use oss_transport::actions::slot_seal::{SealRequest, SealResponse};
+        let number = i32::try_from(shard)
+            // ALLOC: error path; one message.
+            .map_err(|_| "a shard number past the wire's range".to_owned())?;
+        let request = SealRequest {
             parent: oss_transport::stream::TaskId::default(),
             shard: ShardRef {
                 // ALLOC: two bounded index identifiers.
@@ -145,13 +148,14 @@ impl<S: IndexSource, L: Leases, B: BulkSend> ClusterRoutes<S, L, B> {
             sealed,
         };
         match self.send.seal(node, &request, wait) {
-            Ok(oss_transport::actions::slot_seal::SealResponse::Done) => Ok(()),
-            Ok(oss_transport::actions::slot_seal::SealResponse::Refused(why)) => {
+            Ok(SealResponse::Done) => Ok(()),
+            Ok(SealResponse::Refused { reason, holder }) => Err(crate::writer::OpenRefused {
                 // ALLOC: error path; one message.
-                Err(format!("[{node}] did not seal: {why}"))
-            }
+                reason: format!("[{node}] did not seal: {reason}"),
+                holder,
+            }),
             // ALLOC: error path; one message.
-            Err(e) => Err(format!("[{node}] could not be asked to seal: {e:?}")),
+            Err(e) => Err(format!("[{node}] could not be asked to seal: {e:?}").into()),
         }
     }
 }

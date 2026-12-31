@@ -51,7 +51,14 @@ fn a_seal_request_round_trips_both_ways() {
 fn a_seal_answer_round_trips_done_and_refused() {
     for answer in [
         SealResponse::Done,
-        SealResponse::Refused("not open here".to_owned()),
+        SealResponse::Refused {
+            reason: "not open here".to_owned(),
+            holder: None,
+        },
+        SealResponse::Refused {
+            reason: "held elsewhere".to_owned(),
+            holder: Some("nb".to_owned()),
+        },
     ] {
         let bytes = encode(|out| answer.write(out));
         assert_eq!(read_whole(&bytes, SealResponse::read), answer);

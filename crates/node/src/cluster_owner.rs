@@ -241,7 +241,7 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
         shard: u32,
         sealed: bool,
         wait: std::time::Duration,
-    ) -> Result<(), String> {
+    ) -> Result<(), crate::writer::OpenRefused> {
         self.ask_seal(node, index, shard, sealed, wait)
     }
 

@@ -143,7 +143,8 @@ pub trait Routes: Send + Sync {
     ///
     /// # Errors
     ///
-    /// The node not reached, or its seal refused.
+    /// The node not reached, or its seal refused, naming the live holder
+    /// when the node knows it.
     fn seal_remote(
         &self,
         _node: &str,
@@ -151,8 +152,9 @@ pub trait Routes: Send + Sync {
         _shard: u32,
         _sealed: bool,
         _wait: std::time::Duration,
-    ) -> Result<(), String> {
-        Err("the shard is held by another node".to_owned())
+    ) -> Result<(), super::OpenRefused> {
+        // ALLOC: error path; one message.
+        Err("no transport to ask another node to seal".to_owned().into())
     }
 
     /// Tells node `node` that the record of migration `id` changed, so its

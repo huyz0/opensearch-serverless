@@ -32,6 +32,10 @@ use crate::push_link::Leases;
 #[path = "forward_lapse.rs"]
 pub mod lapse;
 
+/// The buffer a seal request starts with: an index name of up to 255
+/// bytes, its uuid and a shard.
+const SEAL_HINT_BYTES: usize = 512;
+
 /// How long a forwarded bulk waits for its owner.
 pub const FORWARD_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -438,7 +442,7 @@ impl<L: Leases> BulkForwarder<L> {
             SEAL_ACTION,
             (&lease, address),
             self.timeout.min(wait),
-            COUNT_HINT_BYTES,
+            SEAL_HINT_BYTES,
             |out| request.write(out),
         )?;
         SealResponse::read(&mut Input::new(answer.message())).map_err(|_| ForwardError::BadAnswer)
