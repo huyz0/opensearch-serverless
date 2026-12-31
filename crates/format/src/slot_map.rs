@@ -9,6 +9,10 @@
 //! cluster id the origin its route nodes answer at; [`SELF_KEY`] names the
 //! cluster a register belongs to.
 //!
+//! A moving range may be frozen (`<owner>><target>!`), the step a move
+//! takes before it ends: [`judge()`] lets a move end at its target only
+//! from there. A frozen slot takes no creates, as any moving one.
+//!
 //! A range whose owner changed carries the time it was gained
 //! (`@<millis>`), so every node, a booted one too, withholds creates there
 //! for a pause ([`SlotMap::gate`]): a create already sent to the old owner
@@ -58,6 +62,8 @@ pub struct Placement<'a> {
     /// When the owner gained the slot, in milliseconds since the epoch,
     /// while the map still says.
     pub gained_ms: Option<u64>,
+    /// The move is frozen, the step before it ends at its target.
+    pub frozen: bool,
 }
 
 /// Whether a name may be created by the cluster asking, by [`SlotMap::gate`].
@@ -86,11 +92,13 @@ struct Range {
     owner: u8,
     target: Option<u8>,
     gained: Option<u64>,
+    frozen: bool,
 }
 
 /// A parsed slot map: `<epoch>;<separator>;<range>;<range>...`, each range
-/// `<lo>-<hi>=<owner>` or `<lo>-<hi>=<owner>><target>`, either followed by
-/// `@<gained millis>`, covering every slot in order exactly once.
+/// `<lo>-<hi>=<owner>`, `<lo>-<hi>=<owner>><target>` or, frozen,
+/// `<lo>-<hi>=<owner>><target>!`, any followed by `@<gained millis>`,
+/// covering every slot in order exactly once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotMap {
     epoch: u64,
@@ -169,6 +177,7 @@ impl SlotMap {
             owner: self.cluster(range.owner),
             target: range.target.map(|t| self.cluster(t)),
             gained_ms: range.gained,
+            frozen: range.frozen,
         })
     }
 
@@ -205,6 +214,7 @@ impl SlotMap {
                 owner: self.cluster(0),
                 target: None,
                 gained_ms: None,
+                frozen: false,
             })
     }
 
@@ -291,7 +301,7 @@ pub(crate) fn check_separator(text: &str) -> Result<(), String> {
 fn parse_range(text: &str, clusters: &mut Vec<String>) -> Result<Range, String> {
     let shape =
         // ALLOC: error path; the refusal's words.
-        || format!("range [{text}] must read <lo>-<hi>=<owner> or <lo>-<hi>=<owner>><target>, either with @<gained millis>");
+        || format!("range [{text}] must read <lo>-<hi>=<owner>, <lo>-<hi>=<owner>><target> or <lo>-<hi>=<owner>><target>!, any with @<gained millis>");
     let (span, place) = text.split_once('=').ok_or_else(shape)?;
     let (place, gained) = match place.split_once('@') {
         Some((place, millis)) => (place, Some(parse_millis(millis, text)?)),
@@ -318,6 +328,10 @@ fn parse_range(text: &str, clusters: &mut Vec<String>) -> Result<Range, String> 
         Some((owner, target)) => (owner, Some(target)),
         None => (place, None),
     };
+    let (target, frozen) = match target.map(|t| t.strip_suffix('!')) {
+        Some(Some(target)) => (Some(target), true),
+        _ => (target, false),
+    };
     if target == Some(owner) {
         // ALLOC: error path; the refusal's words.
         return Err(format!("range [{text}] moves to the cluster that owns it"));
@@ -330,6 +344,7 @@ fn parse_range(text: &str, clusters: &mut Vec<String>) -> Result<Range, String> 
         owner,
         target,
         gained,
+        frozen,
     })
 }
 

@@ -131,6 +131,7 @@ pub(super) fn start(
             // a register never written included: its default is `verdict`,
             // and a node that has read nothing stays off.
             if read.is_ok() {
+                gates.answered();
                 applying.apply(&*now);
             }
             // Peers pick this node only while its replica advertises.

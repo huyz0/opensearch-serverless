@@ -171,14 +171,27 @@ fn a_name_is_created_only_in_a_slot_this_cluster_may_create_in() {
     let text = bulk(&node, "initech_x");
     assert!(text.contains(HELD_ELSEWHERE), "{text}");
 
-    // ...nor within the pause once gained.
+    // A move that is not frozen never ends at its target.
+    let (status, text) = put(
+        &node,
+        r#""serverless.clusters.slots":"3;_;0-3000=a;3001-4000=b@1;4001-8000=a;8001-12000=b>a!;12001-16383=b""#,
+    );
+    assert_eq!(status, 400, "{text}");
+    assert!(text.contains("before its move is frozen"), "{text}");
+    let (status, text) = put(
+        &node,
+        r#""serverless.clusters.slots":"3;_;0-3000=a;3001-4000=a>b;4001-8000=a;8001-12000=b>a!;12001-16383=b""#,
+    );
+    assert_eq!(status, 200, "{text}");
+
+    // A gained slot creates nothing within the pause.
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_millis();
     let (status, text) = put(
         &node,
-        &format!(r#""serverless.clusters.slots":"3;_;0-8000=a;8001-12000=a@{now};12001-16383=b""#),
+        &format!(r#""serverless.clusters.slots":"4;_;0-8000=a;8001-12000=a@{now};12001-16383=b""#),
     );
     assert_eq!(status, 200, "{text}");
     let (status, text) = answered(&node, "PUT", "/initech_x", 503);
@@ -187,7 +200,7 @@ fn a_name_is_created_only_in_a_slot_this_cluster_may_create_in() {
     // A gained time never moves.
     let (status, text) = put(
         &node,
-        r#""serverless.clusters.slots":"4;_;0-8000=a;8001-12000=a@1000;12001-16383=b""#,
+        r#""serverless.clusters.slots":"5;_;0-8000=a;8001-12000=a@1000;12001-16383=b""#,
     );
     assert_eq!(status, 400, "{text}");
     assert!(text.contains("keeps its gained time"), "{text}");

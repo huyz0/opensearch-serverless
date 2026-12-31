@@ -6,7 +6,7 @@
 //! an auto-create by a write or a bulk item, an alias create and every
 //! derived target, whatever path named the name.
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -109,6 +109,9 @@ pub(crate) fn is_local(name: &str) -> bool {
 #[derive(Debug)]
 pub(crate) struct LiveClusters {
     seen: RwLock<Arc<Seen>>,
+    /// The register answered at least once: until then the node cannot
+    /// tell whether a map is set, so it creates nothing.
+    answered: AtomicBool,
     pause_ms: AtomicU64,
     max_forwards: AtomicUsize,
 }
@@ -120,6 +123,7 @@ impl Default for LiveClusters {
                 held: Held::None,
                 text: [String::new(), String::new(), String::new()],
             })),
+            answered: AtomicBool::new(false),
             pause_ms: AtomicU64::new(pause_ms(GAIN_PAUSE.default())),
             max_forwards: AtomicUsize::new(usize::try_from(MAX_FORWARDS.default()).unwrap_or(1)),
         }
@@ -133,6 +137,13 @@ fn pause_ms(seconds: i32) -> u64 {
 impl LiveClusters {
     /// Follows `held`: its map and id, read again only when they changed.
     pub(crate) fn apply(&self, held: &dyn Source) {
+        self.follow(held);
+        // After the map is in place: a create that sees the register
+        // answered sees what it held.
+        self.answered();
+    }
+
+    fn follow(&self, held: &dyn Source) {
         if let Ok(seconds) = GAIN_PAUSE.get(held) {
             self.pause_ms.store(pause_ms(seconds), Ordering::Relaxed);
         }
@@ -173,6 +184,13 @@ impl LiveClusters {
         *self.seen.write().unwrap_or_else(PoisonError::into_inner) = next;
     }
 
+    /// The register answered a read, whatever it held: a register never
+    /// written answers no newer value, and still tells the node no map is
+    /// set.
+    pub(crate) fn answered(&self) {
+        self.answered.store(true, Ordering::Release);
+    }
+
     /// The map requests are routed by: `None` without one, the reason a set
     /// map does not read otherwise.
     pub(crate) fn routing(&self) -> Option<Result<Arc<Mapped>, String>> {
@@ -198,11 +216,17 @@ impl LiveClusters {
     /// # Errors
     ///
     /// A name another cluster owns is refused `400`; one in a slot that
-    /// moves, was gained within the pause, or under a map that does not
-    /// read, `503`, to be retried.
+    /// moves, was gained within the pause, under a map that does not read,
+    /// or before the register first answered, `503`, to be retried.
     pub(crate) fn may_create(&self, name: &str, now_ms: u64) -> Result<(), MetaError> {
         if is_local(name) {
             return Ok(());
+        }
+        if !self.answered.load(Ordering::Acquire) {
+            // ALLOC: error path; one message.
+            return Err(retry(format!(
+                "this node has not read the cluster settings yet, so [{name}] is not created; retry"
+            )));
         }
         let seen = self.current();
         let (map, this) = match &seen.held {
