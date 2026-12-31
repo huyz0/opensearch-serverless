@@ -11,11 +11,14 @@ use super::error::TranslogError;
 use super::operation::Operation;
 use super::reader::GenerationReader;
 use super::recovery::{copy_checkpoint_to, read_checkpoint, recover_from_files};
+use super::sync::SyncGate;
 use super::writer::GenerationWriter;
 use super::{CHECKPOINT_FILE_NAME, Location, checkpoint_file_name, generation_file_name};
 
 #[path = "translog_read.rs"]
 mod read;
+#[path = "translog_sync.rs"]
+mod sync;
 
 /// `TranslogConfig.DEFAULT_BUFFER_SIZE`: operations a writer holds before
 /// writing them out unsynced.
@@ -38,6 +41,8 @@ pub struct Translog {
     /// trim, a snapshot), reported by the next [`Translog::sync`].
     persisted: Vec<i64>,
     failed: bool,
+    /// The sync lock and the newest checkpoint taken (`super::sync`).
+    gate: Arc<SyncGate>,
 }
 
 impl std::fmt::Debug for Translog {
@@ -167,6 +172,7 @@ impl Translog {
             policy: DeletionPolicy::default(),
             persisted: Vec::new(),
             failed: false,
+            gate: Arc::default(),
         })
     }
 
@@ -215,7 +221,7 @@ impl Translog {
     }
 
     fn ensure_open(&self) -> Result<(), TranslogError> {
-        if self.failed {
+        if self.failed || self.gate.failed() {
             Err(TranslogError::Closed)
         } else {
             Ok(())
@@ -231,7 +237,7 @@ impl Translog {
         self.ensure_open()?;
         let out = step(self);
         if matches!(out, Err(TranslogError::Io(_))) {
-            self.failed = true;
+            self.fail();
         }
         out
     }
@@ -246,21 +252,16 @@ impl Translog {
         self.ensure_open()?;
         let out = step(self);
         if out.is_err() {
-            self.failed = true;
+            self.fail();
         }
         out
     }
 
-    /// Syncs, keeping the sequence numbers it made durable for the next
-    /// [`Self::sync`] to report.
-    fn sync_inner(&mut self) -> Result<(), TranslogError> {
-        let durable = self.tragic(|t| {
-            let min = t.min_file_generation();
-            t.current.sync(t.global_checkpoint, min)
-        })?;
-        // ALLOC: the sequence numbers already held unsynced, moved here.
-        self.persisted.extend(durable);
-        Ok(())
+    /// Closes the translog after a failure (`closeOnTragicEvent`): a sync
+    /// taken earlier and run after it fails too (`ensureSynced`).
+    fn fail(&mut self) {
+        self.failed = true;
+        self.gate.fail();
     }
 
     /// `Translog.add`: buffers `op` in the open generation. It is durable
@@ -280,23 +281,6 @@ impl Translog {
             )));
         }
         self.tragic(|t| t.current.add(op))
-    }
-
-    /// `Translog.sync`: makes every added operation durable. Returns the
-    /// sequence numbers that became durable.
-    ///
-    /// # Errors
-    ///
-    /// [`TranslogError::Io`], after which the translog is closed.
-    pub fn sync(&mut self) -> Result<Vec<i64>, TranslogError> {
-        self.sync_inner()?;
-        Ok(std::mem::take(&mut self.persisted))
-    }
-
-    /// `syncNeeded`.
-    pub fn sync_needed(&self) -> bool {
-        self.current
-            .sync_needed(self.global_checkpoint, self.min_file_generation())
     }
 
     /// `Translog.rollGeneration`: closes the open generation, keeps its
@@ -332,6 +316,7 @@ impl Translog {
             )?;
             t.readers.push(closed);
             t.current = next;
+            t.gate.rolled();
             Ok(())
         })
     }
@@ -429,7 +414,7 @@ impl Translog {
     /// [`TranslogError::Io`], after which the translog is closed. A closed
     /// translog deletes nothing and answers `Ok`, as Java's does.
     pub fn trim_unreferenced_readers(&mut self) -> Result<(), TranslogError> {
-        if self.failed {
+        if self.failed || self.gate.failed() {
             return Ok(());
         }
         let infos: Vec<GenerationInfo> = self
@@ -462,10 +447,7 @@ impl Translog {
                 .is_some_and(|r| r.generation() < min_referenced)
             {
                 let reader = t.readers.remove(0);
-                let min = t.min_file_generation();
-                let durable = t.current.sync(t.global_checkpoint, min)?;
-                // ALLOC: the sequence numbers already held unsynced, moved here.
-                t.persisted.extend(durable);
+                t.sync_inner()?;
                 t.disk.remove(&reader.name)?;
                 t.disk.remove(&checkpoint_file_name(reader.generation()))?;
             }

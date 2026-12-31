@@ -18,6 +18,7 @@ mod operation;
 mod reader;
 mod recovery;
 mod snapshot;
+mod sync;
 #[allow(clippy::module_inception)]
 mod translog;
 mod writer;
@@ -30,6 +31,7 @@ pub use header::TranslogHeader;
 pub use operation::{DeleteOp, IndexOp, NoOp, Operation};
 pub use recovery::{read_global_checkpoint, read_min_translog_generation};
 pub use snapshot::Snapshot;
+pub use sync::{TranslogId, TranslogSync};
 pub use translog::{DEFAULT_BUFFER_SIZE, Translog};
 
 /// `Translog.CHECKPOINT_FILE_NAME`: the open generation's checkpoint.

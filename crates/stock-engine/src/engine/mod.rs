@@ -23,6 +23,7 @@ use oss_shard_engine::Shard;
 
 pub use deletion_policy::{CombinedDeletionPolicy, find_safe_commit};
 pub use error::EngineError;
+pub use flush::{PendingSync, SyncOutcome};
 pub use history::HeldCommit;
 pub use open::Clock;
 pub use ops::Replicated;

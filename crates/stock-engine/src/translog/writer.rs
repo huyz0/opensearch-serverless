@@ -1,7 +1,7 @@
 //! `TranslogWriter`: the open generation. Operations are buffered, written
-//! when the buffer fills, and made durable by `sync`, which fsyncs the file
-//! and then rewrites `translog.ckp` in place: the checkpoint is what makes
-//! the operations part of the translog.
+//! when the buffer fills, and made durable by a sync, which fsyncs the file
+//! and then rewrites `translog.ckp` in place (`super::sync`): the checkpoint
+//! is what makes the operations part of the translog.
 
 use std::sync::Arc;
 
@@ -11,6 +11,7 @@ use super::error::TranslogError;
 use super::header::TranslogHeader;
 use super::operation::Operation;
 use super::reader::GenerationReader;
+use super::sync::SyncGate;
 use super::{CHECKPOINT_FILE_NAME, Location, generation_file_name};
 use crate::seqno::{NO_OPS_PERFORMED, UNASSIGNED_SEQ_NO, max_seq_no, min_seq_no};
 
@@ -153,16 +154,19 @@ impl GenerationWriter {
             || min_translog_generation != self.last_synced.min_translog_generation
     }
 
-    /// `TranslogWriter.sync`: when anything changed, writes and fsyncs the
-    /// operations, then the checkpoint. Returns the sequence numbers made
-    /// durable.
-    pub(crate) fn sync(
+    /// The first half of `TranslogWriter.syncUpTo`, while the translog is
+    /// held: when anything changed, writes out the buffer and offers the
+    /// checkpoint to `gate`, which the second half fsyncs without the
+    /// translog. Returns the checkpoint's epoch, if any, and the sequence
+    /// numbers durable once it is.
+    pub(crate) fn prepare_sync(
         &mut self,
         global_checkpoint: i64,
         min_translog_generation: i64,
-    ) -> Result<Vec<i64>, TranslogError> {
+        gate: &SyncGate,
+    ) -> Result<(Option<u64>, Vec<i64>), TranslogError> {
         if !self.sync_needed(global_checkpoint, min_translog_generation) {
-            return Ok(Vec::new());
+            return Ok((None, Vec::new()));
         }
         let checkpoint = Checkpoint {
             offset: i64::try_from(self.total_offset).unwrap_or(i64::MAX),
@@ -175,11 +179,15 @@ impl GenerationWriter {
             trimmed_above_seq_no: UNASSIGNED_SEQ_NO,
         };
         self.flush()?;
-        self.file.sync()?;
-        self.checkpoint_file.write_at(0, &checkpoint.encode())?;
-        self.checkpoint_file.sync()?;
+        let epoch = gate.offer(
+            Arc::clone(&self.file),
+            Arc::clone(&self.checkpoint_file),
+            checkpoint,
+        );
+        // What the next sync compares against; the bytes are written, and
+        // durable once `gate` ran this epoch or a later one.
         self.last_synced = checkpoint;
-        Ok(std::mem::take(&mut self.unsynced_seq_nos))
+        Ok((Some(epoch), std::mem::take(&mut self.unsynced_seq_nos)))
     }
 
     /// The generation as written so far (after [`Self::flush`]), to read one

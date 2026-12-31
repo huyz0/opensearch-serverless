@@ -8,10 +8,12 @@ src/translog/checkpoint.rs	port	server/src/main/java/org/opensearch/index/transl
 src/translog/header.rs	port	server/src/main/java/org/opensearch/index/translog/TranslogHeader.java@b9f09249	versions 2 and 3, version 1 refused
 src/translog/operation.rs	port	server/src/main/java/org/opensearch/index/translog/Translog.java@b9f09249	Operation, Index, Delete, NoOp read (formats from 6.0) and written (3.10.0's), readOperation and writeOperationNoSize framing
 src/translog/reader.rs	port	server/src/main/java/org/opensearch/index/translog/TranslogReader.java@b9f09249	with BaseTranslogReader and TranslogSnapshot: reads up to the checkpoint's offset, skips trimmed operations
-src/translog/writer.rs	port	server/src/main/java/org/opensearch/index/translog/TranslogWriter.java@b9f09249	create, add, buffer write-out, sync (operations, fsync, then checkpoint); the remote-store footer is not written, as for a local translog
+src/translog/writer.rs	port	server/src/main/java/org/opensearch/index/translog/TranslogWriter.java@b9f09249	create, add, buffer write-out, the locked half of syncUpTo (write out, take the checkpoint); the remote-store footer is not written, as for a local translog
 src/translog/snapshot.rs	port	server/src/main/java/org/opensearch/index/translog/MultiSnapshot.java@b9f09249	with Translog.SeqNoFilterSnapshot: newest generation first, each seq# once, range filter, MissingHistoryOperationsException
 src/translog/deletion.rs	port	server/src/main/java/org/opensearch/index/translog/DefaultTranslogDeletionPolicy.java@b9f09249	with TranslogDeletionPolicy: size and file-count retention and the safe commit; age and retention locks not ported
 src/translog/translog.rs	port	server/src/main/java/org/opensearch/index/translog/LocalTranslog.java@b9f09249	with Translog: createEmptyTranslog, open, add, sync, rollGeneration, trimOperations, trimUnreferencedReaders
+src/translog/sync.rs	port	server/src/main/java/org/opensearch/index/translog/TranslogWriter.java@b9f09249	the syncLock half of syncUpTo (fsync, then checkpoint), newest checkpoint written, as AsyncIOProcessor groups waiting syncs
+src/translog/translog_sync.rs	port	server/src/main/java/org/opensearch/index/translog/Translog.java@b9f09249	sync, syncNeeded; a sync taken holding the translog and run without it
 src/translog/translog_read.rs	port	server/src/main/java/org/opensearch/index/translog/Translog.java@b9f09249	newSnapshot, readOperation
 src/translog/disk.rs	new		the directory seam (a file system and an in-memory disk that can lose power); Java uses FileChannel directly
 src/translog/disk/tests.rs	new		both disks behave alike
