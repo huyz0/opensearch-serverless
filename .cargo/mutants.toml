@@ -419,4 +419,10 @@ exclude_re = [
     # Only a primary has an empty-store recovery source, so testing the
     # primary flag with || instead of && picks the same copies.
     "crates/stock-allocation/src/deciders/disk_threshold.rs:[0-9]+:13: replace && with \\|\\| in <impl Decider for DiskThreshold>::can_allocate_on",
+    # The leader's join intake asks whether the election is won only to
+    # tell a candidate's win, and a leader is never a candidate.
+    "crates/stock-leader/src/leader/incoming.rs:.*replace <impl Votes for LeaderVotes<'_, P, S>>::election_won -> bool with false",
+    # The precheck only spares queueing a reconfiguration that would change
+    # nothing; that task runs at once and publishes nothing either way.
+    "crates/stock-leader/src/leader/round.rs:.*replace \\|\\| with && in Leader<P, S, C>::schedule_reconfiguration",
 ]

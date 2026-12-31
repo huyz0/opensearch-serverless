@@ -30,11 +30,16 @@
 //! [`improve_configuration`] moves the voting configuration as eligible
 //! nodes join and leave ([`reconfigure()`]).
 //!
+//! [`Leader`] runs all of these as the elected manager: joins into
+//! tasks, batches into publications, the role handed on to a Java node
+//! or the configuration moved.
+//!
 //! Not built yet: cluster bootstrap.
 
 pub mod followers;
 pub mod joins;
 pub mod lag;
+pub mod leader;
 pub mod publication;
 pub mod reconfigure;
 pub mod service;
@@ -46,6 +51,10 @@ pub use joins::{
     execute_joins, validate_join,
 };
 pub use lag::{LagDetector, Lagging};
+pub use leader::{
+    Effect as LeaderEffect, Handback, Leader, LeaderSettings, LeaderTask, Limits, StateBudget,
+    TaskKey, Unbounded,
+};
 pub use publication::{
     Bodies, Coordination, Effect, Finished, Form, Publication, SendFailure, TargetState,
     ValidationBody,
