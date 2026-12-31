@@ -51,6 +51,11 @@ SOLO = ["followers_of_one_leader_bucket_share_a_read_a_round",
 RUNNING = re.compile(r"^\s*Running (?:unittests )?(\S+)")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 RESULT = re.compile(r"^test (\S+) \.\.\. (ok|FAILED|ignored)")
+# One test thread prints a test's name before it runs, so the node logs it
+# writes meanwhile come between the name and its result: the name opens a
+# pending test, and a later line that is only its result closes it.
+STARTED = re.compile(r"^test (\S+) \.\.\. ")
+BARE = re.compile(r"^(ok|FAILED|ignored)$")
 
 
 def _budgets():
@@ -93,6 +98,7 @@ def unrun(output, wanted, whole):
     """The gates that did not pass in their own binary, and the whole targets that ran nothing."""
     passed = {}
     target = None
+    pending = None
     for line in output.splitlines():
         line = ANSI.sub("", line)
         m = RUNNING.match(line)
@@ -102,8 +108,20 @@ def unrun(output, wanted, whole):
             passed.setdefault(target, set())
             continue
         m = RESULT.match(line)
-        if m and m.group(2) == "ok" and target is not None:
-            passed[target].add(m.group(1))
+        if m:
+            pending = None
+            if m.group(2) == "ok" and target is not None:
+                passed[target].add(m.group(1))
+            continue
+        m = STARTED.match(line)
+        if m:
+            pending = m.group(1)
+            continue
+        m = BARE.match(line.strip())
+        if m and pending is not None:
+            if m.group(1) == "ok" and target is not None:
+                passed[target].add(pending)
+            pending = None
     missing = [f"{t}::{f} did not run and pass" for t, mod, f in wanted
                if not any(_names(name, mod, f) for name in passed.get(t, set()))]
     missing += [f"{t} ran no test" for t in whole if not passed.get(t)]
@@ -147,6 +165,8 @@ def self_test():
         (ran, "a clean run"),
         (ran.replace("     Running tests/it", "\x1b[1m\x1b[92m     Running\x1b[0m tests/it"), "a coloured header"),
         (ran.replace("tests/idle_hour.rs", "tests\\idle_hour.rs"), "a Windows path"),
+        (ran.replace("an_idle_hour ... ok", "an_idle_hour ... {\"level\":\"WARN\"}\n{\"level\":\"WARN\"}\nok"),
+         "a result after the logs of a test run alone"),
     ]:
         if unrun(clean, wanted, ["virtual_idle"]):
             bad.append(f"{why} was refused: {unrun(clean, wanted, ['virtual_idle'])}")
@@ -155,6 +175,9 @@ def self_test():
         (ran.replace("test an_idle_hour ... ok\n", ""), "a gate that never ran"),
         (ran.replace("tests/idle_hour.rs", "tests/other.rs"), "a gate that ran in another binary"),
         (ran.replace("test a_week ... ok\n", ""), "a whole target that ran nothing"),
+        (ran.replace("an_idle_hour ... ok", "an_idle_hour ... {\"level\":\"WARN\"}\nFAILED"),
+         "a test run alone that failed after its logs"),
+        (ran.replace("an_idle_hour ... ok", "an_idle_hour ... {\"level\":\"WARN\"}"), "a test run alone with no result"),
         (ran.replace("budgets::a_cold_search", "other::a_cold_search"), "a gate's name in another module"),
         (ran.replace("route::ask::an_ask", "route::other::an_ask"), "a nested gate's name in a sibling module"),
     ]:
@@ -164,7 +187,7 @@ def self_test():
         bad.append("a solo gate that is no gate was not told from one that is")
     if not stock_reached({"stock": [], "a": ["b"], "b": ["stock"]}, ["a"]) or stock_reached({"stock": [], "a": []}, ["a"]):
         bad.append("a feature turning `stock` on was not told from one that does not")
-    print("\n".join(bad) if bad else "no-stock-tests: self-test ok (13 cases)")
+    print("\n".join(bad) if bad else "no-stock-tests: self-test ok (16 cases)")
     return 1 if bad else 0
 
 
