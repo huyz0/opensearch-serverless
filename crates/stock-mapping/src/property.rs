@@ -35,11 +35,13 @@ pub(crate) fn parse(
         }
     };
     // `String.split("\\.")`: trailing empty parts dropped.
-    // ALLOC: bounded by the mapping source, which `max_source_bytes` bounds.
+    // ALLOC: one part a dot of the name, bounded by the mapping source.
     let mut parts: Vec<&str> = name.split('.').collect();
-    while parts.last() == Some(&"") {
-        parts.pop();
-    }
+    let kept = parts
+        .iter()
+        .rposition(|p| !p.is_empty())
+        .map_or(0, |at| at.saturating_add(1));
+    parts.truncate(kept);
     let Some((leaf, parents)) = parts.split_last() else {
         if name.is_empty() {
             return Err(Failure::unsupported("an empty field name"));

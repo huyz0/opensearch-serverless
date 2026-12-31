@@ -130,6 +130,35 @@ fn nothing_changed_publishes_nothing_and_a_first_mapping_always_changes() {
 }
 
 #[test]
+fn an_unchanged_index_beside_a_changed_one_gets_the_bytes_java_writes() {
+    let canonical = index(
+        "c",
+        &[],
+        Some(r#"{"_doc":{"properties":{"y":{"type":"keyword"}}}}"#),
+    );
+    let spaced = index(
+        "s",
+        &[],
+        Some(r#"{ "_doc" : { "properties" : { "y" : { "type" : "keyword" } } } }"#),
+    );
+    let fresh = index("f", &[], None);
+    let update = br#"{"properties":{"y":{"type":"keyword"}}}"#;
+    let applied = put_mapping(&[&canonical, &spaced, &fresh], update, LIMIT)
+        .unwrap()
+        .unwrap();
+    assert_eq!(applied[0].index.mappings, canonical.mappings);
+    assert!(!applied[1].changed);
+    assert_eq!(applied[1].index.mapping_version, spaced.mapping_version);
+    assert_eq!(
+        source_of(&applied[1]),
+        r#"{"_doc":{"properties":{"y":{"type":"keyword"}}}}"#
+    );
+    assert!(applied[2].changed);
+    // Alone, the spaced index changes nothing and publishes nothing.
+    assert_eq!(put_mapping(&[&spaced], update, LIMIT).unwrap(), None);
+}
+
+#[test]
 fn any_index_failing_fails_the_request() {
     let a = index(
         "a",

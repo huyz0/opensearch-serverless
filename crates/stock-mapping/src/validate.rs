@@ -212,14 +212,9 @@ impl<'a> Lookup<'a> {
 
     /// `getNestedScope`: the nearest nested object above `path`.
     fn nested_scope(&self, path: &'a str) -> Option<&'a str> {
-        let mut at = parent(path);
-        while let Some(p) = at {
-            if self.object(p).is_some_and(|o| o.nested.is_some()) {
-                return Some(p);
-            }
-            at = parent(p);
-        }
-        None
+        path.rmatch_indices('.')
+            .map(|(at, _)| &path[..at])
+            .find(|p| self.object(p).is_some_and(|o| o.nested.is_some()))
     }
 }
 
