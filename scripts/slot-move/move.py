@@ -16,10 +16,19 @@ which the target reads the source's store (`cluster.remote.<alias>.store.*`).
 The move reads every cluster's map first and goes on from the newest: a
 cluster one step behind, left so by a run stopped between two writes, is
 brought to it before any new epoch is written (one further behind is
-refused by its judge, and named). Each new epoch is written to the target,
-the source, then the rest. So a run stopped anywhere is resumed by running
-it again. One run at a time: two runs over the same clusters may each
-write a different map at one epoch, which no run can then repair.
+refused by its judge, and named). Each new epoch is written first to the
+designated cluster, the lowest `--cluster` id as text, then to the target,
+the source and the rest; a catch-up to the designated cluster, then the
+others by id. So a run stopped anywhere is resumed by running it again.
+The designated cluster's judge lets one map stand at an epoch: a run whose
+write is refused because another run's map stands (there at its epoch or
+later, elsewhere at a later one) reads the maps again and goes on from it
+(its step, if still due, is asked again), for up to `--wait-seconds`; a
+span another run sent back ends it. So two runs never leave two maps at
+one epoch, as long as every map is written through this tool; a map PUT
+by hand to another cluster is not fenced. At the flip, a cluster holding
+the new epoch forwards requests in the span to the target, which answers
+503 until it reads the epoch too.
 
 After each epoch it writes, and before its first listing of a resumed
 move, the run waits the longest `serverless.cluster.settings_poll_millis`
@@ -49,6 +58,13 @@ Steps, each printed as it ends:
    after the land, writes still answered 503 in the span, for the run to
    be resumed or called off.
 
+The source keeps a record of the move (AC-39, record.py): the run takes
+it when it starts or resumes the move, taking it over from the run before
+(which is then refused at its next step), and steps it frozen, flipped,
+calling off and called off as the map does. A move into a cluster that
+holds an open record of a slot of the span past its flip is refused until
+that cluster retired its copies.
+
 Calls answering 409 or 503, and calls that reach no node, are asked again
 every 2 s for up to `--wait-seconds`; any other refusal ends the run.
 
@@ -72,14 +88,16 @@ import argparse
 import base64
 import http.client
 import json
-import re
 import sys
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 
+import abort
 import plan
+import record
+import retire
+from common import LONG, POLL, q, say
 
 SLOTS_KEY = "serverless.clusters.slots"
 SELF_KEY = "serverless.clusters.self"
@@ -87,9 +105,7 @@ ORIGINS_KEY = "serverless.clusters.origins"
 POLL_KEY = "serverless.cluster.settings_poll_millis"
 POLL_DEFAULT_MILLIS = 10_000
 SETTLE_MARGIN = 5.0
-POLL = 2.0
 RETRIED = (0, 409, 503)
-LONG = 900
 
 
 class Cluster:
@@ -138,16 +154,9 @@ class Cluster:
             millis = POLL_DEFAULT_MILLIS
         return held, millis / 1000
 
-    def write_map(self, text):
-        self.must("PUT", "/_cluster/settings", {"persistent": {SLOTS_KEY: text}})
 
-
-def q(value):
-    return urllib.parse.quote(value, safe="")
-
-
-def say(text):
-    print(text, flush=True)
+class Lost(Exception):
+    """Another run's map stands where this run's write was refused."""
 
 
 class Move:
@@ -161,6 +170,13 @@ class Move:
         self.frozen_at = None
         self.settled = False
         self.followed = None
+        self.losses = 0
+        self.run_id = record.new_run()
+        # (source, id) of the move's record this run took.
+        self.record = None
+        # How far the span went in this run, so a span sent back by another
+        # run ends it instead of being moved again.
+        self.reached = 0
 
     def read(self):
         """The newest map, every cluster brought to it."""
@@ -179,13 +195,52 @@ class Move:
             self.settle = max(polls) + SETTLE_MARGIN
         current, behind = plan.current(texts)
         for cid in behind:
-            self.clusters[cid].write_map(current.text())
+            self.put_map(cid, current)
             say(f"caught up [{cid}] to epoch {current.epoch}")
         return current
 
+    def put_map(self, cid, slot_map):
+        """Writes `slot_map` to cluster `cid`. Lost when another run's map
+        stands there: on the designated cluster, another map at that epoch
+        or a later one (its judge lets one map stand at an epoch); on any
+        other, a later epoch, which went through the designated cluster
+        after this run's."""
+        cluster = self.clusters[cid]
+        status, answer = cluster.call("PUT", "/_cluster/settings",
+                                      {"persistent": {SLOTS_KEY: slot_map.text()}})
+        if status == 200:
+            return
+        if status == 0:
+            raise plan.Refused(f"[{cid}] PUT /_cluster/settings reached no node: {answer}")
+        held, _ = cluster.settings()
+        text = held.get(SLOTS_KEY)
+        if text and text != slot_map.text():
+            epoch = plan.parse(text).epoch
+            first = cid == plan.designated(self.clusters)
+            if epoch > slot_map.epoch or (first and epoch == slot_map.epoch):
+                raise Lost(f"[{cid}] holds epoch {epoch}: {text}")
+        raise plan.Refused(f"[{cid}] PUT /_cluster/settings answered {status}: {answer}")
+
+    def lost(self, why):
+        """Notes a write lost to another run, which the caller answers by
+        reading the maps again; Refused past --wait-seconds of losses."""
+        self.losses += 1
+        if self.losses * POLL > self.wait:
+            raise plan.Refused(f"lost {self.losses} map writes to other runs: {why}")
+        say(f"another run wrote first ({why}); reading the maps again")
+        time.sleep(POLL)
+
+    def read_won(self):
+        """`read`, asked again while another run wins the catch-up."""
+        while True:
+            try:
+                return self.read()
+            except Lost as e:
+                self.lost(e)
+
     def write(self, next_map, source):
         for cid in plan.write_order(self.clusters, source, self.to):
-            self.clusters[cid].write_map(next_map.text())
+            self.put_map(cid, next_map)
         say(f"epoch {next_map.epoch}: {next_map.text()}")
         time.sleep(self.settle)
         self.settled = True
@@ -265,13 +320,44 @@ class Move:
 
     def run(self):
         while True:
+            try:
+                if self.run_once():
+                    return
+            except Lost as e:
+                # The freeze that stands may be another run's, later.
+                self.frozen_at = None
+                self.lost(e)
+
+    def check_progress(self, rank):
+        """Ends the run when another run sent the span back from where
+        this run had it (`rank`, how far it stands, only ever rises)."""
+        if rank < self.reached:
+            raise plan.Refused(f"slots {self.lo}-{self.hi} went back while this run ran: "
+                               "another run called the move off or moved it again; "
+                               "run again to go on from where they stand")
+        self.reached = rank
+
+    def run_once(self):
+        """One step of the move; True once it ended."""
+        while True:
             current = self.read()
             where = plan.state(current, self.lo, self.hi)
             todo = plan.step(where, self.to)
+            self.check_progress(plan.progress(where, self.to))
             if todo == "done":
+                if self.record:
+                    record.bring(self, "flipped")
+                else:
+                    record.finish(self, "flipped")
                 say(f"slots {self.lo}-{self.hi} are [{self.to}]'s")
-                return
+                return True
             source = where[1]
+            if self.record is None:
+                if todo == "start":
+                    record.check_not_back(self)
+                if record.being_called_off(self, source):
+                    raise plan.Refused("the move is being called off: run --abort again")
+                record.take(self, source)
             if todo == "start":
                 self.write(plan.with_span(current, self.lo, self.hi, source, self.to), source)
                 continue
@@ -281,10 +367,11 @@ class Move:
                 self.frozen_at = int(time.time() * 1000)
                 self.write(plan.with_span(current, self.lo, self.hi, source, self.to, True), source)
             else:
+                record.mark(self, "frozen")
                 self.land(source, current.epoch)
                 if self.stop_before_flip:
                     say("landed; stopped before the flip")
-                    return
+                    return True
                 gained = max(self.frozen_at or int(time.time() * 1000), plan.latest_gained(current))
                 self.write(plan.with_span(current, self.lo, self.hi, self.to, gained=gained), source)
 
@@ -336,117 +423,17 @@ class Move:
 
     def abort(self):
         while True:
-            current = self.read()
-            where = plan.state(current, self.lo, self.hi)
-            if plan.abort_step(where) == "done":
-                say(f"slots {self.lo}-{self.hi} are [{where[1]}]'s; no move to call off")
-                return
-            source, target = where[1], where[2]
-            if target != self.to:
-                raise plan.Refused(f"the slots move to [{target}], not [{self.to}]")
-            if where[0] == "frozen":
-                # Thawed first: no run can flip the span while copies go.
-                self.write(plan.with_span(current, self.lo, self.hi, source, self.to), source)
-                continue
-            self.settle_once()
-            indices = self.indices(source, current.epoch)
-            self.drop(indices)
-            self.unseal(source, indices)
-            self.write(plan.with_span(current, self.lo, self.hi, source), source)
+            try:
+                if self.abort_once():
+                    return
+            except Lost as e:
+                self.lost(e)
+
+    def abort_once(self):
+        return abort.abort_once(self)
 
     def retire(self, source):
-        current = self.read()
-        where = plan.state(current, self.lo, self.hi)
-        if where != ("owned", self.to):
-            raise plan.Refused(f"slots {self.lo}-{self.hi} are not [{self.to}]'s alone: "
-                               f"{where}; retire once the move ended")
-        if source == self.to or source not in self.clusters:
-            raise plan.Refused(f"--from [{source}] is another --cluster than --to")
-        self.settle_once()
-        src = self.clusters[source]
-        left = []
-        for name, kind in self.names(source, current.epoch):
-            if kind == "gone":
-                continue
-            if kind != "index":
-                left.append(name)
-                continue
-            if not self.target_holds(name):
-                left.append(name)
-                continue
-            path = f"/_serverless/slot_moves/_retire?index={q(name)}"
-
-            def retired(path=path):
-                status, answer = src.call("POST", path, timeout=LONG)
-                if status == 200:
-                    return answer, None
-                error = (answer or {}).get("error") or {}
-                kind = error.get("type")
-                if status == 409 and kind == "serverless_slot_retire_held_exception":
-                    held = re.search(r"retired from \[(\d+)\] ms", str(error.get("reason")))
-                    if held:
-                        return int(held.group(1)), None
-                if status == 409 and kind == "serverless_slot_unsealed_exception":
-                    return "unsealed", None
-                return None, (status, answer)
-            while True:
-                answer = self.retry(f"[{source}] POST {path}", retired)
-                if not isinstance(answer, int):
-                    break
-                # The hold is waited out apart from --wait-seconds.
-                wait = max(answer / 1000 - time.time() + 1, POLL)
-                say(f"[{name}] is retired after the hold: {wait:.0f} s")
-                time.sleep(wait)
-            if answer == "unsealed":
-                left.append(name)
-                continue
-            if not (answer or {}).get("retired"):
-                say(f"[{name}] was not retired on [{source}]: gone already, or changed meanwhile")
-                continue
-            if answer.get("aliases_left"):
-                say(f"[{name}]: {answer['aliases_left']} aliases still name it on [{source}]")
-            say(f"retired [{name}] on [{source}]")
-        if left:
-            raise plan.Refused(f"[{source}] keeps {sorted(left)}: aliases, data streams, "
-                               "indices no move sealed or the target does not hold; "
-                               "an administrator decides")
-        say(f"[{source}] holds no copy in slots {self.lo}-{self.hi}")
-
-    def target_holds(self, name):
-        """Whether the target's catalog holds an index `name`."""
-        path = f"/_cat/indices/{q(name)}?format=json&h=index"
-
-        def read():
-            status, answer = self.clusters[self.to].call("GET", path)
-            if status == 200:
-                return any(row.get("index") == name for row in answer or []), None
-            if status == 404:
-                return False, None
-            return None, (status, answer)
-        return self.retry(f"[{self.to}] GET {path}", read)
-
-    def drop(self, indices):
-        tgt = self.clusters[self.to]
-        for name in indices:
-            path = f"/_serverless/slot_moves/_drop?index={q(name)}"
-
-            def dropped(path=path):
-                status, answer = tgt.call("POST", path, timeout=LONG)
-                kind = ((answer or {}).get("error") or {}).get("type")
-                # No copy of this move's under the name.
-                if status == 200 or (status == 404 and kind == "resource_not_found_exception"):
-                    return True, None
-                return None, (status, answer)
-            self.retry(f"[{self.to}] POST {path}", dropped)
-        say("dropped the target's copies")
-
-    def unseal(self, source, indices):
-        src = self.clusters[source]
-        for name in indices:
-            self.ask(src, "POST", f"/_serverless/slot_moves/_seal?index={q(name)}&lift=true",
-                     timeout=LONG)
-        say("unsealed the source's indices")
-
+        retire.retire(self, source)
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])

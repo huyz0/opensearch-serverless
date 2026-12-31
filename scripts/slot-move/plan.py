@@ -124,11 +124,20 @@ def latest_gained(slot_map):
     return max((r.gained for r in slot_map.ranges if r.gained is not None), default=0)
 
 
+def designated(clusters):
+    """The cluster every new epoch is written to first: the lowest id
+    `--cluster` names, compared as text (each run checks the clusters'
+    origins name the same ids).
+    Its judge lets one map stand at an epoch, so a run that writes there
+    first never leaves two maps at one epoch across the clusters."""
+    return min(clusters)
+
+
 def current(texts):
     """The map a move goes on from, among each cluster's `texts`
     ({cluster: text or None}): the one with the highest epoch, and the
-    clusters that hold an older one. Refused when no cluster holds a map
-    or two hold different maps at one epoch."""
+    clusters that hold an older one, the designated cluster first. Refused
+    when no cluster holds a map or two hold different maps at one epoch."""
     held = {c: parse(t) for c, t in texts.items() if t}
     if not held:
         raise Refused("no cluster holds a slot map")
@@ -137,14 +146,19 @@ def current(texts):
     if len(tops) != 1:
         raise Refused(f"clusters hold different maps at epoch {top}: {sorted(tops)}")
     best = parse(tops.pop())
-    behind = sorted(c for c in texts if c not in held or held[c].epoch < top)
+    first = designated(texts)
+    behind = sorted((c for c in texts if c not in held or held[c].epoch < top),
+                    key=lambda c: (c != first, c))
     return best, behind
 
 
 def write_order(clusters, source, target):
-    """The order a new epoch is written: the target, the source, the rest."""
-    rest = sorted(c for c in clusters if c not in (source, target))
-    return [target, source] + rest
+    """The order a new epoch is written: the designated cluster, the
+    target, the source, the rest."""
+    first = designated(clusters)
+    then = [c for c in (target, source) if c != first]
+    rest = sorted(c for c in clusters if c not in (first, source, target))
+    return [first] + then + rest
 
 
 def step(where, to):
@@ -156,6 +170,20 @@ def step(where, to):
     if where[2] != to:
         raise Refused(f"the slots move to [{where[2]}], not [{to}]: call that move off first")
     return "follow" if where[0] == "moving" else "land"
+
+
+def progress(where, to):
+    """How far a move to `to` stands, rising with each step: 0 owned
+    elsewhere, 1 moving, 2 frozen, 3 owned by `to`."""
+    if where[0] == "owned":
+        return 3 if where[1] == to else 0
+    return 1 if where[0] == "moving" else 2
+
+
+def abort_progress(where):
+    """How far calling a move off stands, rising with each step: 0 frozen,
+    1 moving, 2 owned."""
+    return {"frozen": 0, "moving": 1, "owned": 2}[where[0]]
 
 
 def abort_step(where):

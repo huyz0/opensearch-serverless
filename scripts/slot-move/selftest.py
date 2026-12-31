@@ -5,7 +5,95 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import move  # noqa: E402
 import plan  # noqa: E402
+import record  # noqa: E402
+
+
+class FakeCluster:
+    """A cluster whose map register judges as the server's does: the same
+    text stands, a new one only at a higher epoch."""
+
+    def __init__(self, cid, ids, text):
+        self.id, self.text = cid, text
+        self.origins = ",".join(f"{c}=http://{c}" for c in ids)
+
+    def settings(self):
+        return {move.SELF_KEY: self.id, move.ORIGINS_KEY: self.origins,
+                move.SLOTS_KEY: self.text}, 0
+
+    def call(self, method, path, body=None, timeout=120):
+        assert (method, path) == ("PUT", "/_cluster/settings"), (method, path)
+        text = body["persistent"][move.SLOTS_KEY]
+        if text != self.text and self.text and plan.parse(text).epoch <= plan.parse(self.text).epoch:
+            return 400, {"error": "the epoch must rise"}
+        self.text = text
+        return 200, {}
+
+
+def racing_runs_leave_one_map_an_epoch():
+    """Run one stopped after writing its epoch to the designated cluster
+    alone; a second run over another span loses there and writes nowhere,
+    then goes on from the first run's map."""
+    ids = ("a", "b", "c")
+    start = "1;_;0-16383=a"
+    clusters = {c: FakeCluster(c, ids, start) for c in ids}
+    first = move.Move(clusters, 0, 99, "b", "r", 10, settle=0)
+    second = move.Move(clusters, 200, 299, "c", "r", 10, settle=0)
+    old = first.read()
+    assert second.read().text() == old.text()
+    mine = plan.with_span(old, 0, 99, "a", "b")
+    first.put_map("a", mine)
+    theirs = plan.with_span(old, 200, 299, "a", "c")
+    try:
+        second.write(theirs, "a")
+        raise AssertionError("the second run's write stood")
+    except move.Lost:
+        pass
+    assert [clusters[c].text for c in ids] == [mine.text(), start, start], \
+        [clusters[c].text for c in ids]
+    # Read again, every cluster holds the first run's map, and the second
+    # run's next epoch is built on it.
+    now = second.read()
+    assert now.text() == mine.text() and {c.text for c in clusters.values()} == {mine.text()}
+    second.write(plan.with_span(now, 200, 299, "a", "c"), "a")
+    texts = {c.text for c in clusters.values()}
+    assert texts == {"3;_;0-99=a>b;100-199=a;200-299=a>c;300-16383=a"}, texts
+    # A write stalled past a later epoch that went through the designated
+    # cluster is lost on any cluster, not refused.
+    try:
+        first.put_map("b", mine)
+        raise AssertionError("a stale epoch stood")
+    except move.Lost:
+        pass
+
+
+def a_lost_step_is_asked_again_unless_the_span_went_back():
+    """`run` reads again after a loss, forgets its freeze time, and ends
+    refused when another run sent the span back."""
+    ids = ("a", "b")
+    clusters = {c: FakeCluster(c, ids, "1;_;0-16383=a") for c in ids}
+    run = move.Move(clusters, 0, 99, "b", "r", 10, settle=0)
+    move.POLL = 0
+    seen = []
+
+    def once():
+        seen.append(run.frozen_at)
+        if len(seen) == 1:
+            run.frozen_at = 5
+            raise move.Lost("another run")
+        return True
+    run.run_once = once
+    run.run()
+    assert seen == [None, None] and run.losses == 1, (seen, run.losses)
+    # Frozen in this run, then found moving again: called off meanwhile.
+    run.reached = plan.progress(("frozen", "a", "b"), "b")
+    clusters["a"].text = clusters["b"].text = "2;_;0-99=a>b;100-16383=a"
+    try:
+        move.Move.run_once(run)
+        raise AssertionError("a span sent back was moved again")
+    except plan.Refused as e:
+        assert "went back" in str(e), e
 
 
 def refused(fn, *args):
@@ -49,21 +137,43 @@ def main():
     # A span moving elsewhere is not this move's.
     assert refused(plan.step, ("moving", "a", "c"), "b")
     assert plan.step(("owned", "a"), "b") == "start"
+    # Each step raises how far a move, or calling it off, stands.
+    ranks = [plan.progress(w, "b") for w in
+             (("owned", "a"), ("moving", "a", "b"), ("frozen", "a", "b"), ("owned", "b"))]
+    assert ranks == [0, 1, 2, 3], ranks
+    ranks = [plan.abort_progress(w) for w in
+             (("frozen", "a", "b"), ("moving", "a", "b"), ("owned", "a"))]
+    assert ranks == [0, 1, 2], ranks
     assert plan.abort_step(("owned", "a")) == "done"
     assert plan.abort_step(("frozen", "a", "b")) == "drop"
 
     # The newest map wins; clusters behind it are caught up.
     best, behind = plan.current({"a": "2;_;0-16383=a>b", "b": "1;_;0-16383=a", "c": None})
     assert best.epoch == 2 and behind == ["b", "c"], (best.text(), behind)
+    # The designated cluster, the lowest id, is caught up first.
+    best, behind = plan.current({"a": None, "b": "2;_;0-16383=b", "c": "1;_;0-16383=b"})
+    assert behind == ["a", "c"], behind
     assert refused(plan.current, {"a": "2;_;0-16383=a", "b": "2;_;0-16383=b"})
     assert refused(plan.current, {"a": None})
-    assert plan.write_order({"a": 0, "b": 0, "c": 0, "d": 0}, "a", "c") == ["c", "a", "b", "d"]
+    # The designated cluster first, then the target, the source, the rest.
+    assert plan.write_order({"a": 0, "b": 0, "c": 0, "d": 0}, "a", "c") == ["a", "c", "b", "d"]
+    assert plan.write_order({"a": 0, "b": 0, "c": 0, "d": 0}, "b", "d") == ["a", "d", "b", "c"]
+    assert plan.write_order({"a": 0, "b": 0, "c": 0}, "b", "a") == ["a", "b", "c"]
+    assert plan.designated({"b": 0, "a": 0}) == "a"
 
     assert plan.kind_of("x", {"x": {}}) == "index"
     assert plan.kind_of("x", {"y": {}}) == "other"
     assert plan.kind_of("x", None) == "gone"
     assert plan.origin_ids("a=http://h:1,b=https://g") == {"a", "b"}
     assert plan.origin_ids("") == set()
+    # A record left behind by a stopped run follows the map to its end.
+    assert record.rest_of("moving", "flipped") == ["frozen", "flipped"]
+    assert record.rest_of("calling_off", "flipped") == ["flipped"]
+    assert record.rest_of("retiring", "flipped") == []
+    assert record.rest_of("frozen", "called_off") == ["calling_off", "called_off"]
+    assert record.rest_of("flipped", "called_off") == []
+    racing_runs_leave_one_map_an_epoch()
+    a_lost_step_is_asked_again_unless_the_span_went_back()
     print("selftest: ok")
 
 

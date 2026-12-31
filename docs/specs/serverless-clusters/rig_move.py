@@ -170,6 +170,16 @@ def main():
         rc, _ = tool(*clusters, "--slots", "0-5000", "--to", "b", "--remote", "src")
         if rc != 0:
             raise SystemExit("FAIL: a finished move run again is not done")
+        # AC-39: a's record holds the move flipped, and a move of a slot of
+        # it back to a is refused until a retired its copies.
+        moves = must(a, "GET", "/_serverless/slot_moves/_record")["moves"]
+        if [(m["lo"], m["hi"], m["target"], m["step"]) for m in moves] != [(0, 5000, "b", "flipped")]:
+            raise SystemExit(f"FAIL: a's open moves after the flip: {moves}")
+        moved_id = moves[0]["id"]
+        rc, err = tool(*clusters, "--slots", "0-100", "--to", "a", "--remote", "src",
+                       "--wait-seconds", "10")
+        if rc == 0 or "before moving slots back" not in err:
+            raise SystemExit(f"FAIL: a move back before the retire went on: {rc} {err}")
 
         # tenant-7 is slot 15037: its move lands, stops before its flip, and
         # is called off.
@@ -204,6 +214,10 @@ def main():
         if rc != 0:
             raise SystemExit(f"FAIL: abort with an alias: {err}")
         must(a, "PUT", "/tenant-8_z/_doc/1?refresh=true", {"n": 1})
+        # Both called-off moves ended: only the flipped one is open.
+        moves = must(a, "GET", "/_serverless/slot_moves/_record")["moves"]
+        if [m["id"] for m in moves] != [moved_id]:
+            raise SystemExit(f"FAIL: a's open moves after the aborts: {moves}")
         print("map:", must(a, "GET", "/_cluster/settings?flat_settings=true")
               ["persistent"]["serverless.clusters.slots"])
         # AC-37: a retires its sealed copy of tenant-42's index once the
@@ -225,6 +239,11 @@ def main():
         rc, err = tool(*clusters, "--slots", "0-5000", "--to", "b", "--retire", "--from", "a")
         if rc != 0:
             raise SystemExit(f"FAIL: a retire run again: {err}")
+        if must(a, "GET", "/_serverless/slot_moves/_record")["moves"]:
+            raise SystemExit("FAIL: the retired move is still open")
+        ended = must(a, "GET", f"/_serverless/slot_moves/_record?id={moved_id}")
+        if ended["step"] != "retired" or "flip_epoch" not in ended:
+            raise SystemExit(f"FAIL: the retired move's record: {ended}")
         print("PASS")
     finally:
         for proc in procs:
