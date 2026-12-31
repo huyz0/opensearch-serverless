@@ -17,6 +17,7 @@ pub mod quorum_log;
 pub mod read;
 pub mod search_shard;
 pub mod security_certs;
+pub mod slot_seal;
 pub mod state;
 pub mod tail;
 pub mod tasks;
