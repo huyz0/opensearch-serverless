@@ -86,11 +86,18 @@ impl DescriptorStore {
     ///
     /// The check's refusal, or 503 [`SLOT_SEALED`].
     pub fn check_record_change(&self, record: &IndexRecord<'_>) -> Result<(), MetaError> {
-        self.check_held(&record.name, record.slot_sealed())
+        self.check_held(&record.name, HeldAt::of(record, 0))
     }
 
-    fn check_held(&self, name: &str, sealed: bool) -> Result<(), MetaError> {
-        if sealed {
+    /// [`Self::check_change`] for `name`, and a refusal when the record
+    /// `held` read holds the slot seal: what every update and delete asks
+    /// before its request.
+    ///
+    /// # Errors
+    ///
+    /// The check's refusal, or 503 [`SLOT_SEALED`].
+    pub fn check_held(&self, name: &str, held: HeldAt) -> Result<(), MetaError> {
+        if held.sealed {
             return Err(MetaError::Refused {
                 status: 503,
                 kind: SLOT_SEALED,
@@ -136,7 +143,7 @@ impl DescriptorStore {
         record: &IndexRecord<'_>,
         buf: &mut [u8],
     ) -> Result<Option<u64>, MetaError> {
-        self.check_held(&record.name, held.sealed)?;
+        self.check_held(&record.name, held)?;
         self.update_unchecked(record, held.generation, buf)
     }
 

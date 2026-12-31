@@ -130,7 +130,7 @@ fn a_frozen_name_refuses_updates_alias_swaps_and_deletes_before_any_request() {
         let alias = AliasRecord::new("moving-alias", &["y"]);
         let swap = d.update_alias(&alias, 1, &mut buf);
         assert!(matches!(swap, Err(MetaError::Refused { .. })), "{swap:?}");
-        let gone = d.delete_if_unchanged("moving-logs", at.generation, NOW);
+        let gone = d.delete_if_unchanged("moving-logs", at, NOW);
         assert!(matches!(gone, Err(MetaError::Refused { .. })), "{gone:?}");
         // The seal itself is the move's own change.
         let mut sealing = record.clone();
@@ -200,6 +200,81 @@ fn an_alias_keeps_a_sealed_member_and_changes_nothing() {
         assert!(is_sealed_refusal(&deleted), "{deleted:?}");
         let after = m.resolve_for_mutation("both").unwrap().expect("alias");
         assert_eq!(after.generation, before.generation, "{:?}", b.kind);
+        assert_eq!(after.alias.indices, before.alias.indices);
+    }
+}
+
+#[test]
+fn a_seal_landing_between_a_read_and_its_swap_wins_and_the_retry_is_refused() {
+    for b in all() {
+        let d = b.descriptors(DeleteMode::Tombstone);
+        let mut buf = vec![0u8; 4096];
+        d.create(&IndexRecord::new("logs", "u", 1), NOW, &mut buf)
+            .unwrap();
+        let mut read = vec![0u8; 4096];
+        let (record, stale) = held(&d, "logs", &mut read);
+        let mut changed = record.clone();
+        changed.mapping_version = 2;
+        // The seal lands first: one swap.
+        let mut sealing = record.clone();
+        sealing.settings = SEALED.as_bytes();
+        let (sealed, sent) = counted(b.meter(), || {
+            d.update_slot_seal(&sealing, stale.generation, &mut buf)
+        });
+        assert!(sealed.unwrap().is_some(), "{:?}", b.kind);
+        assert_eq!(
+            sent.iter()
+                .filter(|(op, _)| *op == Put)
+                .map(|(_, n)| n)
+                .sum::<u64>(),
+            1,
+            "{:?}: {sent:?}",
+            b.kind
+        );
+        assert_eq!(d.update(stale, &changed, &mut buf).unwrap(), None);
+        let mut again = vec![0u8; 4096];
+        let (_, fresh) = held(&d, "logs", &mut again);
+        assert!(is_sealed_refusal(&d.update(fresh, &changed, &mut buf)));
+    }
+}
+
+#[test]
+fn settings_past_what_the_parser_takes_still_read_sealed() {
+    let pad = "x".repeat(300 << 10);
+    let sealed = format!(r#"{{"index.pad":"{pad}","index.serverless.slot_sealed" : "true"}}"#);
+    let named = format!(r#"{{"index.pad":"{pad}","index.note":"slot_sealed"}}"#);
+    let off = format!(r#"{{"index.pad":"{pad}","index.serverless.slot_sealed":"false"}}"#);
+    for (settings, want) in [(&sealed, true), (&named, false), (&off, false)] {
+        let mut record = IndexRecord::new("logs", "u", 1);
+        record.settings = settings.as_bytes();
+        assert!(oss_format::ClusterSettings::parse(record.settings).is_err());
+        assert_eq!(record.slot_sealed(), want);
+    }
+}
+
+#[test]
+fn adding_a_sealed_index_to_an_alias_leaves_the_alias_as_it_was() {
+    for b in all() {
+        let d = b.descriptors(DeleteMode::Tombstone);
+        let mut buf = vec![0u8; 4096];
+        for name in ["a", "b"] {
+            d.create(&IndexRecord::new(name, "u", 1), NOW, &mut buf)
+                .unwrap();
+        }
+        let mut m = mutations(&d, &at_now);
+        m.create_alias(&AliasRecord::new("some", &["a"])).unwrap();
+        let mut read = vec![0u8; 4096];
+        let (mut record, at) = held(&d, "b", &mut read);
+        record.settings = SEALED.as_bytes();
+        d.update_slot_seal(&record, at.generation, &mut buf)
+            .unwrap()
+            .expect("sealed");
+        let before = m.resolve_for_mutation("some").unwrap().expect("alias");
+        let with_b = AliasRecord::new("some", &["a", "b"]);
+        let added = m.update_alias(&before.alias, &with_b, before.generation);
+        assert!(is_sealed_refusal(&added), "{added:?}");
+        let after = m.resolve_for_mutation("some").unwrap().expect("alias");
+        assert!(!after.alias.mutation_pending(), "{:?}", b.kind);
         assert_eq!(after.alias.indices, before.alias.indices);
     }
 }

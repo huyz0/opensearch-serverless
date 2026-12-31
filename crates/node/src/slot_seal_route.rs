@@ -159,7 +159,9 @@ impl Seal {
 
 impl Seal {
     /// Sets (`sealed`) or clears the slot seal in `name`'s record while it
-    /// is the incarnation `uuid`; a record already so writes nothing.
+    /// is the incarnation `uuid`; a record already so writes nothing. Read
+    /// in 64 KiB buffers first, in `buffer_bytes` ones only for a record
+    /// that does not fit.
     fn mark(
         &self,
         req: &mut Request<'_>,
@@ -167,55 +169,103 @@ impl Seal {
         uuid: &str,
         sealed: bool,
     ) -> Result<(), RestError> {
-        req.body().reserve(self.buffer_bytes.saturating_mul(2))?;
-        // ALLOC: two descriptor buffers, reserved above.
-        let mut read = vec![0u8; self.buffer_bytes];
-        let mut write = vec![0u8; self.buffer_bytes];
-        let value = sealed.then(|| "true".to_owned());
-        let requested = [(oss_format::SLOT_SEALED_KEY.to_owned(), value)];
+        for bytes in [FIRST_BUFFER_BYTES.min(self.buffer_bytes), self.buffer_bytes] {
+            req.body().reserve(bytes.saturating_mul(2))?;
+            // ALLOC: two descriptor buffers, reserved above.
+            let mut read = vec![0u8; bytes];
+            let mut write = vec![0u8; bytes];
+            match self.mark_in((name, uuid, sealed), &mut read, &mut write) {
+                Err(Failed::Store(e)) if e.is_short_buffer() && bytes < self.buffer_bytes => {}
+                Err(Failed::Store(e)) => return Err(unavailable(&e.to_string())),
+                Err(Failed::Refused(e)) => return Err(e),
+                Ok(()) => return Ok(()),
+            }
+        }
+        Err(unavailable("the record does not fit a descriptor buffer"))
+    }
+
+    fn mark_in(
+        &self,
+        (name, uuid, sealed): (&str, &str, bool),
+        read: &mut [u8],
+        write: &mut [u8],
+    ) -> Result<(), Failed> {
+        // ALLOC: one setting, the key and its value.
+        let requested = [(
+            oss_format::SLOT_SEALED_KEY.to_owned(),
+            sealed.then(|| "true".to_owned()),
+        )];
         for _ in 0..MARK_ATTEMPTS {
             let held = self
                 .descriptors
-                .resolve(name, &mut read)
-                .map_err(|e| unavailable(&e))?;
+                .resolve(name, read)
+                .map_err(Failed::Store)?;
             let Target::Index(record) = held.target else {
-                return Err(refuse(format!("[{name}] was deleted while it was sealed")));
+                return Err(Failed::Refused(refuse(format!(
+                    "[{name}] was deleted while it was sealed"
+                ))));
             };
             if record.uuid != uuid {
-                return Err(refuse(format!("[{name}] was replaced while it was sealed")));
+                return Err(Failed::Refused(refuse(format!(
+                    "[{name}] was replaced while it was sealed"
+                ))));
             }
             if record.slot_sealed() == sealed {
                 return Ok(());
             }
-            let text = crate::settings_route::block::merged(record.settings, &requested)
-                .map_err(refuse)?
-                .unwrap_or_default();
+            // ALLOC: the record's settings once more, bounded by the record.
+            let merged = crate::settings_route::block::merged(record.settings, &requested)
+                .map_err(|why| Failed::Refused(refuse(why)))?;
+            // ALLOC: one copy of the record to change its settings.
             let mut next = record.clone();
-            next.settings = text.as_bytes();
+            if let Some(text) = &merged {
+                next.settings = text.as_bytes();
+            }
+            // Written only when it reads back as asked: settings the key
+            // cannot be set in or cleared from are never swapped in.
+            if merged.is_none() || next.slot_sealed() != sealed {
+                return Err(Failed::Refused(RestError::exception(
+                    500,
+                    Exception::new(
+                        "serverless_slot_move_exception",
+                        // ALLOC: error path; one message.
+                        format!("the seal of [{name}] does not read back from its settings"),
+                    ),
+                )));
+            }
             next.settings_version = next.settings_version.saturating_add(1);
             if self
                 .descriptors
-                .update_slot_seal(&next, held.generation, &mut write)
-                .map_err(|e| unavailable(&e))?
+                .update_slot_seal(&next, held.generation, write)
+                .map_err(Failed::Store)?
                 .is_some()
             {
                 return Ok(());
             }
         }
-        Err(refuse(format!(
+        Err(Failed::Refused(unavailable(&format!(
             "the record of [{name}] kept changing while it was sealed; retry"
-        )))
+        ))))
     }
+}
+
+/// Why a seal's record was not marked.
+enum Failed {
+    Store(oss_meta::MetaError),
+    Refused(RestError),
 }
 
 /// The tries a seal makes at its record while other changes land first.
 const MARK_ATTEMPTS: usize = 4;
 
-fn unavailable(e: &oss_meta::MetaError) -> RestError {
+/// The buffers a record is first read in.
+const FIRST_BUFFER_BYTES: usize = 64 << 10;
+
+fn unavailable(why: &str) -> RestError {
     RestError::exception(
         503,
         // ALLOC: error path; one message.
-        Exception::new("serverless_slot_unavailable_exception", e.to_string()),
+        Exception::new("serverless_slot_unavailable_exception", why.to_owned()),
     )
 }
 

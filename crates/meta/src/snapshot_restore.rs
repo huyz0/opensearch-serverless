@@ -289,11 +289,9 @@ impl SnapshotRestorer {
         record.settings = own;
         if descriptors
             .update(
-                // The restore's own create, marked restoring: never sealed.
-                crate::HeldAt {
-                    generation,
-                    sealed: false,
-                },
+                // The restore's own create: these settings marked restoring,
+                // so sealed exactly when they are.
+                crate::HeldAt::of(&record, generation),
                 &record,
                 record_buf,
             )?

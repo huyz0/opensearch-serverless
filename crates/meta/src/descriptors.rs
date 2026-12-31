@@ -393,8 +393,9 @@ impl DescriptorStore {
         Ok(())
     }
 
-    /// Deletes the index named `name` if its register still holds
-    /// `expected`: `false` when it moved. In [`DeleteMode::Tombstone`] the
+    /// Deletes the index named `name` if its register still holds what
+    /// `held` read: `false` when it moved. Refused first when the held
+    /// record is sealed or the change check refuses the name. In [`DeleteMode::Tombstone`] the
     /// marker is written first, so a crash between the two leaves a marker
     /// the sweep skips rather than a tombstone it never finds.
     ///
@@ -405,10 +406,11 @@ impl DescriptorStore {
     pub fn delete_if_unchanged(
         &self,
         name: &str,
-        expected: u64,
+        held: HeldAt,
         now_millis: i64,
     ) -> Result<bool, MetaError> {
-        self.check_change(name)?;
+        self.check_held(name, held)?;
+        let expected = held.generation;
         let key = self.existing_key(name)?;
         self.about_to_delete(name)?;
         let deleted = self.delete_recorded(&key, name, expected, now_millis);

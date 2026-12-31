@@ -79,7 +79,7 @@ fn a_booted_node_removes_the_old_tombstone_of_a_deleted_index() {
         .expect("created");
     assert!(
         descriptors
-            .delete_if_unchanged("gone", g, at)
+            .delete_if_unchanged("gone", oss_meta::HeldAt::unsealed(g), at)
             .expect("deleted")
     );
     let markers = || {

@@ -50,7 +50,10 @@ fn each_operation_sends_what_the_spec_budgets() {
                 b.kind
             );
 
-            let (deleted, n) = counted(m, || d.delete_if_unchanged("logs", g, NOW).unwrap());
+            let (deleted, n) = counted(m, || {
+                d.delete_if_unchanged("logs", oss_meta::HeldAt::unsealed(g), NOW)
+                    .unwrap()
+            });
             assert!(deleted);
             let expected = match mode {
                 DeleteMode::Conditional => b.budget(&[(Delete, 1)], &[(GetRange, 1), (Delete, 1)]),

@@ -289,8 +289,7 @@ fn missing(name: &str) -> RestError {
 }
 
 fn read_failed(e: MetaError) -> RestError {
-    // ALLOC: error path; one message.
-    refuse(500, "data_stream_lookup_failure", e.to_string())
+    crate::route_util::meta_failed(&e, 500, "data_stream_lookup_failure")
 }
 
 /// The data stream routes.

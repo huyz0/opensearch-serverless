@@ -388,7 +388,8 @@ impl CreateCheck for FrozenCheck {
         })
     }
     fn moves(&self) -> bool {
-        self.live.routing().is_some()
+        // Before the settings register first answers, a map may be set.
+        !self.live.answered.load(Ordering::Acquire) || self.live.routing().is_some()
     }
 }
 

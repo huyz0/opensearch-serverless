@@ -17,7 +17,7 @@ use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 
 mod access;
 pub(crate) mod block;
-pub(crate) use block::drop_follower_mark;
+pub(crate) use block::drop_copy_marks;
 mod follow_guard;
 
 use crate::metadata_block;

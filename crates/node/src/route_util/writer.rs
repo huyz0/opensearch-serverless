@@ -39,6 +39,7 @@ pub(crate) fn meta_failed(e: &oss_meta::MetaError, status: u16, kind: &'static s
             kind,
             reason,
         } => refuse(*status, kind, reason.as_str()),
+        // ALLOC: error path; one message.
         other => refuse(status, kind, other.to_string()),
     }
 }

@@ -62,7 +62,8 @@ fn descriptor_operations_cost_what_the_table_says() {
             .unwrap()
     });
     let deleted = gate(&rounds, "descriptor.delete.requests", None, || {
-        d.delete_if_unchanged("logs", g, NOW).unwrap()
+        d.delete_if_unchanged("logs", oss_meta::HeldAt::unsealed(g), NOW)
+            .unwrap()
     });
     assert!(deleted);
 }

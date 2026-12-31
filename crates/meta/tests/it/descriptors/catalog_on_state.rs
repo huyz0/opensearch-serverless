@@ -100,7 +100,8 @@ fn script(d: &DescriptorStore, sweeper: &DescriptorStore, c: &ClusterConfig) -> 
     let g2 = d.resolve("logs-2", &mut buf).unwrap().generation;
     lines.push(format!(
         "tombstoned {}",
-        d.delete_if_unchanged("logs-2", g2, T0).unwrap()
+        d.delete_if_unchanged("logs-2", oss_meta::HeldAt::unsealed(g2), T0)
+            .unwrap()
     ));
     lines.push(format!(
         "gone {}",

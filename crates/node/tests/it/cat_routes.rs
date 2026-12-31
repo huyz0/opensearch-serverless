@@ -210,7 +210,7 @@ fn a_pattern_skips_a_deleted_name_and_a_name_asked_for_is_refused() {
         .generation;
     assert!(
         marking
-            .delete_if_unchanged("gone", generation, 1_000)
+            .delete_if_unchanged("gone", oss_meta::HeldAt::unsealed(generation), 1_000)
             .expect("deleted")
     );
     // The tombstone is listed under the prefix but is no index: the pattern drops it.

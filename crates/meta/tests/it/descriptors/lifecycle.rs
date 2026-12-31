@@ -124,7 +124,8 @@ fn a_deleted_name_is_absent_and_can_be_created_again() {
             let mut buf = vec![0u8; 4096];
             let g = d.create(&record("logs", "u1"), NOW, &mut buf).unwrap();
             assert!(
-                !d.delete_if_unchanged("logs", g + 1, NOW).unwrap(),
+                !d.delete_if_unchanged("logs", oss_meta::HeldAt::unsealed(g + 1), NOW)
+                    .unwrap(),
                 "{:?} {mode:?} stale",
                 b.kind
             );
@@ -134,7 +135,8 @@ fn a_deleted_name_is_absent_and_can_be_created_again() {
                 b.kind
             );
             assert!(
-                d.delete_if_unchanged("logs", g, NOW).unwrap(),
+                d.delete_if_unchanged("logs", oss_meta::HeldAt::unsealed(g), NOW)
+                    .unwrap(),
                 "{:?} {mode:?}",
                 b.kind
             );
@@ -360,7 +362,9 @@ fn a_delete_time_without_a_bucket_is_refused_before_any_request() {
         let d = b.descriptors(DeleteMode::Tombstone);
         let mut buf = vec![0u8; 4096];
         let g = d.create(&record("logs", "u"), NOW, &mut buf).unwrap();
-        let (out, n) = counted(b.meter(), || d.delete_if_unchanged("logs", g, -1));
+        let (out, n) = counted(b.meter(), || {
+            d.delete_if_unchanged("logs", oss_meta::HeldAt::unsealed(g), -1)
+        });
         assert_eq!(n, [], "{:?}", b.kind);
         assert!(matches!(out, Err(MetaError::Format(_))));
     }
@@ -399,7 +403,8 @@ fn a_name_a_later_rule_refuses_can_still_be_updated_and_deleted() {
             .unwrap()
             .unwrap();
         assert!(
-            d.delete_if_unchanged("a#b", g, NOW).unwrap(),
+            d.delete_if_unchanged("a#b", oss_meta::HeldAt::unsealed(g), NOW)
+                .unwrap(),
             "{:?}",
             b.kind
         );

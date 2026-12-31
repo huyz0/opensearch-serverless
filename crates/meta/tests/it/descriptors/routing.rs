@@ -168,8 +168,14 @@ fn every_applied_change_is_told_and_no_other() {
     let ga = d.create_alias(&al, NOW, &mut buf).unwrap();
     let ga = d.update_alias(&al, ga, &mut buf).unwrap().unwrap();
     assert_eq!(d.update_alias(&al, ga + 1, &mut buf).unwrap(), None);
-    assert!(!d.delete_if_unchanged("al", ga + 1, NOW).unwrap());
-    assert!(d.delete_if_unchanged("al", ga, NOW).unwrap());
+    assert!(
+        !d.delete_if_unchanged("al", oss_meta::HeldAt::unsealed(ga + 1), NOW)
+            .unwrap()
+    );
+    assert!(
+        d.delete_if_unchanged("al", oss_meta::HeldAt::unsealed(ga), NOW)
+            .unwrap()
+    );
     // A create over the alias's tombstone is a change too.
     d.create(&IndexRecord::new("al", "u", 1), NOW, &mut buf)
         .unwrap();
@@ -445,8 +451,14 @@ fn a_conditional_delete_is_told_only_when_it_applies() {
     let g = d
         .create(&IndexRecord::new("a", "u", 1), NOW, &mut buf)
         .unwrap();
-    assert!(!d.delete_if_unchanged("a", g + 1, NOW).unwrap());
-    assert!(d.delete_if_unchanged("a", g, NOW).unwrap());
+    assert!(
+        !d.delete_if_unchanged("a", oss_meta::HeldAt::unsealed(g + 1), NOW)
+            .unwrap()
+    );
+    assert!(
+        d.delete_if_unchanged("a", oss_meta::HeldAt::unsealed(g), NOW)
+            .unwrap()
+    );
     assert_eq!(*told.lock().unwrap(), ["a", "a"]);
 }
 
