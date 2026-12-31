@@ -345,9 +345,10 @@ pub(crate) fn settings_routes(
     router: oss_rest::Router,
     config: &crate::assemble::Config,
     store: &Arc<dyn BlobStore>,
-    (role, indices, budget): (
+    (role, indices, deletes, budget): (
         &Arc<crate::writer::WriterRole>,
         &Arc<IndexService>,
+        &Arc<DeleteService>,
         &oss_mem::MemoryBudget,
     ),
 ) -> Result<
@@ -378,8 +379,12 @@ pub(crate) fn settings_routes(
     );
     let router = crate::settings_route::routes(router, &service)
         .map_err(crate::assemble::AssembleError::Route)?;
-    let router =
-        replication_route::mount(router, config, store, (indices, &service, budget, role))?;
+    let router = replication_route::mount(
+        router,
+        config,
+        store,
+        (indices, &service, deletes, budget, role),
+    )?;
     Ok((router, service))
 }
 

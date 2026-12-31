@@ -400,7 +400,7 @@ pub(super) fn carried(settings: &[u8]) -> Result<Vec<(String, Option<String>)>, 
 }
 
 /// The index the query names, a valid index name.
-fn named(req: &Request<'_>) -> Result<String, RestError> {
+pub(super) fn named(req: &Request<'_>) -> Result<String, RestError> {
     let index = req
         .param("index")
         .ok_or_else(|| RestError::illegal_argument("[index] names the index that moves"))?
@@ -412,7 +412,7 @@ fn named(req: &Request<'_>) -> Result<String, RestError> {
 }
 
 /// The refusal of a move's follow of `index`, whose slot does not move here.
-fn not_arriving(index: &str) -> RestError {
+pub(super) fn not_arriving(index: &str) -> RestError {
     refuse(
         409,
         "illegal_state_exception",

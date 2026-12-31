@@ -1937,3 +1937,4 @@ src/stock/stock_shards/primary_bulk_tests.rs	new		tests of bulks building segmen
 src/replication_route/moving.rs	new		the target's follow and land of an index whose slot moves to this serverless cluster; no Java counterpart
 src/stock/stock_shards/merging.rs	new		the merge settings and gate of the stock copies held here: the hybrid writer's tiered merge after a refresh, one gate a member; Java merges each shard on its own threads under the index's TieredMergePolicy
 src/stock/stock_shards/search_refresh_tests.rs	new		tests of how a stock copy's search reads its refresh interval, split from search_tests.rs
+src/replication_route/moving_ends.rs	new		the target's read of a move's follow and its drop of a move called off; no Java counterpart

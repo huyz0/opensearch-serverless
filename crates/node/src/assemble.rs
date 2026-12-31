@@ -341,7 +341,7 @@ pub fn assemble(
             config.reclaim_gate.clone(),
         )
         .with_restores(restores);
-        let with = (&role, &indices, budget);
+        let with = (&role, &indices, &deletes, budget);
         let (router, settings) = settings_routes(router, config, &store, with)?;
         let local = (&indices, &settings, &deletes, budget);
         let router = crate::plugin_proxy::divert::assembled(router, &store, config, local)?;
