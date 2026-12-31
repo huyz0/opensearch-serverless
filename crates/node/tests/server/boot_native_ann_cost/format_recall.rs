@@ -57,7 +57,7 @@ fn boot(endpoint: &str, tier: &str) -> Node {
                 "OSS_S3_REGION" => "us-east-1",
                 "OSS_S3_ACCESS_KEY" => "access",
                 "OSS_S3_SECRET_KEY" => "secret",
-                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => crate::spare_addr(),
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
                 "OSS_PAGE_CACHE_DIR" => tier,
                 "OSS_PAGE_CACHE_BYTES" => "268435456",
                 "OSS_DISK_HNSW_SPILL_BYTES" => "268435456",
