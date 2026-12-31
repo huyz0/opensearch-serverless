@@ -51,7 +51,9 @@ pub struct FailedCopy {
     pub copy: ShardCopy,
     /// Why, in words.
     pub message: String,
-    /// The failure the request carried.
+    /// The failure the request carried. Allocation keeps it as the bytes
+    /// from the presence flag on: the flag, then `raw` (or the exception
+    /// written again when `raw` is empty, as for one made here).
     pub failure: Option<WireException>,
     /// Whether its id leaves the in-sync set.
     pub mark_as_stale: bool,
@@ -70,6 +72,11 @@ struct Matched {
 /// `getByAllocationId`: the copy with allocation id `id` among the
 /// shard's copies on a node and the targets of those relocating. The
 /// index is found by name alone, as the Java's lookup does.
+///
+/// A started primary whose index uuid has no metadata starts with no term
+/// check, where the Java's assertion (or a null dereference) fails the
+/// batch; allocation ids are random, so no live request names such a
+/// copy.
 fn by_allocation_id(state: &ClusterState, shard: &ShardId, id: &str) -> Option<Matched> {
     let table = state.routing_table.indices.get(&shard.index.name)?;
     let copies = table.shards.get(&shard.id)?;

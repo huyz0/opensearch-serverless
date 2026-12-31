@@ -175,15 +175,20 @@ fn answered(effects: &[LeaderEffect<u32>]) -> Vec<(u32, Result<(), TaskFailure>)
 #[test]
 fn started_copies_start_once_in_a_batch_then_a_reroute_follows_publication() {
     let (mut l, calls) = leader_with(true, &[], 16);
+    l.shard_started(started(1, "q", 2), 0);
+    // These queue behind the first batch's publication, as one batch.
     l.shard_started(started(0, "r", 0), 0);
-    // These queue behind the first batch's publication.
     l.shard_started(started(0, "r", 0), 0);
-    l.shard_started(started(0, "m2", 0), 0);
+    // A replica's request carries the index's term, unchecked.
+    l.shard_started(started(0, "m2", 1), 0);
     l.shard_started(started(0, "gone", 0), 0);
     l.shard_started(started(0, "p", 2), 0);
     let pending = l.pending_tasks(0);
     assert_eq!(
-        pending.first().map(|t| t.source.as_str()),
+        pending
+            .iter()
+            .find(|t| !t.executing)
+            .map(|t| t.source.as_str()),
         Some(
             "shard-started StartedShardEntry{shardId [[i][0]], allocationId [r], \
              primary term [0], message [after recovery]}"
@@ -193,7 +198,7 @@ fn started_copies_start_once_in_a_batch_then_a_reroute_follows_publication() {
     assert_eq!(
         taken(&calls),
         [
-            "started i/i-uuid/0/r",
+            "started i/i-uuid/1/q",
             "started i/i-uuid/0/r,i/i-uuid/0/m2",
             "reroute reroute after starting shards at 0",
         ]
@@ -228,7 +233,7 @@ fn a_started_primary_of_an_earlier_term_is_stale() {
 }
 
 #[test]
-fn a_started_copy_of_another_index_uuid_is_found_by_name_and_checked_by_it() {
+fn a_started_copy_of_another_index_uuid_is_found_by_name_with_no_term_check() {
     let (mut l, calls) = leader_with(false, &[], 16);
     let mut entry = started(1, "q", 1);
     entry.shard.index.uuid = "other".into();
@@ -306,22 +311,34 @@ fn failing_shards_with_none_left_unassigned_asks_no_reroute() {
 
 #[test]
 fn a_failed_round_fails_the_tasks_that_named_a_copy() {
-    let (mut l, calls) = leader_with(true, &[], 16);
-    let (mut broken, broken_calls) = leader_with(true, &["failed", "started"], 16);
-    for leader in [&mut l, &mut broken] {
-        leader.shard_failed(failed("r", 0), 1, 0);
-        leader.shard_failed(failed("never", 2), 2, 0);
-    }
-    let _ = settle(&mut l, 0, &[]);
-    drop(taken(&calls));
-    let seen = settle(&mut broken, 0, &[]);
-    let error = refused("failed failed");
-    assert_eq!(answered(&seen), [(1, Err(error.clone())), (2, Ok(()))]);
-    assert!(applied(&seen).is_empty());
-    assert_eq!(taken(&broken_calls), ["failed i/i-uuid/0/r@d1! boom"]);
-    broken.shard_started(started(0, "r", 0), 0);
-    broken.shard_started(started(0, "never", 0), 0);
-    let seen = settle(&mut broken, 0, &[]);
+    let (mut l, calls) = leader_with(true, &["failed", "started"], 16);
+    // A reroute in flight, so each kind's requests run as one batch.
+    l.reroute("hold", Priority::Normal, 0);
+    l.shard_failed(failed("r", 0), 1, 0);
+    l.shard_failed(failed("never", 2), 2, 0);
+    l.shard_failed(failed("r", 1), 3, 0);
+    let seen = settle(&mut l, 0, &[]);
+    let no_longer = TaskFailure::Exception {
+        exception: "NoLongerPrimaryShardException",
+        message: "primary term [1] did not match current primary term [2]".into(),
+    };
+    assert_eq!(
+        answered(&seen),
+        [
+            (1, Err(refused("failed failed"))),
+            (2, Ok(())),
+            (3, Err(no_longer))
+        ]
+    );
+    assert_eq!(applied(&seen), [(7, 9)], "only the reroute published");
+    assert_eq!(
+        taken(&calls),
+        ["reroute hold at 0", "failed i/i-uuid/0/r@d1! boom"]
+    );
+    l.reroute("again", Priority::Normal, 0);
+    l.shard_started(started(0, "r", 0), 0);
+    l.shard_started(started(0, "never", 0), 0);
+    let seen = settle(&mut l, 0, &[]);
     let failures = failed_tasks(&seen);
     assert_eq!(failures.len(), 1, "{failures:?}");
     assert!(
@@ -330,6 +347,26 @@ fn a_failed_round_fails_the_tasks_that_named_a_copy() {
             .starts_with("shard-started StartedShardEntry{shardId [[i][0]], allocationId [r]")
     );
     assert_eq!(failures[0].1, refused("started failed"));
+}
+
+#[test]
+fn a_leader_that_handed_the_role_on_asks_no_follow_up_reroute() {
+    let (mut l, calls) = routed(
+        Setup {
+            nodes: vec![peer("d0", false), peer("d1", false), peer("j1", true)],
+            edit: |s| indexed(s, true),
+            ..Setup::default()
+        },
+        &[],
+    );
+    l.shard_started(started(0, "r", 0), 0);
+    let seen = settle(&mut l, 0, &[]);
+    assert!(
+        seen.iter()
+            .any(|e| matches!(e, LeaderEffect::Abdicated { .. }))
+    );
+    assert_eq!(taken(&calls), ["started i/i-uuid/0/r"]);
+    assert!(l.pending_tasks(0).is_empty());
 }
 
 #[test]
@@ -374,7 +411,7 @@ fn not_leading_a_failed_shard_is_refused_and_a_started_one_dropped() {
 fn the_follow_up_reroute_runs_at_the_set_priority() {
     let (mut l, _calls) = leader_with(true, &[], 16);
     l.set_settings(LeaderSettings {
-        shard_state_reroute_priority: Priority::Languid,
+        shard_state_reroute_priority: Priority::High,
         ..LeaderSettings::default()
     });
     l.shard_started(started(0, "r", 0), 0);
@@ -394,7 +431,7 @@ fn the_follow_up_reroute_runs_at_the_set_priority() {
         pending,
         [(
             "cluster_reroute(reroute after starting shards)".to_owned(),
-            Priority::Languid
+            Priority::High
         )]
     );
 }

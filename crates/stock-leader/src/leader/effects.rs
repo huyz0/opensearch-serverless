@@ -115,8 +115,9 @@ pub enum Effect<C> {
         /// How long to wait for the answer.
         timeout_ms: u64,
     },
-    /// Answer a shard-failed request: empty, or its failure
-    /// (`NoLongerPrimaryShardException` names the request's shard).
+    /// Answer a shard-failed request: empty, or its failure. The Java's
+    /// `NoLongerPrimaryShardException` names the request's shard, which
+    /// the host keeps with the call to write it.
     ShardFailedAnswer {
         /// The request's call.
         call: C,
@@ -220,7 +221,8 @@ pub struct LeaderSettings {
     pub lag_timeout_ms: u64,
     /// `cluster.routing.allocation.shard_state.reroute.priority`: the
     /// priority of the reroute a shard-started or shard-failed batch asks
-    /// for once published (`NORMAL`).
+    /// for once published (`NORMAL`; the host refuses any but `NORMAL`,
+    /// `HIGH` and `URGENT`, as the Java's parser does).
     pub shard_state_reroute_priority: Priority,
 }
 
