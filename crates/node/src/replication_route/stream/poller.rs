@@ -38,6 +38,16 @@ pub(crate) const ANSWER_CAP_BYTES: usize = 1 << 20;
 /// more often than this.
 const MIN_REREAD_MILLIS: u64 = 1_000;
 
+/// Whether an ask waits for a read another ask is making.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Wait {
+    /// Never: a transport worker answering another node's ask.
+    Never,
+    /// Waits, then answers from that read: the poller's own ask, on its
+    /// stream worker, which would otherwise read the bucket a second time.
+    ForRead,
+}
+
 /// A leader bucket: the remote's alias and the bucket's id.
 type Key = (String, String);
 
@@ -119,15 +129,23 @@ impl Polled {
 }
 
 impl ReplicationService {
-    /// Answers `ask` from the bucket's last read; see [`Self::poll_answer`].
+    /// Answers another node's `ask` from the bucket's last read; see
+    /// [`Self::poll_answer`]. A transport worker never waits on another
+    /// ask's read: while one reads, the asker is told to read itself.
     pub(crate) fn leader_poll(&self, ask: &LeaderPollRequest) -> LeaderPollResponse {
-        self.poll_answer(ask).0
+        self.poll_answer(ask, Wait::Never).0
     }
 
     /// Answers `ask` from the bucket's last read, reading it first when
     /// that read is older than the poll interval, was resolved from other
     /// settings, or is older than one the asker saw; and whether it read.
-    pub(super) fn poll_answer(&self, ask: &LeaderPollRequest) -> (LeaderPollResponse, bool) {
+    /// With [`Wait::ForRead`] an ask that finds another reading waits for
+    /// that read and is answered from it, rather than reading again.
+    pub(super) fn poll_answer(
+        &self,
+        ask: &LeaderPollRequest,
+        wait: Wait,
+    ) -> (LeaderPollResponse, bool) {
         let tuning = self.tuning();
         if let Err(why) = refusal(ask, self.enabled && tuning.leader_poller) {
             return (read_yourself(why), false);
@@ -148,13 +166,8 @@ impl ReplicationService {
         let Some(cached) = self.stream.polled.slot(key, now, idle) else {
             return (read_yourself("the poller holds its most buckets"), false);
         };
-        // A transport worker never waits on another's read.
-        let mut cached = match cached.try_lock() {
-            Ok(cached) => cached,
-            Err(TryLockError::Poisoned(p)) => p.into_inner(),
-            Err(TryLockError::WouldBlock) => {
-                return (read_yourself(BUSY), false);
-            }
+        let Some(mut cached) = take(&cached, wait) else {
+            return (read_yourself(BUSY), false);
         };
         let read = must_read(&cached, &current, now, (tuning.poll, ask.min_generation));
         if read {
@@ -215,6 +228,19 @@ impl ReplicationService {
             _kept: kept,
             over_cap: AtomicBool::new(false),
         }))
+    }
+}
+
+/// `cached`, locked; `None` while another ask reads it and `wait` is
+/// [`Wait::Never`].
+fn take(cached: &Mutex<Cached>, wait: Wait) -> Option<MutexGuard<'_, Cached>> {
+    match cached.try_lock() {
+        Ok(cached) => Some(cached),
+        Err(TryLockError::Poisoned(p)) => Some(p.into_inner()),
+        Err(TryLockError::WouldBlock) => match wait {
+            Wait::ForRead => Some(cached.lock().unwrap_or_else(PoisonError::into_inner)),
+            Wait::Never => None,
+        },
     }
 }
 

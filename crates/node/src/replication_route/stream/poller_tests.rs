@@ -8,8 +8,8 @@ use oss_transport::actions::leader_poll::LeaderPollRequest;
 use oss_transport::stream::TaskId;
 
 use super::{
-    Cached, Kept, MAX_ASKED, MAX_BUCKETS, MIN_REREAD_MILLIS, Polled, answer, from_read, must_read,
-    refusal,
+    Cached, Kept, MAX_ASKED, MAX_BUCKETS, MIN_REREAD_MILLIS, Polled, Wait, answer, from_read,
+    must_read, refusal, take,
 };
 use crate::doc_route::scratch::Detached;
 
@@ -265,4 +265,32 @@ fn the_poller_keeps_at_most_its_most_buckets() {
             .slot(("lead".to_owned(), "over".to_owned()), 20, 10)
             .is_some()
     );
+}
+
+#[test]
+fn only_the_pollers_own_ask_waits_for_a_read_in_flight() {
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    let cached = Arc::new(Mutex::new(Cached::default()));
+    // Free: either ask takes it at once.
+    assert!(take(&cached, Wait::Never).is_some());
+    assert!(take(&cached, Wait::ForRead).is_some());
+
+    // Another ask is reading: a transport worker is turned away at once.
+    let reading = cached.lock().unwrap();
+    assert!(take(&cached, Wait::Never).is_none());
+
+    // The poller's own ask waits for that read and then sees what it found.
+    let waiting = Arc::clone(&cached);
+    let own = std::thread::spawn(move || take(&waiting, Wait::ForRead).map(|c| c.read.is_some()));
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(
+        !own.is_finished(),
+        "the own ask waits while the read is in flight"
+    );
+    let mut reading = reading;
+    reading.read = Some((7, Arc::new(Snapshot::default())));
+    drop(reading);
+    assert_eq!(own.join().unwrap(), Some(true));
 }
