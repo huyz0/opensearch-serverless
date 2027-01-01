@@ -37,6 +37,7 @@ use oss_stock_manager::{
     CoordinationError, CoordinationState, DefaultElectionStrategy, DiskPersistedState,
     PersistedState,
 };
+use oss_stock_wire::cluster_tasks::actions::PENDING;
 use oss_transport::exception::RemoteException;
 use oss_transport::node::DiscoveryNode;
 
@@ -302,6 +303,15 @@ impl Stand {
     ) -> bool {
         if action == oss_stock_wire::mapping::actions::AUTO_PUT {
             self.auto_put(follower, now, request, body);
+            return true;
+        }
+        if action == PENDING {
+            let leading = self.leads() && follower.halted().is_none();
+            let lead = self.lead.as_ref().filter(|_| leading);
+            let answer = super::serve_pending::answer(request, body, || {
+                lead.map(|lead| lead.leader.pending_tasks(now))
+            });
+            self.out.push_back(answer);
             return true;
         }
         if self.lead.is_some() {
