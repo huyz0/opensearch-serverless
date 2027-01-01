@@ -29,12 +29,14 @@ use oss_transport::server::{Handler, Handlers, Request, ServerConfig, Unknown};
 use oss_transport::stream::Output;
 
 use oss_stock_wire::cluster_health::actions::HEALTH;
+use oss_stock_wire::cluster_state::ACTION as STATE;
 use oss_stock_wire::index_settings::actions::GET as GET_SETTINGS;
 
 use super::super::committed::Committed;
 use super::health_waits::{Waits, Wake};
 use super::serve_health::{HealthCheck, Load};
 use super::serve_settings::GetSettings;
+use super::serve_state::StateRead;
 use super::serve_term::{Newest, TERM, TermCheck};
 
 /// `NodeClosedException`'s registry id.
@@ -176,6 +178,13 @@ pub(crate) fn handing_on(
         };
         // ALLOC: one handler entry per node.
         handlers.insert(GET_SETTINGS.to_owned(), Arc::new(settings));
+        let state = StateRead {
+            mode: Arc::clone(&mode),
+            committed: Arc::clone(committed),
+            customs: oss_stock_cluster_state::customs::registry(),
+        };
+        // ALLOC: one handler entry per node.
+        handlers.insert(STATE.to_owned(), Arc::new(state));
     }
     mode
 }

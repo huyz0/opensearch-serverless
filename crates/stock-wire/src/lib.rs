@@ -12,6 +12,7 @@ pub mod aggs;
 pub mod bulk;
 pub mod cluster_health;
 pub mod cluster_shard;
+pub mod cluster_state;
 pub mod cluster_tasks;
 pub mod common;
 pub mod document;

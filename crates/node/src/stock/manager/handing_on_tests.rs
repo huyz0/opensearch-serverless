@@ -35,7 +35,8 @@ fn only_an_eligible_member_answers_unknown_actions_itself() {
     assert!(handlers.contains_key(TERM));
     assert!(handlers.contains_key(HEALTH));
     assert!(handlers.contains_key(oss_stock_wire::index_settings::actions::GET));
-    assert_eq!(handlers.len(), 3);
+    assert!(handlers.contains_key(oss_stock_wire::cluster_state::ACTION));
+    assert_eq!(handlers.len(), 4);
     assert_eq!(mode.get(), Unserved::NotFound, "not until it leads");
     for each in [Unserved::HandingOn, Unserved::Leading, Unserved::NotFound] {
         mode.set(each);
