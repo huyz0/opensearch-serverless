@@ -317,7 +317,12 @@ fn a_move_called_off_drops_the_targets_copy_and_lifts_the_seal() {
 
 /// Waits until the target's follow ended its first copy, by its record.
 pub(crate) fn synced(root: &std::path::Path) {
-    let record = root.join("replications").join("tenant-42_x");
+    synced_named(root, "tenant-42_x");
+}
+
+/// Waits until the follow into `name` syncs.
+pub(crate) fn synced_named(root: &std::path::Path, name: &str) {
+    let record = root.join("replications").join(name);
     let started = std::time::Instant::now();
     loop {
         // A register file is its 8-byte generation, then the value.

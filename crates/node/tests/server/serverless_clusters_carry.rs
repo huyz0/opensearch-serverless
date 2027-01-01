@@ -7,7 +7,7 @@
 use oss_testkit::TempDir;
 
 use crate::replication_follow::{boot, call, json};
-use crate::serverless_clusters_arrive::synced;
+use crate::serverless_clusters_arrive::{synced, synced_named};
 
 fn maps(nodes: [&oss_node::boot::Node; 2], origins: &str, slots: &str) {
     for (node, this) in nodes.into_iter().zip(["a", "b"]) {
@@ -55,6 +55,26 @@ fn a_target_carries_an_alias_of_the_span_and_serves_it_after_the_flip() {
         "/tenant-42_all/_doc/d1?refresh=true",
         Some(r#"{"n":1}"#),
     );
+    // A data stream of the span, with a template on both clusters.
+    let template = r#"{"index_patterns":["tenant-42_logs*"],"data_stream":{},"priority":5}"#;
+    for node in [&a, &b] {
+        ok(node, "PUT", "/_index_template/logs", Some(template));
+    }
+    ok(&a, "PUT", "/_data_stream/tenant-42_logs", None);
+    let stream = json_of(&ok(&a, "GET", "/_data_stream/tenant-42_logs", None));
+    let backing = stream["data_streams"][0]["indices"][0]["index_name"]
+        .as_str()
+        .unwrap_or_else(|| panic!("a backing index: {stream}"))
+        .to_owned();
+    let generation = stream["data_streams"][0]["generation"].clone();
+    // Document writes to a stream are not served yet: the backing index
+    // takes them.
+    ok(
+        &a,
+        "PUT",
+        &format!("/{backing}/_doc/e1?refresh=true"),
+        Some(r#"{"@timestamp":"2027-01-01T00:00:00Z","n":1}"#),
+    );
 
     let carry = |name: &str| {
         let path = format!("/_serverless/slot_moves/_carry?name={name}&remote=src");
@@ -68,6 +88,9 @@ fn a_target_carries_an_alias_of_the_span_and_serves_it_after_the_flip() {
         None,
     );
     synced(dir_b.path());
+    let follow = format!("/_serverless/slot_moves/_follow?index={backing}&remote=src");
+    ok(&b, "POST", &follow, None);
+    synced_named(dir_b.path(), &backing);
     // Moving, not frozen: nothing is carried.
     let r = carry("tenant-42_all");
     assert_eq!(r.status, 409, "{}", r.text());
@@ -85,6 +108,23 @@ fn a_target_carries_an_alias_of_the_span_and_serves_it_after_the_flip() {
         "/_serverless/slot_moves/_land?index=tenant-42_x",
         None,
     );
+    // The stream names a backing index still followed: refused until landed.
+    let r = carry("tenant-42_logs");
+    assert_eq!(r.status, 409, "{}", r.text());
+    ok(
+        &a,
+        "POST",
+        &format!("/_serverless/slot_moves/_seal?index={backing}"),
+        None,
+    );
+    ok(
+        &b,
+        "POST",
+        &format!("/_serverless/slot_moves/_land?index={backing}"),
+        None,
+    );
+    let r = carry("tenant-42_logs");
+    assert_eq!(json(&r)["carried"], true, "{}", r.text());
     let r = carry("tenant-42_all");
     assert_eq!(r.status, 200, "{}", r.text());
     assert_eq!(json(&r)["carried"], true, "{}", r.text());
@@ -134,4 +174,22 @@ fn a_target_carries_an_alias_of_the_span_and_serves_it_after_the_flip() {
         "{}",
         r.text()
     );
+    // The member's hint names the alias here.
+    let r = call(&b, "GET", "/tenant-42_x/_alias", None);
+    assert!(
+        json(&r)["tenant-42_x"]["aliases"]
+            .get("tenant-42_all")
+            .is_some(),
+        "{}",
+        r.text()
+    );
+    // The stream keeps its generation, its backing index its documents.
+    let here = json_of(&ok(&b, "GET", "/_data_stream/tenant-42_logs", None));
+    assert_eq!(here["data_streams"][0]["generation"], generation, "{here}");
+    let r = call(&b, "GET", &format!("/{backing}/_count"), None);
+    assert_eq!(json(&r)["count"], 1, "{}", r.text());
+}
+
+fn json_of(text: &str) -> serde_json::Value {
+    serde_json::from_str(text).expect("json")
 }

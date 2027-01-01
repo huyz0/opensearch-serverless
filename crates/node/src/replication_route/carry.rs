@@ -7,17 +7,20 @@
 //!   stream `<name>` from the source's store and creates it here as the
 //!   source published it (its members, write member, a stream's generation
 //!   and timestamp field), the place check asked in its arriving form. A
-//!   member the source no longer holds as an index is left out; one it
-//!   holds that is no index here is refused, as is a name here already
-//!   holding another record. Asked again with the same record, answered.
-//! - `&drop=true` (no `remote`), while the slot moves here: deletes the carried record,
-//!   so a move called off leaves no alias naming a dropped copy.
+//!   member of a plain alias the source no longer holds as an index is
+//!   left out (not its write member); every other member must be an index
+//!   here whose move's follow landed. A name here holding another record
+//!   is refused. Asked again with the same record, answered.
+//! - `&drop=true` (no `remote`), while the slot moves here: deletes the
+//!   carried record, so a move called off leaves no alias naming a dropped
+//!   copy; answered only once the name holds none.
 //!
-//! Cost of a carry: one GET of the source's register, one GET here; a
-//! create: the reservation's create, one GET and swap each member's hint,
-//! the publishing swap; one source GET more for each member not here. A
-//! drop: one GET, the conditional delete, one GET and swap each member's
-//! hint.
+//! Cost of a carry: one GET of the source's register, one GET here and,
+//! per member, one GET of its record here and one of its follow's record
+//! (one source GET more for a member not here); a create: the
+//! reservation's create, one GET and swap each member's hint, the
+//! publishing swap. A drop: one GET, the conditional delete, one GET and
+//! swap each member's hint.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -34,11 +37,14 @@ use crate::index_assemble::ALIAS_LEASE_TTL_MILLIS;
 /// The query parameters the route takes.
 pub(super) const PARAMS: &[&str] = &["name", "remote", "drop"];
 
-/// The most a record read here takes, a data stream with many members.
-const RECORD_BYTES: usize = 256 << 10;
-/// What a carry holds: three alias buffers, two reads here, and the
-/// source's read of at most 1 MiB.
-const CARRY_BYTES: usize = RECORD_BYTES * 5 + (1 << 20);
+/// The most a record read here takes, as the source's read: a data stream
+/// with many members, an index with a large mapping.
+const RECORD_BYTES: usize = 1 << 20;
+/// What a carry holds at once: three alias buffers, a read here, the
+/// source's read, and about three copies of the record.
+const CARRY_BYTES: usize = RECORD_BYTES * 8;
+/// The tries of a drop whose record changed under it.
+const DROP_TRIES: usize = 4;
 
 fn carry_refused(reason: String) -> RestError {
     refuse(409, "serverless_slot_move_exception", reason)
@@ -55,6 +61,8 @@ fn meta_refused(e: MetaError) -> RestError {
         MetaError::AlreadyExists => carry_refused("the name was taken here first".to_owned()),
         // ALLOC: error path; one message.
         MetaError::MissingMember(m) => carry_refused(format!("[{m}] is no index here")),
+        // ALLOC: error path; one message.
+        MetaError::Format(e) => carry_refused(format!("a record does not fit a carry: {e}")),
         other => unavailable(other),
     }
 }
@@ -115,18 +123,19 @@ impl ReplicationService {
             ));
         };
         let record = match NameRecord::parse(&value).map_err(|e| unavailable(e.to_string()))? {
-            NameRecord::Alias(record) => record,
+            NameRecord::Alias(record) => record.into_owned(),
             NameRecord::Index(_) | NameRecord::Tombstone(_) => {
                 return Err(carry_refused(format!(
                     "[{name}] at the source is not an alias or data stream"
                 )));
             }
         };
+        std::mem::drop(value);
         // Never published: no reader saw it, so nothing is carried.
         if record.creation_pending() {
             return resp.send(200, JSON, br#"{"carried":false}"#);
         }
-        let Some(carried) = self.members_here(&source, record.published().into_owned())? else {
+        let Some(carried) = self.members_here(&source, record.published())? else {
             return resp.send(200, JSON, br#"{"carried":false}"#);
         };
         if self.already_carried(&carried)? {
@@ -144,58 +153,76 @@ impl ReplicationService {
         RemoteStore::new(store, &base).map_err(|e| unavailable(format!("{e:?}")))
     }
 
-    /// `record` with only the members that stand: each an index here, or
-    /// left out when the source no longer holds it as an index (an alias
-    /// keeps naming its last index once deleted); `None` with none left.
+    /// `record` with only the members that stand: each an index here whose
+    /// move's follow landed, or, in a plain alias, left out when the source
+    /// no longer holds it as an index (an alias keeps naming its last index
+    /// once deleted); `None` with none left. A data stream loses no
+    /// backing index, and a plain alias not its write member.
     fn members_here(
         &self,
         source: &RemoteStore,
         mut record: AliasRecord<'static>,
     ) -> Result<Option<AliasRecord<'static>>, RestError> {
-        // ALLOC: one record's bytes, reserved with the request.
+        // ALLOC: one record's bytes, within CARRY_BYTES.
         let mut buf = vec![0u8; RECORD_BYTES];
+        // ALLOC: one entry a member, bounded by the record.
         let mut kept = Vec::with_capacity(record.indices.len());
+        let name = record.name.clone();
         for member in std::mem::take(&mut record.indices) {
             let here = self
                 .descriptors
                 .resolve_raw(&member, &mut buf)
                 .map_err(unavailable)?;
             if matches!(here.target, Target::Index(_)) {
+                self.landed(&member, &name)?;
                 kept.push(member);
                 continue;
             }
-            let there = source
+            let held = match source
                 .name_value(&member)
-                .map_err(|e| unavailable(format!("{e:?}")))?;
-            let held = match there {
+                .map_err(|e| unavailable(format!("{e:?}")))?
+            {
                 Some(value) => matches!(NameRecord::parse(&value), Ok(NameRecord::Index(_))),
                 None => false,
             };
             if held {
                 return Err(carry_refused(format!(
-                    "[{member}] of [{}] is not here yet; land it first",
-                    record.name
+                    "[{member}] of [{name}] is not here yet; land it first"
+                )));
+            }
+            if record.data_stream || record.write_member.as_ref() == Some(&member) {
+                return Err(carry_refused(format!(
+                    "[{name}] names [{member}], which is gone at the source; a data stream or write member is carried only whole"
                 )));
             }
         }
         if kept.is_empty() {
             return Ok(None);
         }
-        if record
-            .write_member
-            .as_ref()
-            .is_some_and(|w| !kept.contains(w))
-        {
-            record.write_member = None;
-        }
         record.indices = kept;
         Ok(Some(record))
     }
 
+    /// Refuses 409 while `member`, an index here, is a move's follower not
+    /// yet landed: an alias names only what the move took.
+    fn landed(&self, member: &str, name: &str) -> Result<(), RestError> {
+        let follow = crate::writer::migrate::follow::read(&*self.store, &self.base, member)
+            .map_err(unavailable)?;
+        match follow {
+            Some((record, _)) if record.state != crate::writer::migrate::follow::State::Stopped => {
+                Err(carry_refused(format!(
+                    "[{member}] of [{name}] is still followed here; land it first"
+                )))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Whether `carried` stands here already, published as it is; refused
-    /// when the name holds anything else.
+    /// when the name holds anything else. A carry half made here is left to
+    /// the create to recover once its reservation lapsed (503 until then).
     fn already_carried(&self, carried: &AliasRecord<'_>) -> Result<bool, RestError> {
-        // ALLOC: one record's bytes, reserved with the request.
+        // ALLOC: one record's bytes, within CARRY_BYTES.
         let mut buf = vec![0u8; RECORD_BYTES];
         let name = &carried.name;
         match self
@@ -205,12 +232,20 @@ impl ReplicationService {
             .target
         {
             Target::Absent => Ok(false),
-            Target::Alias(here) if !here.mutation_pending() && here == *carried => Ok(true),
-            Target::Alias(here) if here.creation_pending() => Err(refuse(
-                503,
-                "serverless_slot_unavailable_exception",
-                format!("a carry of [{name}] is half made here; ask again once it is recovered"),
-            )),
+            Target::Alias(here) if !here.mutation_pending() && same(&here, carried) => Ok(true),
+            Target::Alias(here) if here.creation_pending() => {
+                let now = i64::try_from(crate::clock::now_millis()).unwrap_or(i64::MAX);
+                if here.mutation_until() <= now {
+                    return Ok(false);
+                }
+                Err(refuse(
+                    503,
+                    "serverless_slot_unavailable_exception",
+                    format!(
+                        "a carry of [{name}] is half made here; ask again once it is recovered"
+                    ),
+                ))
+            }
             Target::Alias(_) | Target::Index(_) => Err(carry_refused(format!(
                 "[{name}] here holds another record than the source's"
             ))),
@@ -218,26 +253,46 @@ impl ReplicationService {
     }
 
     /// Deletes the alias or data stream `name` a carry made here; `false`
-    /// when there is none, or a change to it was recovered first.
+    /// when there is none. A change pending on it is recovered and the
+    /// delete asked again; one not yet recoverable answers 503.
     fn drop_carried(&self, name: &str) -> Result<bool, RestError> {
-        // ALLOC: one record's bytes, reserved with the request.
+        // ALLOC: one record's bytes, within CARRY_BYTES.
         let mut buf = vec![0u8; RECORD_BYTES];
-        let read = self
-            .descriptors
-            .resolve_raw(name, &mut buf)
-            .map_err(unavailable)?;
-        match read.target {
-            Target::Absent => Ok(false),
-            Target::Index(_) => Err(carry_refused(format!(
-                "[{name}] here is an index; a drop of a carry deletes only an alias or data stream"
-            ))),
-            Target::Alias(here) => {
-                let here = here.into_owned();
-                let generation = read.generation;
-                self.aliases(|a| a.delete_alias(&here, generation))
-                    .map_err(meta_refused)
+        for _ in 0..DROP_TRIES {
+            let read = self
+                .descriptors
+                .resolve_raw(name, &mut buf)
+                .map_err(unavailable)?;
+            let here = match read.target {
+                Target::Absent => return Ok(false),
+                Target::Index(_) => {
+                    return Err(carry_refused(format!(
+                        "[{name}] here is an index; a drop of a carry deletes only an alias or data stream"
+                    )));
+                }
+                Target::Alias(here) => here.into_owned(),
+            };
+            let generation = read.generation;
+            if self
+                .aliases(|a| a.delete_alias(&here, generation))
+                .map_err(meta_refused)?
+            {
+                return Ok(true);
+            }
+            let now = i64::try_from(crate::clock::now_millis()).unwrap_or(i64::MAX);
+            if here.mutation_pending() && here.mutation_until() > now {
+                return Err(refuse(
+                    503,
+                    "serverless_slot_unavailable_exception",
+                    format!("a change to [{name}] is pending here; ask again once it is recovered"),
+                ));
             }
         }
+        Err(refuse(
+            503,
+            "serverless_slot_unavailable_exception",
+            format!("[{name}] kept changing here; ask again"),
+        ))
     }
 
     /// Runs `run` over this cluster's aliases.
@@ -258,4 +313,16 @@ impl ReplicationService {
         );
         run(&mut mutations)
     }
+}
+
+/// Whether `here` holds what `carried` says, field by field as the record
+/// is written: members in order, a stream's generation and timestamp field,
+/// the write member kept.
+fn same(here: &AliasRecord<'_>, carried: &AliasRecord<'_>) -> bool {
+    here.indices == carried.indices
+        && here.data_stream == carried.data_stream
+        && (!here.data_stream
+            || (here.generation == carried.generation
+                && here.timestamp_field == carried.timestamp_field))
+        && here.kept_write_member() == carried.kept_write_member()
 }

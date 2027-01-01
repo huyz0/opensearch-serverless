@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import carry  # noqa: E402
 import move  # noqa: E402
 import plan  # noqa: E402
 import record  # noqa: E402
@@ -169,6 +170,13 @@ def main():
     assert plan.tenant_key(".ds-logs-x", "_") == ".ds-logs-x"
     assert plan.tenant_key("acme", "_") == "acme"
     assert plan.tenant_key("_x", "_") == "_x"
+    assert carry.simple_match("logs-*", "logs-a") and not carry.simple_match("logs-?", "logs-a")
+    assert carry.simple_match("*-a*b", "x-ayb") and not carry.simple_match("a*a", "a")
+    low = {"index_patterns": ["t-*"], "priority": 1, "data_stream": {}}
+    high = {"index_patterns": ["t-1*"], "priority": 9}
+    assert carry.streams_template("t-2", [low, high])
+    assert not carry.streams_template("t-1", [low, high])
+    assert not carry.streams_template("u", [low])
     assert plan.kind_of("x", None) == "gone"
     assert plan.origin_ids("a=http://h:1,b=https://g") == {"a", "b"}
     assert plan.origin_ids("") == set()
