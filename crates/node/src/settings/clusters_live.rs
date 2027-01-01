@@ -8,13 +8,14 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use oss_format::{ORIGINS_KEY, Origins, SELF_KEY, SLOTS_KEY, SlotGate, SlotMap};
 use oss_meta::{CreateCheck, MetaError};
 use oss_types::settings::{IntSetting, Scope, Setting, Source};
 
 use super::clusters::RETIRE_HOLD;
+use super::clusters_fence::{MAP_MAX_AGE, MapAge, stale_reason};
 
 /// `serverless.clusters.gain_pause_seconds`: how long a cluster that gained
 /// a slot creates nothing in it, so a create already sent to the old owner
@@ -114,6 +115,8 @@ pub(crate) struct LiveClusters {
     /// The register answered at least once: until then the node cannot
     /// tell whether a map is set, so it creates nothing.
     answered: AtomicBool,
+    /// When the register last answered (AC-47).
+    age: MapAge,
     pause_ms: AtomicU64,
     retire_hold_ms: AtomicU64,
     max_forwards: AtomicUsize,
@@ -127,6 +130,7 @@ impl Default for LiveClusters {
                 text: [String::new(), String::new(), String::new()],
             })),
             answered: AtomicBool::new(false),
+            age: MapAge::default(),
             pause_ms: AtomicU64::new(pause_ms(GAIN_PAUSE.default())),
             retire_hold_ms: AtomicU64::new(pause_ms(RETIRE_HOLD.default())),
             max_forwards: AtomicUsize::new(usize::try_from(MAX_FORWARDS.default()).unwrap_or(1)),
@@ -143,8 +147,9 @@ impl LiveClusters {
     pub(crate) fn apply(&self, held: &dyn Source) {
         self.follow(held);
         // After the map is in place: a create that sees the register
-        // answered sees what it held.
-        self.answered();
+        // answered sees what it held. The read's age is its caller's to
+        // stamp, from when it was sent.
+        self.answered.store(true, Ordering::Release);
     }
 
     fn follow(&self, held: &dyn Source) {
@@ -154,6 +159,9 @@ impl LiveClusters {
         if let Ok(seconds) = RETIRE_HOLD.get(held) {
             self.retire_hold_ms
                 .store(pause_ms(seconds), Ordering::Relaxed);
+        }
+        if let Ok(seconds) = MAP_MAX_AGE.get(held) {
+            self.age.set_max_seconds(seconds);
         }
         if let Ok(most) = MAX_FORWARDS.get(held) {
             self.max_forwards
@@ -195,8 +203,48 @@ impl LiveClusters {
     /// The register answered a read, whatever it held: a register never
     /// written answers no newer value, and still tells the node no map is
     /// set.
+    #[cfg(test)]
     pub(crate) fn answered(&self) {
+        self.age.read_now();
         self.answered.store(true, Ordering::Release);
+    }
+
+    /// A read sent at `sent` answered (AC-47).
+    pub(crate) fn answered_at(&self, sent: Instant) {
+        self.age.read_at(sent);
+        self.answered.store(true, Ordering::Release);
+    }
+
+    /// The node polls the settings register every `poll_ms`.
+    pub(crate) fn set_poll_ms(&self, poll_ms: u64) {
+        self.age.set_poll_ms(poll_ms);
+    }
+
+    /// `503` for a create or delete (`doing`) of `name` the map places,
+    /// while a map is held and its last read is past
+    /// [`MAP_MAX_AGE`] (AC-47).
+    pub(crate) fn fresh(&self, name: &str, doing: &str) -> Result<(), MetaError> {
+        let seen = self.current();
+        // One cluster alone moves nothing; one that names itself is one of
+        // several, map or not.
+        if is_local(name) || (matches!(seen.held, Held::None) && seen.text[1].is_empty()) {
+            return Ok(());
+        }
+        match self.age.stale_ms() {
+            None => Ok(()),
+            Some(age) => Err(retry(stale_reason(name, doing, age))),
+        }
+    }
+
+    /// Whether the register answered at least once.
+    pub(crate) fn is_answered(&self) -> bool {
+        self.answered.load(Ordering::Acquire)
+    }
+
+    /// When the register last answered, for tests.
+    #[cfg(test)]
+    pub(crate) fn map_age(&self) -> &MapAge {
+        &self.age
     }
 
     /// The map requests are routed by: `None` without one, the reason a set
@@ -332,6 +380,7 @@ impl LiveClusters {
                 "this node has not read the cluster settings yet, so [{name}] is not created; retry"
             )));
         }
+        self.fresh(name, "created")?;
         let seen = self.current();
         let (map, this) = match &seen.held {
             Held::None => return Ok(()),
@@ -426,61 +475,6 @@ impl CreateCheck for SlotCheck {
             return Ok(());
         }
         self.check(name)
-    }
-}
-
-/// The check a node's catalog asks before it changes or deletes a name.
-pub(crate) struct FrozenCheck {
-    live: Arc<LiveClusters>,
-}
-
-impl FrozenCheck {
-    /// The check of the map `live` follows.
-    pub(crate) fn new(live: Arc<LiveClusters>) -> Self {
-        Self { live }
-    }
-}
-
-impl CreateCheck for FrozenCheck {
-    fn check(&self, name: &str) -> Result<(), MetaError> {
-        if !self.live.frozen_away(name) {
-            return Ok(());
-        }
-        Err(MetaError::Refused {
-            status: 503,
-            kind: crate::writer::migrate::moving::FROZEN,
-            // ALLOC: error path; one message.
-            reason: format!(
-                "[{name}] is frozen for a move to another cluster; {}",
-                oss_meta::UNTIL_MOVED
-            ),
-        })
-    }
-    // A delete is refused from the move's start, not its freeze: a name the
-    // target follows must still be there to seal and land, or the target
-    // would serve an index deleted here.
-    fn check_delete(&self, name: &str) -> Result<(), MetaError> {
-        self.check(name)?;
-        // Before the settings register first answers, a map may move it.
-        let unread = !self.live.answered.load(Ordering::Acquire) && !is_local(name);
-        if !unread && !self.live.moving_away(name) {
-            return Ok(());
-        }
-        let why = if unread {
-            "is not deleted before this node reads its slot map"
-        } else {
-            "moves to another cluster and is not deleted meanwhile"
-        };
-        Err(MetaError::Refused {
-            status: 503,
-            kind: crate::writer::migrate::moving::FROZEN,
-            // ALLOC: error path; one message.
-            reason: format!("[{name}] {why}; {}", oss_meta::UNTIL_MOVED),
-        })
-    }
-    fn moves(&self) -> bool {
-        // Before the settings register first answers, a map may be set.
-        !self.live.answered.load(Ordering::Acquire) || self.live.routing().is_some()
     }
 }
 

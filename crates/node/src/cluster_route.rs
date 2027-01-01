@@ -228,12 +228,13 @@ impl ClusterService {
         changes: &[(&str, Option<&str>)],
     ) -> Result<(), RestError> {
         let mut buf = Self::buffer(req)?;
+        let sent = std::time::Instant::now();
         let written = self
             .config
             .update(changes, &mut buf)
             .map_err(|e| failed(&e))?;
         if let Some(gates) = &self.gates {
-            gates.apply(&written);
+            gates.written(&written, sent);
         }
         Ok(())
     }
@@ -399,6 +400,7 @@ impl ClusterService {
         };
         // An update naming the cluster map is judged against the value it
         // replaces, read in the same attempt.
+        let sent = std::time::Instant::now();
         let written = if names_clusters {
             self.config
                 .update_judged(&changes, &mut buf, &|before, after| {
@@ -410,7 +412,7 @@ impl ClusterService {
         }
         .map_err(|e| failed(&e))?;
         if let Some(gates) = &self.gates {
-            gates.apply(&written);
+            gates.written(&written, sent);
         }
         let body = ack_body(&shown(&written), flat);
         if warnings.is_empty() {

@@ -22,10 +22,14 @@ use oss_rest::{
 };
 
 use super::move_kinds::{self, READERS, RECORD_BYTES, SHOWN};
+use crate::route_util::read_body;
 use crate::settings::clusters_live::{LiveClusters, Mapped, is_local};
+use oss_doc::mapping::json::{Json, parse};
 
 /// The query parameters a page takes.
 const PARAMS: &[&str] = &["target", "after", "lo", "hi", "epoch"];
+/// The query parameters a `_kinds` call takes.
+const KINDS_PARAMS: &[&str] = &["target", "lo", "hi", "epoch"];
 
 /// What a page holds at most: the raw names one LIST answers, the names
 /// outside the span each shows, and all of them escaped into the answer, at
@@ -34,6 +38,9 @@ const PARAMS: &[&str] = &["target", "after", "lo", "hi", "epoch"];
 const ANSWER_BYTES: usize =
     MAX_LIST_KEYS * ((1 + SHOWN) * MAX_NAME_BYTES * 7 + 256) + READERS * RECORD_BYTES;
 
+/// What a call asks about: the map, the target and the span.
+type Asked = (Arc<Mapped>, String, (u16, u16));
+
 /// The names a source pages through, over the map it follows.
 struct Names {
     live: Arc<LiveClusters>,
@@ -41,19 +48,17 @@ struct Names {
 }
 
 impl Names {
-    fn page(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+    /// The map and span a call asks about, after its checks: `target` moves
+    /// or owns slots of this cluster, and this node's map is at least at the
+    /// caller's `epoch` (else 409 before anything is read).
+    fn asked(&self, req: &Request<'_>) -> Result<Asked, RestError> {
         let target = req.param("target").ok_or_else(|| {
             RestError::illegal_argument("[target] names the cluster slots move to")
         })?;
         oss_format::check_cluster_id(&target)
             .map_err(|e| RestError::illegal_argument(format!("[target]: {e}")))?;
         let span = span(req)?;
-        let after = req.param("after");
-        if after.as_ref().is_some_and(|a| a.len() > MAX_NAME_BYTES) {
-            return Err(RestError::illegal_argument(format!(
-                "[after] is a catalog name of at most {MAX_NAME_BYTES} bytes"
-            )));
-        }
+        let wanted = epoch(req)?;
         let mapped = match self.live.routing() {
             Some(Ok(mapped)) => mapped,
             Some(Err(why)) => return Err(unavailable(&why)),
@@ -62,12 +67,20 @@ impl Names {
         if !moves_to(&mapped, &target) && !owns(&mapped, &target) {
             return Err(no_move(&target));
         }
-        // A node behind the caller's epoch answers before it reads anything:
-        // its page could miss what that epoch changed.
-        let wanted = epoch(req)?;
         if mapped.map().epoch() < wanted {
             return Err(behind(mapped.map().epoch(), wanted));
         }
+        Ok((mapped, target.into_owned(), span))
+    }
+
+    fn page(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+        let after = req.param("after").map(|a| a.into_owned());
+        if after.as_ref().is_some_and(|a| a.len() > MAX_NAME_BYTES) {
+            return Err(RestError::illegal_argument(format!(
+                "[after] is a catalog name of at most {MAX_NAME_BYTES} bytes"
+            )));
+        }
+        let (mapped, target, span) = self.asked(req)?;
         req.body().reserve(ANSWER_BYTES)?;
         let (names, next, inspected) = self
             .descriptors
@@ -84,13 +97,55 @@ impl Names {
             .map(String::as_str)
             .filter(|name| placed_at(&mapped, name, &target) && in_span(&mapped, name, span))
             .collect();
-        let inside = |name: &str| in_span(&mapped, name, span);
+        let mut out = self.entries(&mapped, &moving, span)?;
+        out.extend_from_slice(b",\"next\":");
+        match next {
+            Some(next) => write_json_str(&mut out, &next)?,
+            None => out.extend_from_slice(b"null"),
+        }
+        write!(out, ",\"inspected\":{inspected}}}")?;
+        resp.send(200, JSON, &out)
+    }
+
+    /// `POST /_serverless/slot_moves/_names/_kinds`: the same entries for
+    /// names the caller already knows, `{"names":[...]}`, at most one page,
+    /// each placed as a page's are; no LIST (AC-48).
+    fn kinds(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+        let (mapped, target, span) = self.asked(req)?;
+        // The body, its parsed tree and the names kept, then the answer.
+        req.body()
+            .reserve(ANSWER_BYTES.saturating_add(BODY_BYTES.saturating_mul(3)))?;
+        let body = read_body(req, BODY_BYTES, "the names are more than one page")?;
+        let names = names_of(&body)?;
+        if let Some(stray) = names
+            .iter()
+            .find(|name| !placed_at(&mapped, name, &target) || !in_span(&mapped, name, span))
+        {
+            return Err(RestError::illegal_argument(format!(
+                "[{stray}] is not in the slots this cluster moves to [{target}] within [lo]-[hi]"
+            )));
+        }
+        // ALLOC: at most MAX_LIST_KEYS borrowed names.
+        let known: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut out = self.entries(&mapped, &known, span)?;
+        out.push(b'}');
+        resp.send(200, JSON, &out)
+    }
+
+    /// `{"epoch":..,"names":[..]` for `names`, each with its kind read.
+    fn entries(
+        &self,
+        mapped: &Mapped,
+        names: &[&str],
+        span: (u16, u16),
+    ) -> Result<Vec<u8>, RestError> {
+        let inside = |name: &str| in_span(mapped, name, span);
         let kinds =
-            move_kinds::kinds(&self.descriptors, &moving, &inside).map_err(|e| unavailable(&e))?;
-        // ALLOC: the answer, within ANSWER_BYTES reserved above.
+            move_kinds::kinds(&self.descriptors, names, &inside).map_err(|e| unavailable(&e))?;
+        // ALLOC: the answer, within ANSWER_BYTES reserved by the caller.
         let mut out: Vec<u8> = Vec::with_capacity(64);
         write!(out, "{{\"epoch\":{},\"names\":[", mapped.map().epoch())?;
-        for (at, (name, kind)) in moving.iter().zip(&kinds).enumerate() {
+        for (at, (name, kind)) in names.iter().zip(&kinds).enumerate() {
             if at > 0 {
                 out.push(b',');
             }
@@ -105,14 +160,35 @@ impl Names {
             }
             out.extend_from_slice(b"]}");
         }
-        out.extend_from_slice(b"],\"next\":");
-        match next {
-            Some(next) => write_json_str(&mut out, &next)?,
-            None => out.extend_from_slice(b"null"),
-        }
-        write!(out, ",\"inspected\":{inspected}}}")?;
-        resp.send(200, JSON, &out)
+        out.push(b']');
+        Ok(out)
     }
+}
+
+/// The most bytes of a `_kinds` body: a page of names, each JSON-escaped.
+const BODY_BYTES: usize = MAX_LIST_KEYS * (MAX_NAME_BYTES * 6 + 3) + 64;
+
+/// The names of a `_kinds` body: 1 to a page of them.
+fn names_of(body: &[u8]) -> Result<Vec<String>, RestError> {
+    let doc = parse(body).map_err(|e| RestError::illegal_argument(e.reason))?;
+    let Some(Json::Arr(items)) = doc.get("names") else {
+        return Err(RestError::illegal_argument("the body is {\"names\":[...]}"));
+    };
+    if items.is_empty() || items.len() > MAX_LIST_KEYS {
+        return Err(RestError::illegal_argument(format!(
+            "a call names 1 to {MAX_LIST_KEYS} names"
+        )));
+    }
+    items
+        .iter()
+        .map(|item| match item {
+            Json::Str(name) if !name.is_empty() && name.len() <= MAX_NAME_BYTES => Ok(name.clone()),
+            _ => Err(RestError::illegal_argument(
+                "a name is a string of 1 to 255 bytes",
+            )),
+        })
+        // ALLOC: at most MAX_LIST_KEYS names, within BODY_BYTES reserved.
+        .collect()
 }
 
 /// Whether `mapped` moves any slot from this cluster to `target`.
@@ -244,12 +320,20 @@ pub(crate) fn mount(
         live: Arc::clone(live),
         descriptors,
     });
-    router.route(
-        Method::Get,
-        "/_serverless/slot_moves/_names",
-        PARAMS,
-        move |req: &mut Request<'_>, resp: &mut Response<'_>| names.page(req, resp),
-    )
+    let kinds = Arc::clone(&names);
+    router
+        .route(
+            Method::Get,
+            "/_serverless/slot_moves/_names",
+            PARAMS,
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| names.page(req, resp),
+        )?
+        .route(
+            Method::Post,
+            "/_serverless/slot_moves/_names/_kinds",
+            KINDS_PARAMS,
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| kinds.kinds(req, resp),
+        )
 }
 
 #[cfg(test)]

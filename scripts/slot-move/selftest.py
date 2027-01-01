@@ -210,6 +210,9 @@ def main():
     assert plan.tenant_key(".ds-logs-x", "_") == ".ds-logs-x"
     assert plan.tenant_key("acme", "_") == "acme"
     assert plan.tenant_key("_x", "_") == "_x"
+    # The wait after a map covers the age bound, or twice a slow poll.
+    assert move.fence_seconds(10, 30) == 30
+    assert move.fence_seconds(60, 30) == 125
     # The span check refuses what the listing shows outside the span.
     span = move.Move({}, 0, 99, "b", "r", 10, settle=0)
     span.outside = {"t_all": [], "t_x": ["u_alias"], "t_logs": ["u_x"]}
