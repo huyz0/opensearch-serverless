@@ -15,6 +15,7 @@ src/custom_tests.rs	new		tests of src/custom.rs
 src/blocks.rs	port	server/src/main/java/org/opensearch/cluster/block/ClusterBlocks.java	and ClusterBlock.java; ClusterBlocks changes by complete diff
 src/nodes.rs	port	server/src/main/java/org/opensearch/cluster/node/DiscoveryNodes.java	the node itself is oss_transport::node::DiscoveryNode
 src/state.rs	port	server/src/main/java/org/opensearch/cluster/ClusterState.java	readFrom, writeTo and ClusterStateDiff
+src/view.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/state/TransportClusterStateAction.java@3.10.0	buildResponse: the parts a state request asks for, named indices filtered
 src/metadata/mod.rs	port	server/src/main/java/org/opensearch/cluster/metadata/Metadata.java	readFrom, writeTo and MetadataDiff
 src/metadata/index.rs	port	server/src/main/java/org/opensearch/cluster/metadata/IndexMetadata.java	readFrom and writeTo
 src/metadata/index_diff.rs	port	server/src/main/java/org/opensearch/cluster/metadata/IndexMetadata.java	IndexMetadataDiff
