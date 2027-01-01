@@ -62,3 +62,11 @@ java -cp "$CP:out" org.opensearch.action.admin.indices.settings.get.GetSettingsR
 ```
 
 `crates/stock-wire/tests/get_settings.rs` reads every request row and writes it back, and writes every answer row from its parts.
+
+`cluster-state.txt` is what 3.10.0 writes for `cluster:monitor/state`: the cluster state request (everything; the metadata of one index with a parent and a timeout; the routing of a pattern; nodes and blocks; nodes with an index named, which nothing resolves; customs; nothing; and a wait for a metadata version with `local`) and the answer a manager builds for each over the recorded state `single-node/state-14.bin` of `oss-stock-cluster-state` (`TransportClusterStateAction.buildResponse`, copied as it is private), plus the answer to a wait that ran out. No recorded state holds a state custom, so the customs answer checks only that none are added. Every request was read back and written again to the same bytes; every answer was read back whole (a rebuilt metadata writes its hash maps in another order, so an answer is compared as a value, not as bytes). `ClusterStateRecordings.java` writes it, with the same class path as above:
+
+```bash
+javac -proc:none -nowarn -cp "$CP" -d out crates/stock-wire/tests/fixtures/ClusterStateRecordings.java
+java -cp "$CP:out" org.opensearch.action.admin.cluster.state.ClusterStateRecordings \
+  crates/stock-cluster-state/tests/fixtures/3.10.0/single-node/state-14.bin > crates/stock-wire/tests/fixtures/cluster-state.txt
+```

@@ -112,7 +112,7 @@ pub(super) fn answer(
 }
 
 /// The resolver's options for the request's `IndicesOptions`.
-fn options(wire: IndicesOptions) -> Options {
+pub(super) fn options(wire: IndicesOptions) -> Options {
     let option = |bit: u8| wire.options & (1 << bit) != 0;
     let wildcard = |bit: u8| wire.expand_wildcards & (1 << bit) != 0;
     Options {
@@ -182,7 +182,7 @@ fn blocked(state: &ClusterState, names: &[String]) -> Result<(), RemoteException
 }
 
 /// The exception the Java's resolution fails with.
-fn resolve_error(error: &ResolveError) -> RemoteException {
+pub(super) fn resolve_error(error: &ResolveError) -> RemoteException {
     let (_, message) = error.java();
     let kind = match error {
         ResolveError::IndexNotFound { .. } => ExceptionKind::OpenSearch(INDEX_NOT_FOUND),
@@ -207,7 +207,7 @@ fn unserved(what: &str) -> RemoteException {
     ))
 }
 
-fn named(message: String) -> RemoteException {
+pub(super) fn named(message: String) -> RemoteException {
     RemoteException {
         kind: Some(ExceptionKind::OpenSearch(OPENSEARCH)),
         message: Some(message),
