@@ -208,9 +208,16 @@ fn a_lost_holders_shard_is_copied_to_a_live_node_before_its_record_is_cleared() 
         "a live node keeps the shard now: {}",
         stats()
     );
-    let stats = stats();
-    assert!(stats.contains(r#""walk":{"walks":"#), "{stats}");
-    assert!(stats.contains(r#""copied":1"#), "{stats}");
+    // A tick clears the record before it publishes its stats at its end,
+    // so the counters are waited for.
+    let mut seen = String::new();
+    assert!(
+        until(30, || {
+            seen = stats();
+            seen.contains(r#""walk":{"walks":"#) && seen.contains(r#""copied":1"#)
+        }),
+        "{seen}"
+    );
     drop((nodes, third));
 }
 
