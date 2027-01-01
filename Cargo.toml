@@ -34,6 +34,7 @@ members = [
     "crates/stock-manager",
     "crates/stock-allocation",
     "crates/stock-mapping",
+    "crates/stock-metadata",
     "crates/stock-leader",
     "crates/transport",
     "crates/stock-wire",
