@@ -1,6 +1,9 @@
-//! The shard an exception is set on: Java's metadata keys, written and read.
+//! The shard or index an exception is set on: Java's metadata keys, written
+//! and read.
 
-use oss_transport::exception::{ExceptionKind, ExceptionShard, RemoteException};
+use oss_transport::exception::{
+    ExceptionIndex, ExceptionKind, ExceptionShard, RemoteException, SetOn,
+};
 use oss_transport::stream::{Input, Output};
 
 use crate::wire::{bytes, hex, rows};
@@ -18,7 +21,7 @@ fn the_shard_a_java_exception_is_set_on_is_read_from_its_metadata() {
     let read = RemoteException::read(&mut Input::new(&recorded))
         .unwrap()
         .unwrap();
-    let shard = read.shard.as_deref().expect("set on its shard");
+    let shard = read.shard().expect("set on its shard");
     assert_eq!(
         (shard.index.as_str(), shard.uuid.as_str(), shard.shard),
         ("logs", "uuid-1", 0)
@@ -35,11 +38,11 @@ fn an_exception_set_on_a_shard_is_written_as_java_writes_one() {
     let conflict = RemoteException {
         kind: Some(ExceptionKind::OpenSearch(52)),
         message: Some("[6]: version conflict, version conflict, current version [3] is different than the one provided [2]".to_owned()),
-        shard: Some(Box::new(ExceptionShard {
+        set_on: Some(Box::new(SetOn::Shard(ExceptionShard {
             index: "logs".to_owned(),
             uuid: "uuid-logs".to_owned(),
             shard: 2,
-        })),
+        }))),
         complete: true,
         ..RemoteException::default()
     };
@@ -77,7 +80,12 @@ fn metadata_naming_no_whole_shard_sets_none_and_is_read_past() {
         w.bool(true).unwrap();
         out
     };
-    let cases: [&[(&str, &[&str])]; 3] = [
+    let cases: [&[(&str, &[&str])]; 4] = [
+        // An index with its uuid and no shard.
+        &[
+            ("opensearch.index", &["logs"]),
+            ("opensearch.index_uuid", &["u"]),
+        ],
         // The uuid missing.
         &[
             ("opensearch.index", &["logs"]),
@@ -96,7 +104,14 @@ fn metadata_naming_no_whole_shard_sets_none_and_is_read_past() {
         let encoded = with(entries);
         let mut input = Input::new(&encoded);
         let read = RemoteException::read(&mut input).unwrap().unwrap();
-        assert_eq!(read.shard, None, "{entries:?}");
+        assert_eq!(read.shard(), None, "{entries:?}");
+        let keys = |key| entries.iter().any(|(k, _)| *k == key);
+        let whole_index = keys("opensearch.index_uuid") && !keys("opensearch.shard");
+        assert_eq!(read.index().is_some(), whole_index, "{entries:?}");
+        if whole_index {
+            let index = read.index().unwrap();
+            assert_eq!((index.name.as_str(), index.uuid.as_str()), ("logs", "u"));
+        }
         assert!(read.complete);
         assert!(input.bool("the byte after").unwrap(), "{entries:?}");
     }
@@ -109,5 +124,45 @@ fn metadata_naming_no_whole_shard_sets_none_and_is_read_past() {
     let read = RemoteException::read(&mut Input::new(&whole))
         .unwrap()
         .unwrap();
-    assert_eq!(read.shard.map(|s| s.shard), Some(1));
+    assert_eq!(read.shard().map(|s| s.shard), Some(1));
+    assert_eq!(read.index(), None, "the shard names it");
+}
+
+#[test]
+fn an_exception_set_on_an_index_is_written_as_java_writes_one() {
+    // `new IndexNotFoundException(new Index("logs", "uuid-logs"), new
+    // IllegalStateException("why"))` and `new IndexNotFoundException("logs")`,
+    // written by Java 3.10.0's `writeException` with no stack traces.
+    let caused = "01001001146e6f207375636820696e646578205b6c6f67735d010e010377687900000000000002106f70656e7365617263682e696e64657801046c6f6773156f70656e7365617263682e696e6465785f757569640109757569642d6c6f6773";
+    let by_name = "01001001146e6f207375636820696e646578205b6c6f67735d0000000002106f70656e7365617263682e696e64657801046c6f6773156f70656e7365617263682e696e6465785f7575696401045f6e615f";
+    let missing = |index, cause| RemoteException {
+        kind: Some(ExceptionKind::OpenSearch(16)),
+        message: Some("no such index [logs]".to_owned()),
+        set_on: Some(Box::new(SetOn::Index(index))),
+        cause,
+        complete: true,
+        ..RemoteException::default()
+    };
+    let why = RemoteException {
+        kind: Some(ExceptionKind::Jdk(14)),
+        message: Some("why".to_owned()),
+        complete: true,
+        ..RemoteException::default()
+    };
+    let with_uuid = ExceptionIndex {
+        name: "logs".to_owned(),
+        uuid: "uuid-logs".to_owned(),
+    };
+    for (exception, java) in [
+        (missing(with_uuid, Some(Box::new(why))), caused),
+        (missing(ExceptionIndex::named("logs"), None), by_name),
+    ] {
+        let mut written = Vec::new();
+        exception
+            .write(&mut Output::new(&mut written, 1 << 16))
+            .unwrap();
+        assert_eq!(hex(&written), java);
+        let read = RemoteException::read(&mut Input::new(&written)).unwrap();
+        assert_eq!(read, Some(exception));
+    }
 }

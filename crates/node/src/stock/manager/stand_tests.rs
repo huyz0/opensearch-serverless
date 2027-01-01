@@ -60,6 +60,15 @@ impl Rig {
 
     /// As [`Rig::new`], with `others` the other voters.
     fn with_voters(tag: &str, others: &[&str]) -> Self {
+        Self::with_state(tag, others, |_| {})
+    }
+
+    /// As [`Rig::with_voters`], its committed state changed by `change`.
+    fn with_state(
+        tag: &str,
+        others: &[&str],
+        change: impl FnOnce(&mut oss_stock_cluster_state::ClusterState),
+    ) -> Self {
         let dir = Scratch::new(tag);
         let config = member(&dir);
         let local = config.local(config.bind);
@@ -84,6 +93,7 @@ impl Rig {
             );
             state.metadata.coordination.last_committed = voters.clone();
             state.metadata.coordination.last_accepted = voters;
+            change(&mut state);
             voter.store_state(&state).unwrap();
             voter.store_commit().unwrap();
         }
@@ -455,3 +465,6 @@ mod lead;
 
 #[path = "stand_pending_tests.rs"]
 mod pending;
+
+#[path = "stand_delete_tests.rs"]
+mod delete;

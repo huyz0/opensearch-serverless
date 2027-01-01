@@ -142,6 +142,7 @@ fn resolution_errors_are_the_java_exceptions() {
     let e = get(recorded(16), &r).unwrap_err();
     assert_eq!(kind(&e), Some(ExceptionKind::OpenSearch(INDEX_NOT_FOUND)));
     assert_eq!(e.message.as_deref(), Some("no such index [missing]"));
+    assert_eq!(e.index(), Some(&ExceptionIndex::named("missing")));
     r.options.options |= 1;
     assert!(
         get(recorded(16), &r).unwrap().is_empty(),
@@ -152,6 +153,7 @@ fn resolution_errors_are_the_java_exceptions() {
         kind(&e),
         Some(ExceptionKind::OpenSearch(INVALID_INDEX_NAME))
     );
+    assert_eq!(e.index(), Some(&ExceptionIndex::named("_bad")));
     let e = get(recorded(16), &request(&["<logs-{now/d}>"])).unwrap_err();
     assert_eq!(
         kind(&e),
@@ -247,12 +249,14 @@ fn flags(o: &Options) -> [bool; 9] {
 
 #[test]
 fn options_map_bit_for_bit() {
-    let none = options(IndicesOptions {
+    let nothing = IndicesOptions {
         options: 0,
         expand_wildcards: 0,
-    });
+    };
+    let none = options(nothing, true);
     assert_eq!(flags(&none), [false; 9]);
     assert!(none.include_data_streams);
+    assert!(!options(nothing, false).include_data_streams);
     for bit in 0..9u8 {
         let wire = if bit < 6 {
             IndicesOptions {
@@ -267,7 +271,7 @@ fn options_map_bit_for_bit() {
         };
         let mut want = [false; 9];
         want[usize::from(bit)] = true;
-        assert_eq!(flags(&options(wire)), want, "bit {bit}");
+        assert_eq!(flags(&options(wire, true)), want, "bit {bit}");
     }
 }
 
@@ -285,6 +289,18 @@ fn a_closed_index_under_options_that_forbid_it_is_index_closed() {
     r.options.options |= 1 << 4;
     let e = get(state.clone(), &r).unwrap_err();
     assert_eq!(kind(&e), Some(ExceptionKind::OpenSearch(INDEX_CLOSED)));
+    let set_on = e.index().expect("its index");
+    let uuid = state
+        .metadata
+        .indices
+        .get(&name)
+        .unwrap()
+        .settings
+        .get("index.uuid");
+    assert_eq!(
+        (set_on.name.as_str(), Some(set_on.uuid.as_str())),
+        (name.as_str(), uuid)
+    );
     assert_eq!(
         get(state, &request(&[&name])).unwrap().len(),
         1,

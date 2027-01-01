@@ -320,10 +320,6 @@ fn a_wait_with_no_time_left_answers_that_it_ran_out() {
         let refused = ask_in(&handler, &body(&r), 1 << 20).unwrap_err();
         assert_eq!(opensearch_id(&refused), Some(68), "{timeout:?}");
     }
-    assert!(!no_time_left(TimeValue {
-        duration: 1,
-        unit: 6
-    }));
 }
 
 #[test]

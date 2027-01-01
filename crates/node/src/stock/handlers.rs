@@ -13,18 +13,25 @@ use oss_transport::stream::Output;
 use super::driver::{Event, Held};
 
 /// Hands a request to the follower's thread, its body copied and counted
-/// against `bound` bytes waiting there, or with `each` set, against
-/// `bound` requests.
+/// against `bound` waiting there: its bytes, and at least `least` of them,
+/// or with `each` set, one a request.
 struct ToFollower {
     events: SyncSender<Event>,
     queued: Arc<AtomicUsize>,
     bound: usize,
+    least: usize,
     each: bool,
 }
 
 /// The most pending tasks requests waiting for the follower's thread at
 /// once, so a burst of them cannot take the room joins and checks need.
 pub(crate) const PENDING_AT_ONCE: usize = 16;
+/// The bytes of metadata changes waiting for the follower's thread, kept
+/// apart as the pending tasks requests are; each counts at least
+/// `ADMIN_BYTES / ADMIN_AT_ONCE`.
+const ADMIN_BYTES: usize = 4 << 20;
+/// The most metadata changes waiting at once: an eighth of the inbox.
+pub(crate) const ADMIN_AT_ONCE: usize = 128;
 
 impl Handler for ToFollower {
     fn handle(&self, _: &Request<'_>, _: &mut Output<'_>) -> Result<(), RemoteException> {
@@ -37,7 +44,11 @@ impl Handler for ToFollower {
         _: &mut Output<'_>,
         mut defer: Defer<'_>,
     ) -> Result<(), RemoteException> {
-        let size = if self.each { 1 } else { request.message.len() };
+        let size = if self.each {
+            1
+        } else {
+            request.message.len().max(self.least)
+        };
         let Some(held) = Held::take(&self.queued, size, self.bound) else {
             oss_obs::warn!(
                 "stock coordination requests at their byte bound",
@@ -81,14 +92,15 @@ impl Handler for ToFollower {
 }
 
 /// The handlers of every action the follower answers, and on an eligible
-/// member of joins, shard reports and the pending tasks list, which its
-/// standing machine takes;
+/// member of joins, shard reports, the pending tasks list and index deletes,
+/// which its standing machine takes;
 /// the bodies waiting for it bounded by `bound` bytes.
 pub(crate) fn handlers(events: &SyncSender<Event>, bound: usize, eligible: bool) -> Handlers {
     let to_follower = Arc::new(ToFollower {
         events: events.clone(),
         queued: Arc::new(AtomicUsize::new(0)),
         bound,
+        least: 0,
         each: false,
     });
     let mut handlers = Handlers::new();
@@ -116,8 +128,20 @@ pub(crate) fn handlers(events: &SyncSender<Event>, bound: usize, eligible: bool)
             events: events.clone(),
             queued: Arc::new(AtomicUsize::new(0)),
             bound: PENDING_AT_ONCE,
+            least: 0,
             each: true,
         };
+        let admin = ToFollower {
+            events: events.clone(),
+            queued: Arc::new(AtomicUsize::new(0)),
+            bound: ADMIN_BYTES,
+            least: ADMIN_BYTES / ADMIN_AT_ONCE,
+            each: false,
+        };
+        handlers.insert(
+            oss_stock_wire::index_delete::ACTION.to_owned(),
+            Arc::new(admin) as Arc<dyn Handler>,
+        );
         handlers.insert(
             oss_stock_wire::cluster_tasks::actions::PENDING.to_owned(),
             Arc::new(pending) as Arc<dyn Handler>,

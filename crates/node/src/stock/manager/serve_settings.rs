@@ -14,10 +14,9 @@
 //! for any `human` parameter, `false` included), and the
 //! `ClusterBlockException` itself, whose own fields this node does not
 //! write (the refusal names the block, with status 500 where Java's has
-//! the block's). Resolution failures are Java's exceptions without their
-//! `opensearch.index` metadata, which this node's exceptions do not carry:
-//! the REST error has no `index` field, and an `IndexClosedException`'s
-//! reason is `closed` alone. The manager's `SettingsFilter`, which only
+//! the block's). Resolution failures are Java's exceptions, set on the index
+//! they name (by name only, as Java's resolver sets it, but for a closed
+//! index, which carries its uuid). The manager's `SettingsFilter`, which only
 //! plugins fill, is not applied.
 //!
 //! Ported from `server/src/main/java/org/opensearch/action/admin/indices/settings/get/TransportGetSettingsAction.java`
@@ -32,7 +31,7 @@ use oss_stock_cluster_state::{ClusterState, Settings};
 use oss_stock_wire::index_settings::actions::GET;
 use oss_stock_wire::index_settings::get::{GetSettingsRequest, write_response};
 use oss_stock_wire::search::context::IndicesOptions;
-use oss_transport::exception::{ExceptionKind, RemoteException};
+use oss_transport::exception::{ExceptionIndex, ExceptionKind, RemoteException, SetOn};
 use oss_transport::server::{Handler, Request};
 use oss_transport::stream::{Input, Output};
 
@@ -81,9 +80,10 @@ pub(super) fn answer(
     request: &GetSettingsRequest,
     out: &mut Output<'_>,
 ) -> Result<(), RemoteException> {
-    let names = resolve::concrete_index_names(state, &options(request.options), &request.indices)
-        .map_err(|e| resolve_error(&e))?;
-    blocked(state, &names)?;
+    let names =
+        resolve::concrete_index_names(state, &options(request.options, true), &request.indices)
+            .map_err(|e| resolve_error(state, &e))?;
+    blocked(state, &names, |b| b.levels.contains(&METADATA_READ))?;
     if request.include_defaults {
         return Err(unserved("include_defaults"));
     }
@@ -111,8 +111,9 @@ pub(super) fn answer(
     })
 }
 
-/// The resolver's options for the request's `IndicesOptions`.
-pub(super) fn options(wire: IndicesOptions) -> Options {
+/// The resolver's options for the request's `IndicesOptions` and its
+/// `includeDataStreams()`.
+pub(super) fn options(wire: IndicesOptions, include_data_streams: bool) -> Options {
     let option = |bit: u8| wire.options & (1 << bit) != 0;
     let wildcard = |bit: u8| wire.expand_wildcards & (1 << bit) != 0;
     Options {
@@ -125,9 +126,7 @@ pub(super) fn options(wire: IndicesOptions) -> Options {
         expand_open: wildcard(0),
         expand_closed: wildcard(1),
         expand_hidden: wildcard(2),
-        // `includeDataStreams()` is true for both requests this serves:
-        // `GetSettingsRequest` and `ClusterStateRequest`.
-        include_data_streams: true,
+        include_data_streams,
     }
 }
 
@@ -147,21 +146,26 @@ fn kept<'s>(settings: &'s Settings, names: &[String]) -> Cow<'s, Settings> {
     ))
 }
 
-/// Refuses when a metadata-read block holds on the cluster or one of
-/// `names`: a retryable one for a retry on a later state, else naming
-/// the first, as Java's `ClusterBlockException` would.
-fn blocked(state: &ClusterState, names: &[String]) -> Result<(), RemoteException> {
-    let reads = |b: &&ClusterBlock| b.levels.contains(&METADATA_READ);
+/// Refuses when a block that `refuses` holds on the cluster or one of
+/// `names`: for a retry on a later state when every such block is
+/// retryable (`ClusterBlockException.retryable`), else naming the first
+/// that is not.
+pub(super) fn blocked(
+    state: &ClusterState,
+    names: &[String],
+    refuses: impl Fn(&ClusterBlock) -> bool,
+) -> Result<(), RemoteException> {
     let blocks = &state.blocks;
-    let global = blocks.global.as_slice().iter().find(reads);
-    let block = global.or_else(|| {
-        names.iter().find_map(|name| {
-            blocks
-                .indices
-                .get(name)
-                .and_then(|set| set.as_slice().iter().find(reads))
-        })
-    });
+    let on_indices = names.iter().filter_map(|name| blocks.indices.get(name));
+    let mut holding = std::iter::once(&blocks.global)
+        .chain(on_indices)
+        .flat_map(|set| set.as_slice())
+        .filter(|b| refuses(b));
+    let first = holding.next();
+    let block = first
+        .filter(|b| !b.retryable)
+        .or_else(|| holding.find(|b| !b.retryable))
+        .or(first);
     match block {
         None => Ok(()),
         // ALLOC: one message per refused request.
@@ -182,9 +186,26 @@ fn blocked(state: &ClusterState, names: &[String]) -> Result<(), RemoteException
     }
 }
 
-/// The exception the Java's resolution fails with.
-pub(super) fn resolve_error(error: &ResolveError) -> RemoteException {
+/// The exception the Java's resolution over `state` fails with.
+pub(super) fn resolve_error(state: &ClusterState, error: &ResolveError) -> RemoteException {
     let (_, message) = error.java();
+    let index = match error {
+        ResolveError::IndexNotFound { index, .. } => index.as_deref().map(ExceptionIndex::named),
+        ResolveError::InvalidIndexName { index, .. } => Some(ExceptionIndex::named(index)),
+        // `new IndexClosedException(Index)`: its name and uuid.
+        ResolveError::IndexClosed(name) => Some(ExceptionIndex {
+            // ALLOC: one index name and uuid per refused request.
+            name: name.clone(),
+            uuid: state
+                .metadata
+                .indices
+                .get(name)
+                .and_then(|index| index.settings.get("index.uuid"))
+                .unwrap_or(ExceptionIndex::NO_UUID)
+                .to_owned(),
+        }),
+        _ => None,
+    };
     let kind = match error {
         ResolveError::IndexNotFound { .. } => ExceptionKind::OpenSearch(INDEX_NOT_FOUND),
         ResolveError::InvalidIndexName { .. } => ExceptionKind::OpenSearch(INVALID_INDEX_NAME),
@@ -195,6 +216,8 @@ pub(super) fn resolve_error(error: &ResolveError) -> RemoteException {
     RemoteException {
         kind: Some(kind),
         message: Some(message),
+        // ALLOC: one index name per refused request.
+        set_on: index.map(|index| Box::new(SetOn::Index(index))),
         complete: true,
         ..RemoteException::default()
     }

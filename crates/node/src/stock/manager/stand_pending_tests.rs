@@ -27,7 +27,7 @@ fn asked() -> Vec<u8> {
     bytes
 }
 
-fn failed(outs: &[Out], id: u64) -> Option<(Option<ExceptionKind>, String)> {
+pub(super) fn failed(outs: &[Out], id: u64) -> Option<(Option<ExceptionKind>, String)> {
     outs.iter().find_map(|out| match out {
         Out::Fail { request, exception } if *request == RequestId(id) => Some((
             exception.kind.clone(),

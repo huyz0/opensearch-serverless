@@ -8,7 +8,9 @@ use oss_stock_coordination::{CallFailure, RequestId};
 use oss_stock_leader::{SendFailure, StateBudget, TaskFailure};
 use oss_stock_wire::cluster_shard::actions::{FAILURE, STARTED};
 use oss_stock_wire::shard::ShardId;
-use oss_transport::exception::{ExceptionKind, ExceptionShard, RemoteException};
+use oss_transport::exception::{
+    ExceptionIndex, ExceptionKind, ExceptionShard, RemoteException, SetOn,
+};
 use oss_transport::stream::Input;
 
 use super::super::{Out, unreadable};
@@ -48,13 +50,14 @@ impl oss_stock_allocation::AllocationIds for UuidIds {
     }
 }
 
-pub(super) fn wall_ms() -> i64 {
+pub(in super::super) fn wall_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
 /// Registry ids of the Java exceptions a leader answers with.
+const NODE_CLOSED: i32 = 9;
 const NOT_CLUSTER_MANAGER: i32 = 144;
 const FAILED_TO_COMMIT: i32 = 140;
 const EVENT_TIMEOUT: i32 = 116;
@@ -87,6 +90,48 @@ fn named(exception: &str) -> ExceptionKind {
     }
 }
 
+/// A metadata task's failure as the node that forwarded the request reads
+/// it. Java's manager itself retries one that stopped leading or did not
+/// commit; here the sender does, and it retries a forwarded request on
+/// `NodeClosedException` only.
+pub(super) fn admin_exception_of(failure: TaskFailure) -> RemoteException {
+    let retried = matches!(
+        failure,
+        TaskFailure::NotClusterManager | TaskFailure::FailedToCommit(_)
+    );
+    let mut exception = exception_of(failure, None);
+    if retried {
+        exception.kind = Some(ExceptionKind::OpenSearch(NODE_CLOSED));
+        // ALLOC: one message per failed task.
+        exception.message = exception.message.map(|m| format!("node closed: {m}"));
+    }
+    exception
+}
+
+/// A metadata executor's refusal, with its index and its cause.
+fn refusal(failure: oss_stock_metadata::Failure) -> RemoteException {
+    RemoteException {
+        kind: Some(named(failure.kind.java_class())),
+        message: Some(failure.message),
+        cause: failure.cause.map(|cause| {
+            Box::new(RemoteException {
+                kind: Some(named(cause.class)),
+                message: Some(cause.message),
+                complete: true,
+                ..RemoteException::default()
+            })
+        }),
+        set_on: failure.index.map(|index| {
+            Box::new(SetOn::Index(ExceptionIndex {
+                name: index.name,
+                uuid: index.uuid,
+            }))
+        }),
+        complete: true,
+        ..RemoteException::default()
+    }
+}
+
 /// A task's failure as the Java exception its sender reads, set on
 /// `shard` when there is one.
 pub(in super::super) fn exception_of(
@@ -111,24 +156,24 @@ pub(in super::super) fn exception_of(
             ExceptionKind::OpenSearch(CLUSTER_MANAGER_THROTTLING),
             message,
         ),
-        TaskFailure::Metadata(failure) => (named(failure.kind.java_class()), failure.message),
+        TaskFailure::Metadata(failure) => return refusal(*failure),
         TaskFailure::Exception { exception, message } => (named(exception), message),
     };
     // Only Java's `NoLongerPrimaryShardException` is set on its shard.
-    let shard = shard
+    let set_on = shard
         .filter(|_| kind == ExceptionKind::OpenSearch(NO_LONGER_PRIMARY))
         .map(|shard| {
-            Box::new(ExceptionShard {
+            Box::new(SetOn::Shard(ExceptionShard {
                 // ALLOC: the shard's names, once per answer naming it.
                 index: shard.index.name.clone(),
                 uuid: shard.index.uuid.clone(),
                 shard: shard.id,
-            })
+            }))
         });
     RemoteException {
         kind: Some(kind),
         message: Some(message),
-        shard,
+        set_on,
         complete: true,
         ..RemoteException::default()
     }
@@ -289,19 +334,53 @@ mod tests {
     }
 
     #[test]
+    fn a_metadata_task_s_failure_is_retried_or_names_its_index_and_cause() {
+        for failure in [
+            TaskFailure::NotClusterManager,
+            TaskFailure::FailedToCommit("no quorum".into()),
+        ] {
+            let e = admin_exception_of(failure);
+            assert_eq!(e.kind, Some(ExceptionKind::OpenSearch(9)), "{e:?}");
+            assert!(e.message.unwrap().starts_with("node closed: "));
+        }
+        let late = admin_exception_of(TaskFailure::TimedOut { timeout_ms: 5 });
+        assert_eq!(late.kind, Some(ExceptionKind::OpenSearch(116)));
+        let e = admin_exception_of(TaskFailure::Metadata(Box::new(
+            oss_stock_metadata::Failure {
+                kind: oss_stock_metadata::Kind::IndexNotFound,
+                message: "no such index [a]".into(),
+                index: Some(oss_stock_cluster_state::customs::common::Index {
+                    name: "a".into(),
+                    uuid: "u".into(),
+                }),
+                cause: Some(oss_stock_metadata::Cause {
+                    class: "IllegalStateException",
+                    message: "why".into(),
+                }),
+            },
+        )));
+        let index = e.index().expect("its index");
+        assert_eq!((index.name.as_str(), index.uuid.as_str()), ("a", "u"));
+        let cause = e.cause.expect("its cause");
+        assert_eq!(cause.kind, Some(ExceptionKind::Jdk(14)));
+        assert_eq!(cause.message.as_deref(), Some("why"));
+        assert!(cause.complete);
+    }
+
+    #[test]
     fn a_no_longer_primary_answer_names_its_shard_and_a_jdk_one_does_not() {
         let failure = |exception| TaskFailure::Exception {
             exception,
             message: "m".into(),
         };
         let e = exception_of(failure("NoLongerPrimaryShardException"), Some(&shard()));
-        let named = e.shard.expect("the shard");
+        let named = e.shard().expect("the shard");
         assert_eq!(
             (named.index.as_str(), named.uuid.as_str(), named.shard),
             ("i", "u", 2)
         );
         let e = exception_of(failure("IllegalStateException"), Some(&shard()));
-        assert!(e.shard.is_none(), "a JDK exception carries no metadata");
+        assert!(e.shard().is_none(), "a JDK exception carries no metadata");
     }
 
     #[test]

@@ -12,7 +12,7 @@ fn remote(status: &str, message: &str) -> ForwardError {
         status: Some(status.to_owned()),
         action: None,
         address: None,
-        shard: None,
+        set_on: None,
         complete: true,
     }))
 }

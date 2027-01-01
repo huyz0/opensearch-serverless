@@ -248,7 +248,7 @@ fn a_primary_bulk_for_another_copy_or_term_is_refused_as_java_refuses_it() {
         assert_eq!(kind(&refused), Some(expected), "{refused:?}");
         assert!(message(&refused).contains(words), "{refused:?}");
         // Set on the shard asked, as Java sets each.
-        let set = refused.root().shard.as_deref().expect("set on its shard");
+        let set = refused.root().shard().expect("set on its shard");
         assert_eq!(
             (set.index.as_str(), set.uuid.as_str(), set.shard),
             (
@@ -417,7 +417,7 @@ fn no_shards_refuses_an_engine_call_naming_the_shard() {
     // Java's words, the shard set with Java's unknown uuid when the
     // request names none.
     assert_eq!(message(&bulk), "no such shard");
-    let set = bulk.shard.as_deref().expect("set on its shard");
+    let set = bulk.shard().expect("set on its shard");
     assert_eq!(
         (set.index.as_str(), set.uuid.as_str(), set.shard),
         ("logs", "_na_", 2)
@@ -431,5 +431,5 @@ fn no_shards_refuses_an_engine_call_naming_the_shard() {
         })
         .unwrap_err();
     assert_eq!(kind(&get), Some(SHARD_NOT_FOUND));
-    assert_eq!(get.shard.map(|s| s.uuid).as_deref(), Some("uuid-logs"));
+    assert_eq!(get.shard().map(|s| s.uuid.as_str()), Some("uuid-logs"));
 }
