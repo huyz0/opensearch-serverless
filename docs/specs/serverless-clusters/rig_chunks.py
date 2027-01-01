@@ -82,14 +82,17 @@ def main():
         must(a, "POST", "/_aliases", {"actions": [
             {"remove": {"index": "acme_x", "alias": "acme_all"}},
             {"remove": {"index": "globex_x", "alias": "acme_all"}}]})
-        def stopped_at(prefix):
-            """Runs the chunked move and kills it as a line starts `prefix`."""
+        def stopped_at(prefix, then=None):
+            """Runs the chunked move and kills it as a line starts `prefix`,
+            or, given `then`, at the first line after it that `then` takes."""
             run = subprocess.Popen([sys.executable, str(TOOL), *clusters, *wide,
                                     "--settle-seconds", "0.5"],
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            seen = False
             for line in run.stdout:
                 print(line, end="")
-                if line.startswith(prefix):
+                seen = seen or line.startswith(prefix)
+                if seen and (then is None or then(line)):
                     run.kill()
                     break
             run.wait(timeout=30)
@@ -105,8 +108,11 @@ def main():
         if left:
             raise SystemExit(f"FAIL: chunks left open after the call-off: {left}")
         # Run again: the span a still owns moves in chunks afresh; stopped
-        # as its last chunk begins, a third run goes on from its record.
-        stopped_at("chunk 2 of 2")
+        # right after the last chunk's flip is written, before its record
+        # says so, a third run finds that record on a (the map no longer
+        # names a) and brings it.
+        stopped_at("chunk 2 of 2", lambda line: line.startswith("epoch ") and ">" not in line)
+        print(f"open on a after the stop: {open_chunks(a)}")
         rc, err = tool(*clusters, *wide)
         if rc != 0:
             raise SystemExit(f"FAIL: the chunked move resumed: {err}")

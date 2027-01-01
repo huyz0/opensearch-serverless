@@ -65,7 +65,13 @@ def run(make, lo, hi, to, asked):
         except Lost as e:
             # Another run's map stands: read again; the chunks this run
             # took are taken again from their records.
-            wide.lost(e)
+            try:
+                wide.lost(e)
+            except plan.Refused:
+                taken = [(m["lo"], m["hi"]) for _, m in records(wide, lo, hi, to)
+                         if m.get("step") == "moving"]
+                call_off(make, taken, "the map kept changing")
+                raise
 
 
 def run_once(make, wide, lo, hi, to, asked):
@@ -78,9 +84,13 @@ def run_once(make, wide, lo, hi, to, asked):
     if plan.step(where, to) != "start":
         return resume(make, wide, lo, hi, to, asked)
     source = where[1]
+    found = records(wide, lo, hi, to)
+    if any(m.get("step") not in ("moving", *record.PAST_FLIP) for _, m in found):
+        # A chunk being called off, or frozen by a run stopped midway.
+        return resume(make, wide, lo, hi, to, asked)
     # A run stopped after taking its chunks and before the start: the same
     # chunks are taken again.
-    cuts = own_chunks(records(wide, lo, hi, to), lo, hi)
+    cuts = own_chunks(found, lo, hi)
     if not cuts:
         free = MAX_OPEN - SPARE_OPEN - held(wide, source)
         cuts = spans(lo, hi, width_for(lo, hi, asked, free))
@@ -176,27 +186,31 @@ def abort(make, lo, hi, to):
     """Calls off every chunk of a chunked move still open, each by its
     record; chunks already flipped stay with the target."""
     wide = make(lo, hi)
-    for _, m in records(wide, lo, hi, to):
-        if m.get("step") not in record.PAST_FLIP:
-            say(f"chunk {m['lo']}-{m['hi']}: calling it off")
-            make(m["lo"], m["hi"]).abort()
+    open_ = [(m["lo"], m["hi"]) for _, m in records(wide, lo, hi, to)
+             if m.get("step") not in record.PAST_FLIP]
+    call_off(make, sorted(open_), f"slots {lo}-{hi} called off")
 
 
 def resume(make, wide, lo, hi, to, asked):
     """A chunked move stopped midway: each chunk still open, found from its
     record, goes on as a plain move of its span (one being called off is
-    called off); then any range of the span its owner still holds, no move
-    open on it, is moved in chunks afresh."""
+    called off, and the run then stops, as a plain move refuses one); then
+    any range of the span its owner still holds, no move open on it, is
+    moved in chunks afresh."""
+    called = False
     for _, m in sorted(records(wide, lo, hi, to), key=lambda e: e[1]["lo"]):
+        a, b = m["lo"], m["hi"]
         if m.get("step") in record.PAST_FLIP:
             continue
-        a, b = m["lo"], m["hi"]
-        if m.get("step") == "calling_off":
+        elif m.get("step") == "calling_off":
             say(f"chunk {a}-{b}: calling it off, as a run before began to")
             make(a, b).abort()
+            called = True
         else:
             say(f"chunk {a}-{b}: going on as a move of its own")
             make(a, b).run()
+    if called:
+        raise plan.Refused("chunks a run began to call off are called off: run again to move")
     current = wide.read_won()
     for r in current.ranges:
         if r.hi < lo or r.lo > hi or r.owner == to:
