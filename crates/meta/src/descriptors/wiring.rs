@@ -204,6 +204,31 @@ impl DescriptorStore {
         self.create_asking(record, Some((check, true)), now_millis, buf)
     }
 
+    /// [`DescriptorStore::create_alias`] for an alias or data stream
+    /// arriving in a slot move: the place check is asked in its arriving
+    /// form ([`CreateCheck::check_arriving`]), then the store's own check.
+    ///
+    /// # Errors
+    ///
+    /// As [`DescriptorStore::create_alias`].
+    pub fn create_alias_arriving(
+        &self,
+        record: &oss_format::AliasRecord<'_>,
+        now_millis: i64,
+        buf: &mut [u8],
+    ) -> Result<u64, MetaError> {
+        let key = self.key(&record.name)?;
+        let len = record.write(buf)?;
+        self.check_place_arriving(&record.name)?;
+        if let Some(check) = &self.create_check {
+            check.check(&record.name)?;
+        }
+        self.bump_create(&record.name)?;
+        let generation = self.create_value(&key, prefix(buf, len), now_millis)?;
+        self.applied(&record.name);
+        Ok(generation)
+    }
+
     /// Creates the index `record` names, asking `check`, or the store's own
     /// check when it is `None`, then bumping its change stripe.
     pub(super) fn create_asking(

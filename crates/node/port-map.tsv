@@ -1961,6 +1961,7 @@ src/replication_route/move_warnings.rs	new		health's warnings of slot moves that
 src/replication_route/move_warnings_tests.rs	new		each kind of slot move warning, the lagging second read, the grace past the hold, a filling register
 src/replication_route/move_names.rs	new		the names a slot move's run sealed, posted in parts to its record, and the retire's page of names read from them or from the catalog
 src/replication_route/move_names_tests.rs	new		parts posted in order, the last closing the list, only the driving run while frozen, a body's bounds
+src/replication_route/carry.rs	new		the target's copy of an alias or data stream a slot move carries, read from the source's store, and its drop when the move is called off
 src/replication_route/move_record_route.rs	new		the routes that take, step and read a slot move's record, the open register moved by compare-and-swap
 src/stock/stock_shards/merge_runs.rs	new		a stock copy merge taken after a refresh, run on its own thread without the copy lock and published holding it; Java ConcurrentMergeScheduler runs merges on merge threads
 src/stock/stock_shards/merge_runs_tests.rs	new		tests of merges running off the copy lock and ended by shut and reset

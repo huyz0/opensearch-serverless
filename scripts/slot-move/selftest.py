@@ -163,6 +163,12 @@ def main():
 
     assert plan.kind_of("x", {"x": {}}) == "index"
     assert plan.kind_of("x", {"y": {}}) == "other"
+    # The server's slot of a name, a backing index with its stream's.
+    assert plan.slot_of("tenant-42_x", "_") == 3554
+    assert plan.slot_of(".ds-tenant-42_logs-000001", "_") == 3554
+    assert plan.tenant_key(".ds-logs-x", "_") == ".ds-logs-x"
+    assert plan.tenant_key("acme", "_") == "acme"
+    assert plan.tenant_key("_x", "_") == "_x"
     assert plan.kind_of("x", None) == "gone"
     assert plan.origin_ids("a=http://h:1,b=https://g") == {"a", "b"}
     assert plan.origin_ids("") == set()

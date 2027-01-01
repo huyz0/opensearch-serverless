@@ -316,7 +316,7 @@ fn a_move_called_off_drops_the_targets_copy_and_lifts_the_seal() {
 }
 
 /// Waits until the target's follow ended its first copy, by its record.
-fn synced(root: &std::path::Path) {
+pub(crate) fn synced(root: &std::path::Path) {
     let record = root.join("replications").join("tenant-42_x");
     let started = std::time::Instant::now();
     loop {
