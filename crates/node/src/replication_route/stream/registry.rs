@@ -169,7 +169,7 @@ impl ReplicationService {
     /// held by the next read.
     pub(super) fn read_bucket(&self, b: u32, tuning: &Tuning) {
         let root = bucket::replications(&self.base);
-        let entries = match bucket::scan_unended(&*self.store, &root, b) {
+        let entries = match bucket::scan_pruning(&*self.store, &root, b) {
             Ok(entries) => entries,
             Err(e) => {
                 oss_obs::warn!(
@@ -318,7 +318,7 @@ impl ReplicationService {
 
     /// Reads follow `follower`'s record, one GET, and holds it while it is
     /// `syncing`, or drops it. Read from a registry entry started at
-    /// `entry`, a follow that ended has its entry marked final, and an
+    /// `entry`, a follow that ended has its entry removed, and an
     /// entry with no record past [`ORPHAN_GRACE_MILLIS`] is removed: no read
     /// serves either again.
     fn consider(&self, follower: &str, b: u32, entry: Option<u64>, tuning: &Tuning) {
@@ -349,7 +349,7 @@ impl ReplicationService {
             Ok(Some((record, _))) => {
                 self.drop_named(follower);
                 if entry == Some(record.started_millis) {
-                    self.mark_final(&record);
+                    self.remove_entry(&record);
                 }
             }
             Ok(None) => {

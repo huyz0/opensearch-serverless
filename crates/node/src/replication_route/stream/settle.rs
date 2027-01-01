@@ -79,7 +79,7 @@ impl ReplicationService {
     /// Writes `follow`'s record as `state` with `reason`, from
     /// `generation`, and keeps the generation written; a follow the write
     /// finds no longer this one is dropped and its janitor told. A failed
-    /// follow's registry entry is marked final, and a paused one's paused,
+    /// follow's registry entry is removed, and a paused one's marked paused,
     /// so no read serves it again.
     fn write_follow(&self, follow: &Arc<Follow>, generation: u64, state: State, reason: Reason) {
         let written = self.rewrite(follow, generation, state, reason);
@@ -93,7 +93,7 @@ impl ReplicationService {
                 }
                 drop(inner);
                 match state {
-                    State::Failed => self.mark_final(follow),
+                    State::Failed => self.remove_entry(follow),
                     State::Paused => self.mark_paused_or_warn(follow, true),
                     _ => {}
                 }
@@ -123,10 +123,11 @@ impl ReplicationService {
         }
     }
 
-    /// Marks `follow`'s registry entry final: one write, once.
-    pub(in super::super) fn mark_final(&self, follow: &Follow) {
+    /// Removes `follow`'s registry entry, if it is still this follow's:
+    /// one page walk and one write, once.
+    pub(in super::super) fn remove_entry(&self, follow: &Follow) {
         let marked = self.bucket_count().and_then(|count| {
-            bucket::mark_final(
+            bucket::remove(
                 &*self.store,
                 &bucket::replications(&self.base),
                 count,
@@ -136,7 +137,7 @@ impl ReplicationService {
         });
         if let Err(e) = marked {
             oss_obs::warn!(
-                "replication entry not marked final",
+                "replication entry of an ended follow not removed",
                 index = follow.follower.as_str(),
                 reason = e.as_str()
             );

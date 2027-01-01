@@ -119,7 +119,7 @@ pub fn mark_paused(
     } else {
         (State::Paused, State::Active)
     };
-    super::bucket::change(store, base, count, id, |entries, at| {
+    super::bucket_change::change(store, base, count, id, |entries, at| {
         let Some(entry) = entries.get_mut(at) else {
             return false;
         };

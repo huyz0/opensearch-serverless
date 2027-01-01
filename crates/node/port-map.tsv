@@ -1761,6 +1761,8 @@ src/writer/migrate/moving_ask_tests.rs	new		unit tests of the seal asked where a
 src/writer/migrate/nudge.rs	new		the in-memory seats through which another node tells a running migration its record changed (ADR 0220); no Java counterpart
 src/writer/migrate/bucket.rs	new		the registry of migration runs in fixed-count bucket registers (ADR 0220 item 13); no Java counterpart
 src/writer/migrate/bucket_read.rs	new		the migration registry's bucket count and the active runs of one bucket; no Java counterpart
+src/writer/migrate/bucket_change.rs	new		one run's registry entry changed in place, and ended follows left out of the pages rewritten; no Java counterpart
+src/writer/migrate/bucket_change_tests.rs	new		tests of ended follows pruned from the registry and entries removed for the start they name
 src/writer/migrate/bucket_tests.rs	new		tests of the migration registry's buckets
 src/writer/migrate/settings.rs	new		the persisted serverless.migration.* settings of ADR 0220
 src/writer/migrate/subset.rs	new		the restricted subset query a migration copies, decided on one document as the index decides it; no Java counterpart
