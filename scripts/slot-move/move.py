@@ -6,7 +6,7 @@ decisions, this file the calls.
   move.py --cluster a=http://a:9200 --cluster b=http://b:9200 [--cluster ...]
           --slots LO-HI --to B --remote ALIAS [--user USER:PASS]
           [--stop-before-flip] [--abort] [--wait-seconds 600]
-          [--settle-seconds S]
+          [--settle-seconds S] [--chunk-slots N]
   move.py --cluster ... --slots LO-HI --to B --retire --from A
 
 Every cluster with an origin is named with `--cluster id=url`, its id as
@@ -82,6 +82,14 @@ frozen span is thawed first (so no flip can follow), then each copy the
 target's follows made is dropped, each index on the source is unsealed,
 and the span goes back to its owner.
 
+`--chunk-slots N` moves a wide span in chunks of N whole slots, each its
+own move with its own record (AC-50, chunks.py): every chunk moves in one
+epoch, the span is listed once and each chunk's aliases checked against
+the chunk, every index is followed, then each chunk is frozen, landed and
+flipped in turn, so a tenant is refused writes only while its own chunk
+is frozen. Run again after a stop, each chunk still open goes on as a
+plain move; with `--abort`, each is called off.
+
 `--retire --from A`, once the span is the target's, retires A's sealed
 copies (AC-37): it pages through the names A holds in the span, skips
 names gone already, checks the target holds an index of each name
@@ -110,10 +118,11 @@ import urllib.request
 
 import abort
 import carry
+import chunks
 import plan
 import record
 import retire
-from common import LONG, POLL, q, say
+from common import LONG, POLL, Lost, q, say
 
 SLOTS_KEY = "serverless.clusters.slots"
 SELF_KEY = "serverless.clusters.self"
@@ -204,10 +213,6 @@ def permanent(answer):
     a breaker's whole limit."""
     error = (answer or {}).get("error") if isinstance(answer, dict) else None
     return isinstance(error, dict) and error.get("durability") == "PERMANENT"
-
-
-class Lost(Exception):
-    """Another run's map stands where this run's write was refused."""
 
 
 class Move:
@@ -483,7 +488,9 @@ class Move:
                 continue
             self.settle_once()
             if todo == "follow":
-                self.follow(source, current.epoch)
+                # A chunk of a wide move was followed with the others.
+                if self.followed is None:
+                    self.follow(source, current.epoch)
                 self.frozen_at = int(time.time() * 1000)
                 self.write(plan.with_span(current, self.lo, self.hi, source, self.to, True), source)
             else:
@@ -495,9 +502,9 @@ class Move:
                 gained = max(self.frozen_at or int(time.time() * 1000), plan.latest_gained(current))
                 self.write(plan.with_span(current, self.lo, self.hi, self.to, gained=gained), source)
 
-    def follow(self, source, epoch):
+    def follow(self, source, epoch, names=None):
         tgt = self.clusters[self.to]
-        names = self.names(source, epoch)
+        names = self.names(source, epoch) if names is None else names
         carry.check_span(self, names)
         carry.check_templates(self, names)
         indices = [name for name, kind in names if kind == "index"]
@@ -610,6 +617,8 @@ def main(argv=None):
     p.add_argument("--retire", action="store_true")
     p.add_argument("--from", dest="source")
     p.add_argument("--take-from-job", action="store_true")
+    p.add_argument("--chunk-slots", type=int, default=0,
+                   help="move the span in chunks of this many slots, each its own move (AC-50)")
     p.add_argument("--workers", type=int, default=WORKERS,
                    help="calls of one step asked at once (1 asks them in turn)")
     args = p.parse_args(argv)
@@ -627,6 +636,18 @@ def main(argv=None):
         p.error("--remote names the alias the target reads the source's store under")
     try:
         lo, hi = plan.span(args.slots)
+
+        def make(a, b):
+            return Move(clusters, a, b, args.to, args.remote, args.wait_seconds,
+                        args.stop_before_flip, args.settle_seconds, args.workers)
+        if args.chunk_slots > 0 and (args.retire or args.stop_before_flip):
+            p.error("--chunk-slots takes no --retire or --stop-before-flip")
+        if args.chunk_slots > 0:
+            if args.abort:
+                chunks.abort(make, lo, hi, args.to)
+            else:
+                chunks.run(make, lo, hi, args.to, args.chunk_slots)
+            return 0
         move = Move(clusters, lo, hi, args.to, args.remote, args.wait_seconds,
                     args.stop_before_flip, args.settle_seconds, args.workers)
         if args.retire:
