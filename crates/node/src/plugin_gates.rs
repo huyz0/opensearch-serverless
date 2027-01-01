@@ -74,6 +74,82 @@ pub struct PluginGates {
     /// `serverless.clusters.*`: the slot map every create here is checked against.
     #[cfg(feature = "writer")]
     pub(crate) clusters: Arc<crate::settings::clusters_live::LiveClusters>,
+    /// What health shows of this cluster's slot moves, set once the
+    /// replication routes are mounted.
+    #[cfg(feature = "writer")]
+    pub(crate) move_warnings: MoveWarnings,
+}
+
+/// One part of `_cluster/health`'s `serverless_warnings`.
+pub trait HealthWarnings: Send + Sync {
+    /// The part's keys as one JSON object, or `None` to show nothing;
+    /// asked once an answer.
+    fn warnings(&self) -> Option<String>;
+}
+
+/// Where the slot moves' warnings are set, once.
+#[derive(Clone, Default)]
+pub struct MoveWarnings(Arc<std::sync::OnceLock<Arc<dyn HealthWarnings>>>);
+
+impl std::fmt::Debug for MoveWarnings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.get().is_some() {
+            "MoveWarnings(set)"
+        } else {
+            "MoveWarnings"
+        })
+    }
+}
+
+impl MoveWarnings {
+    /// Sets the warnings; a second set is ignored (one mount a node).
+    pub(crate) fn set(&self, warnings: Arc<dyn HealthWarnings>) {
+        let _ = self.0.set(warnings);
+    }
+}
+
+/// `serverless_warnings`: every part's keys in one object. Node stats show
+/// the stock check's own counters alone.
+struct AllWarnings {
+    stock: Option<Arc<dyn StockWatch>>,
+    moves: Option<MoveWarnings>,
+}
+
+impl StockWatch for AllWarnings {
+    fn warnings(&self) -> Option<String> {
+        let stock = self.stock.as_ref().and_then(|s| s.warnings());
+        let moves = (self.moves.as_ref())
+            .and_then(|m| m.0.get())
+            .and_then(|m| m.warnings());
+        merged(&[stock, moves])
+    }
+
+    fn stats(&self) -> Option<String> {
+        self.stock.as_ref()?.stats()
+    }
+}
+
+/// The objects of `parts` as one: their keys, in order; none when no part
+/// has a key.
+fn merged(parts: &[Option<String>]) -> Option<String> {
+    // ALLOC: one object a health answer, the parts' bytes.
+    let mut out = String::from("{");
+    for part in parts.iter().flatten() {
+        let keys = part
+            .trim()
+            .strip_prefix('{')
+            .and_then(|p| p.strip_suffix('}'))
+            .unwrap_or_default()
+            .trim();
+        if keys.is_empty() {
+            continue;
+        }
+        if out.len() > 1 {
+            out.push(',');
+        }
+        out.push_str(keys);
+    }
+    (out.len() > 1).then(|| out + "}")
 }
 
 /// A route node's check of the stock cluster, as health and node stats show
@@ -193,16 +269,19 @@ impl PluginGates {
         self.clusters.answered();
     }
 
-    /// What `_cluster/health` shows of a route node's check of the stock
-    /// cluster (ADR 0218 section 9); none on a node without every role.
+    /// What `_cluster/health` shows under `serverless_warnings`: a route
+    /// node's check of the stock cluster (ADR 0218 section 9; only with
+    /// every role) and this cluster's slot moves.
     #[cfg(all(feature = "reader", feature = "writer"))]
     pub(crate) fn stock_warnings(&self) -> Option<crate::health_route::Warnings> {
         #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
-        {
-            Some(Arc::clone(&self.stock_upstream) as crate::health_route::Warnings)
-        }
+        let stock = Some(Arc::clone(&self.stock_upstream) as Arc<dyn StockWatch>);
         #[cfg(not(all(feature = "reader", feature = "writer", feature = "coordinator")))]
-        None
+        let stock = None;
+        Some(Arc::new(AllWarnings {
+            stock,
+            moves: Some(self.move_warnings.clone()),
+        }))
     }
 
     /// Sets each flag from a node's start configuration, before the register
@@ -246,6 +325,24 @@ impl PluginGates {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+
+    #[test]
+    fn the_parts_keys_are_merged_in_order() {
+        let merged = |parts: &[Option<&str>]| {
+            let parts: Vec<Option<String>> = parts.iter().map(|p| p.map(str::to_owned)).collect();
+            super::merged(&parts)
+        };
+        assert_eq!(merged(&[None, None]), None);
+        assert_eq!(merged(&[Some("{}"), Some(" { } ")]), None);
+        assert_eq!(
+            merged(&[Some(r#"{"a":1,"b":[2]}"#), None]).as_deref(),
+            Some(r#"{"a":1,"b":[2]}"#)
+        );
+        assert_eq!(
+            merged(&[Some(r#"{"a":1}"#), Some(r#"{"slot_moves":{"open":3}}"#)]).as_deref(),
+            Some(r#"{"a":1,"slot_moves":{"open":3}}"#)
+        );
+    }
 
     use super::PluginGates;
     use oss_types::settings::Source;

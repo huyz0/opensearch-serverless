@@ -21,10 +21,14 @@ pub(super) const MAX_OPEN: usize = 32;
 pub(super) const MAX_OPEN_BYTES: usize = 64 << 10;
 /// The most bytes of a run id.
 const MAX_RUN_BYTES: usize = 64;
-/// The format of an entry this build writes and reads. An entry of a later
-/// format is refused, not rewritten: a node would drop the fields it does
-/// not know.
+/// The format of an entry this build writes, but for a kept one. An entry
+/// of a later format is refused, not rewritten: a node would drop the
+/// fields it does not know.
 const FORMAT: u64 = 1;
+/// The format of an entry kept after it ended ([`Entry::kept`]): a build
+/// that does not know it refuses the register instead of sweeping the
+/// entry out, so its warning is not lost.
+const KEPT_FORMAT: u64 = 2;
 /// The most bytes the names a retire left take in an entry's JSON, each
 /// counted escaped with its quotes and comma, so 32 entries with their
 /// progress fit [`MAX_OPEN_BYTES`].
@@ -174,6 +178,13 @@ fn escaped_len(name: &str) -> usize {
 }
 
 impl Entry {
+    /// Whether the move ended retired with names left (aliases, data
+    /// streams, indices not sealed): it stays in the open register, where
+    /// health warns of it, until an administrator acknowledges it.
+    pub(super) fn kept(&self) -> bool {
+        self.step == Step::Retired && self.retire.left > 0
+    }
+
     /// The move's id: its span, target, start epoch and start time, so a
     /// move opened again at the same epoch after one ended is another.
     pub(super) fn id(&self) -> String {
@@ -214,7 +225,9 @@ impl Refusal {
             Self::Overlaps(other) => {
                 format!("an open slot move [{other}] holds a slot of this span; end it first")
             }
-            Self::Full => format!("{MAX_OPEN} slot moves are open from this cluster"),
+            Self::Full => format!(
+                "{MAX_OPEN} slot moves are open from this cluster: end one, or acknowledge a retired one that left names (POST {ACKNOWLEDGE}?id=)"
+            ),
             Self::NotOpen => format!("no slot move [{id}] is open from this cluster"),
             Self::Taken(run) => format!("slot move [{id}] is driven by run [{run}]"),
             Self::Order(from, to) => format!(
@@ -226,6 +239,9 @@ impl Refusal {
         }
     }
 }
+
+/// The route that takes a kept move out of the open register.
+pub(super) const ACKNOWLEDGE: &str = "/_serverless/slot_moves/_record/_acknowledge";
 
 /// What a run names: a span from this cluster to a target.
 pub(super) struct Named<'a> {
@@ -358,11 +374,12 @@ pub(super) fn checkpoint(
 }
 
 /// Takes the ended moves out of `open`, for the caller to write each one's
-/// record before `open` is written without them.
+/// record before `open` is written without them; a [kept](Entry::kept) one
+/// stays.
 pub(super) fn take_ended(open: &mut Vec<Entry>) -> Vec<Entry> {
     let (ended, kept) = std::mem::take(open)
         .into_iter()
-        .partition(|e| e.step.ends());
+        .partition(|e| e.step.ends() && !e.kept());
     *open = kept;
     ended
 }

@@ -13,6 +13,7 @@ mod bootstrap;
 mod mark;
 mod move_record;
 mod move_record_route;
+mod move_warnings;
 mod moving;
 mod moving_ends;
 mod pause;
@@ -229,6 +230,12 @@ pub(crate) fn mount(
         retire_job: Arc::default(),
     });
     retire_job::start(&service);
+    config
+        .live
+        .move_warnings
+        .set(Arc::new(move_warnings::MoveWarnings::new(Arc::clone(
+            &service,
+        ))));
     if service.enabled {
         stream::start(&service);
     }
@@ -245,7 +252,7 @@ fn routes(router: Router, service: Arc<ReplicationService>) -> Result<Router, Ro
     let (follow_move, land) = (Arc::clone(&service), Arc::clone(&service));
     let (followed, drop) = (Arc::clone(&service), Arc::clone(&service));
     let (take_move, step_move) = (Arc::clone(&service), Arc::clone(&service));
-    let read_moves = Arc::clone(&service);
+    let (read_moves, acknowledge) = (Arc::clone(&service), Arc::clone(&service));
     let retire = service;
     router
         .route(
@@ -259,6 +266,14 @@ fn routes(router: Router, service: Arc<ReplicationService>) -> Result<Router, Ro
             "/_serverless/slot_moves/_record/_step",
             move_record_route::PARAMS,
             move |req: &mut Request<'_>, resp: &mut Response<'_>| step_move.step_move(req, resp),
+        )?
+        .route(
+            Method::Post,
+            move_record::ACKNOWLEDGE,
+            move_record_route::PARAMS,
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| {
+                acknowledge.acknowledge(req, resp)
+            },
         )?
         .route(
             Method::Get,
