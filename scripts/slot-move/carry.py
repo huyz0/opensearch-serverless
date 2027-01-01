@@ -7,26 +7,18 @@ from common import LONG, q, say
 
 def carried(names):
     """The aliases and data streams among a listing's `(name, kind)`."""
-    return [name for name, kind in names if kind in ("alias", "stream", "other")]
+    return [name for name, kind in names if kind in ("alias", "stream")]
 
 
-def check_span(move, source, names):
+def check_span(move, names):
     """Refuses a span whose aliases reach outside it: an alias or data
     stream in the span naming a member outside it, or an index in the span
     named by an alias outside it. Either would split what a search through
     the alias returns."""
-    src = move.clusters[source]
-    inside = lambda name: move.lo <= plan.slot_of(name, move.separator) <= move.hi
     outside = []
-    for name in carried(names):
-        outside += [f"{m} (of {name})" for m in move.members.get(name, []) if not inside(m)]
-
-    def named_by(name):
-        answer = move.ask(src, "GET", f"/{q(name)}/_alias", ok=(200, 404))
-        aliases = ((answer or {}).get(name) or {}).get("aliases") or {}
-        return [f"{a} (naming {name})" for a in aliases if not inside(a)]
-    for found in move.each([name for name, kind in names if kind == "index"], named_by):
-        outside += found
+    for name, kind in names:
+        word = "naming" if kind == "index" else "of"
+        outside += [f"{other} ({word} {name})" for other in move.outside.get(name, [])]
     if outside:
         raise plan.Refused(f"aliases reach outside slots {move.lo}-{move.hi}: {sorted(outside)}; "
                            "change them, or run again with --abort")
