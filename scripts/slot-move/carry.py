@@ -20,12 +20,13 @@ def check_span(move, source, names):
     outside = []
     for name in carried(names):
         outside += [f"{m} (of {name})" for m in move.members.get(name, []) if not inside(m)]
-    for name, kind in names:
-        if kind != "index":
-            continue
+
+    def named_by(name):
         answer = move.ask(src, "GET", f"/{q(name)}/_alias", ok=(200, 404))
         aliases = ((answer or {}).get(name) or {}).get("aliases") or {}
-        outside += [f"{a} (naming {name})" for a in aliases if not inside(a)]
+        return [f"{a} (naming {name})" for a in aliases if not inside(a)]
+    for found in move.each([name for name, kind in names if kind == "index"], named_by):
+        outside += found
     if outside:
         raise plan.Refused(f"aliases reach outside slots {move.lo}-{move.hi}: {sorted(outside)}; "
                            "change them, or run again with --abort")

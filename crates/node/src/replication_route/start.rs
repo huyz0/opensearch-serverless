@@ -166,6 +166,10 @@ impl ReplicationService {
                 format!("index [{follower}] already exists"),
             ));
         }
+        // The first copy's buffers, before anything is written: a node
+        // without the memory answers 429, to be asked again, and starts
+        // nothing.
+        let reserved = super::bootstrap::reserve_copy(&self.budget)?;
         let (remote, leader_base) = self.remote(&alias)?;
         let leader: Arc<dyn BlobStore> = Arc::new(remote);
         let read = RemoteStore::new(Arc::clone(&leader), &leader_base)
@@ -222,6 +226,7 @@ impl ReplicationService {
             generation,
             leader,
             leader_base,
+            reserved: std::sync::Mutex::new(Some(reserved)),
         })?;
         self.nudge_server(&follower);
         Ok(())
