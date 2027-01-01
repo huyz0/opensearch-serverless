@@ -6,7 +6,7 @@ The second part of [search-typed-keys-metrics](../search-typed-keys-metrics/SPEC
 
 ## Change
 
-- A bucket aggregation's key is written `type#name` with the type of its result class: `lterms` (a `terms` of an integer, long or date field), `sterms` (a keyword field), `histogram`, `date_histogram`, `range`, `filters`, `filter` and `composite`.
+- A bucket aggregation's key is written `type#name` with the type of its result class: `lterms` (a `terms` of an integer, long or date field), `sterms` (a keyword field), `histogram`, `date_histogram`, `range`, `date_range` (an `InternalDateRange`, mapped field or not), `filters`, `filter` and `composite`.
 - The sub-aggregations of every bucket are typed in the same way, at every depth, metric or bucket (`max#m` inside `lterms#t`).
 - It holds over one index and over several, since both write through the same writer, with the setting held for the one write in a thread-local scope so the bucket writers need no parameter.
 - `nested` and `reverse_nested` are [their own spec](../search-typed-keys-nested/SPEC.md); before it they answered 400 beside `typed_keys`.
