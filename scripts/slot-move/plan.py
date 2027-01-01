@@ -198,6 +198,31 @@ def origin_ids(text):
     return {part.partition("=")[0] for part in text.split(",") if part}
 
 
+BACKING_PREFIX = ".ds-"
+
+
+def tenant_key(name, separator):
+    """A name's tenant key, as the server's `tenant_key`: a data stream's
+    backing index `.ds-<stream>-<digits>` takes its stream's, then the
+    prefix before `separator` (the whole name without one)."""
+    if name.startswith(BACKING_PREFIX):
+        stream, _, generation = name[len(BACKING_PREFIX):].rpartition("-")
+        if stream and generation.isdigit() and generation.isascii():
+            name = stream
+    if not separator:
+        return name
+    key, found, _ = name.partition(separator)
+    return key if found and key else name
+
+
+def slot_of(name, separator):
+    """A name's slot: FNV-1a (64 bits) of its tenant key, modulo 16,384."""
+    h = 0xcbf29ce484222325
+    for b in tenant_key(name, separator).encode():
+        h = ((h ^ b) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
+    return h & 16383
+
+
 def kind_of(name, settings_answer):
     """What a listed name is, from the source's `GET /<name>/_settings`
     answer (None for 404): "index", "other" when it names other indices,

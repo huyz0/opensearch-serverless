@@ -134,6 +134,22 @@ impl RemoteStore {
         })
     }
 
+    /// Reads `name`'s register as stored, whatever it holds: one GET;
+    /// `None` for no register.
+    ///
+    /// # Errors
+    ///
+    /// [`RemoteError::Format`] for a name no key holds;
+    /// [`RemoteError::Store`].
+    pub fn name_value(&self, name: &str) -> Result<Option<Vec<u8>>, RemoteError> {
+        let key = descriptor_key(&self.base, name).map_err(|e| format_error(&e))?;
+        match self.read(&key, DESCRIPTOR_READ_BYTES) {
+            Ok((_, value)) => Ok(Some(value)),
+            Err(RemoteError::Missing) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     /// Reads an index's descriptor register: one GET.
     ///
     /// # Errors

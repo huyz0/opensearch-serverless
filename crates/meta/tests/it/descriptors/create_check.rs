@@ -226,3 +226,48 @@ fn only_a_copy_arriving_in_a_move_is_created_in_a_slot_that_moves_here() {
         assert!(d.check_create("moving-other").is_err());
     }
 }
+
+#[test]
+fn an_alias_arriving_in_a_move_is_created_where_its_own_create_is_refused() {
+    use oss_meta::{AliasClock, AliasMutations, AliasRecord};
+    for b in all() {
+        let d = b
+            .descriptors(DeleteMode::Tombstone)
+            .place_creates_with(Arc::new(MovingHere));
+        let mut buf = vec![0u8; 4096];
+        d.create_arriving(
+            &IndexRecord::new("moving-a", "u", 1),
+            &HeldElsewhere,
+            NOW,
+            &mut buf,
+        )
+        .unwrap();
+        let now = || NOW;
+        let pause = |_: std::time::Duration| {};
+        let mut aliases = AliasMutations::new(
+            &d,
+            AliasClock {
+                now_millis: &now,
+                pause: &pause,
+            },
+            30_000,
+            4096,
+        );
+        let alias = AliasRecord::new("moving-all", &["moving-a"]);
+        assert!(matches!(
+            aliases.create_alias(&alias),
+            Err(MetaError::Refused { status: 503, .. })
+        ));
+        aliases.create_alias_arriving(&alias).unwrap();
+        // Created once: asked again, the name is taken.
+        assert!(matches!(
+            aliases.create_alias_arriving(&alias),
+            Err(MetaError::AlreadyExists)
+        ));
+        let mut read = vec![0u8; 4096];
+        match d.resolve_raw("moving-all", &mut read).unwrap().target {
+            oss_meta::Target::Alias(found) => assert_eq!(found.published(), alias),
+            other => panic!("{other:?}"),
+        }
+    }
+}

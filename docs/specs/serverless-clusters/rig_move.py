@@ -5,7 +5,8 @@ tenant-42's index with every document a acknowledged, stopped before
 its flip and resumed by a second run, writes acknowledged by the source
 while it follows reaching the target; then a move of tenant-7's slots is called off after its
 land and a, the owner, takes writes again with b holding no copy; and a
-move of a span holding an alias is refused and called off; last, a
+move of a span whose alias reaches outside it is refused and called off,
+then moved with that alias gone, carrying the alias inside it (AC-43); last, a
 retires its sealed copy of tenant-42's index once the hold passed (AC-37,
 about 6 minutes).
 
@@ -201,14 +202,16 @@ def main():
         listed = must(b, "GET", "/_cat/indices?format=json")
         if any(i["index"] == "tenant-7_y" for i in listed):
             raise SystemExit(f"FAIL: b keeps a copy after the abort: {listed}")
-        # tenant-8 is slot 8512, with an alias: the move refuses it at its
+        # tenant-8 is slot 8512, with an alias inside the span and one
+        # outside it (tenant-1 is slot 12427): the move refuses it at its
         # follow, and is called off.
         must(a, "PUT", "/tenant-8_z", {"settings": {"number_of_shards": 1},
-                                       "aliases": {"tenant-8_all": {}}})
+                                       "aliases": {"tenant-8_all": {"is_write_index": True},
+                                                   "tenant-1_cross": {}}})
         rc, err = tool(*clusters, "--slots", "8000-9000", "--to", "b", "--remote", "src",
                        "--wait-seconds", "120")
-        if rc == 0 or "aliases or data streams" not in err:
-            raise SystemExit(f"FAIL: a move with an alias went on: {rc} {err}")
+        if rc == 0 or "reach outside" not in err:
+            raise SystemExit(f"FAIL: a move with an alias reaching out went on: {rc} {err}")
         rc, err = tool(*clusters, "--slots", "8000-9000", "--to", "b", "--abort",
                        "--wait-seconds", "120")
         if rc != 0:
@@ -218,6 +221,18 @@ def main():
         moves = must(a, "GET", "/_serverless/slot_moves/_record")["moves"]
         if [m["id"] for m in moves] != [moved_id]:
             raise SystemExit(f"FAIL: a's open moves after the aborts: {moves}")
+        # AC-43: with the alias outside the span gone, the move carries
+        # the one inside it, and b serves it after the flip.
+        must(a, "DELETE", "/tenant-8_z/_alias/tenant-1_cross")
+        rc, err = tool(*clusters, "--slots", "8000-9000", "--to", "b", "--remote", "src",
+                       "--wait-seconds", "120")
+        if rc != 0:
+            raise SystemExit(f"FAIL: the move with an alias: {rc} {err}")
+        must(b, "POST", "/tenant-8_all/_doc/2?refresh=true", {"n": 2})
+        for url in (a, b):
+            if count(url, "tenant-8_all") != 2:
+                raise SystemExit(f"FAIL: {url} counts {count(url, 'tenant-8_all')} through "
+                                 "the carried alias, not 2")
         print("map:", must(a, "GET", "/_cluster/settings?flat_settings=true")
               ["persistent"]["serverless.clusters.slots"])
         # AC-37: a retires its sealed copy of tenant-42's index once the
@@ -239,7 +254,9 @@ def main():
         rc, err = tool(*clusters, "--slots", "0-5000", "--to", "b", "--retire", "--from", "a")
         if rc != 0:
             raise SystemExit(f"FAIL: a retire run again: {err}")
-        if must(a, "GET", "/_serverless/slot_moves/_record")["moves"]:
+        # The alias's move stays open: its retire is not the tool's.
+        if any(m["id"] == moved_id
+               for m in must(a, "GET", "/_serverless/slot_moves/_record")["moves"]):
             raise SystemExit("FAIL: the retired move is still open")
         ended = must(a, "GET", f"/_serverless/slot_moves/_record?id={moved_id}")
         if ended["step"] != "retired" or "flip_epoch" not in ended:

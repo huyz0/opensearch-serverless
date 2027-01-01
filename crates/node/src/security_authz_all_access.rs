@@ -127,6 +127,7 @@ pub(crate) const ALL_ACCESS: &[&str] = &[
     "/_serverless/slot_moves/_record/_step",
     "/_serverless/slot_moves/_record/_acknowledge",
     "/_serverless/slot_moves/_record/_names",
+    "/_serverless/slot_moves/_carry",
     "/_serverless/slot_moves/_follow",
     "/_serverless/slot_moves/_land",
     "/_serverless/slot_moves/_drop",

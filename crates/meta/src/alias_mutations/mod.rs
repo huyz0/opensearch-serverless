@@ -34,6 +34,7 @@ use crate::descriptors::{DescriptorStore, Target};
 use crate::error::MetaError;
 use crate::grow_buf::GrowBuf;
 
+mod arriving;
 mod detach;
 
 /// Attempts at each step that races other writers, as the Java's.

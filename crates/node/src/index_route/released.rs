@@ -59,7 +59,9 @@ impl IndexService {
         mut asked: CreateRequest,
         released: &Released<'_>,
     ) -> Result<(), RestError> {
-        check_name(index, true).map_err(refusal)?;
+        // A copy arriving in a slot move may be a data stream's backing
+        // index, named as the source's stream made it.
+        check_name(index, !released.arriving).map_err(refusal)?;
         if !asked.aliases.is_empty() {
             return Err(refuse(
                 400,
