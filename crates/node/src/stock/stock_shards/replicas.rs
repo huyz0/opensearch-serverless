@@ -53,6 +53,7 @@ impl StockShards {
             &assigned.copy.allocation_id,
         )));
         lock(&slot).job = Some(Job::new(0));
+        lock(&slot).merges.adopt(&slot);
         {
             let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
             // ALLOC: one entry a replica recovered.

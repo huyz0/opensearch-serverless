@@ -31,6 +31,9 @@ pub(crate) struct StockMerging {
     shared: Arc<RwLock<Shared>>,
     /// The applied state, whose index metadata holds each index's policy.
     committed: Arc<Committed>,
+    /// `serverless.writer.merge.stock_off_lock`: copies run their merges
+    /// without their lock.
+    off_lock: bool,
 }
 
 impl StockMerging {
@@ -59,7 +62,13 @@ impl StockMerging {
             // ALLOC: one shared entry a member.
             shared: Arc::new(RwLock::new((node, gate))),
             committed: Arc::clone(committed),
+            off_lock: config.stock_off_lock,
         })
+    }
+
+    /// Whether copies run their merges without their lock.
+    pub(crate) fn off_lock(&self) -> bool {
+        self.off_lock
     }
 
     /// Merges from now on under `node`'s settings through `gate`: the
@@ -242,7 +251,17 @@ mod tests {
                 lock(&slot).with(|s| s.refresh().expect("refresh"));
             }
             let slot = member.stock.slot(&member.shard).expect("held");
-            let count = lock(&slot).with(|s| {
+            // The merges run on threads of their own: the last one's
+            // segment is committed by the refresh after it publishes.
+            for _ in 0..2_000 {
+                if !lock(&slot).merges.running() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(!lock(&slot).merges.running(), "the merge did not end");
+            lock(&slot).engine(|s| s.refresh().expect("refresh"));
+            let count = lock(&slot).engine(|s| {
                 s.shard()
                     .last_reader()
                     .map_or(0, |r| r.segment_readers().len())

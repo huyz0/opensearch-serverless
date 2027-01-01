@@ -54,6 +54,7 @@ fn schema() -> Schema {
         },
         analysis: None,
         merging: None,
+        takes_merges: false,
     }
 }
 

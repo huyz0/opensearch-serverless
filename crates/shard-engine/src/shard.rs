@@ -30,6 +30,7 @@ mod retention;
 mod sequenced;
 mod soft;
 pub mod taken;
+pub mod taken_merge;
 
 pub use commit::{
     HISTORY_UUID_KEY, LOCAL_CHECKPOINT_KEY, MAX_SEQ_NO_KEY, MAX_UNSAFE_AUTO_ID_TIMESTAMP_KEY,
