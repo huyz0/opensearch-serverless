@@ -20,6 +20,16 @@ fn lists(node: &oss_node::boot::Node) -> f64 {
         .sum()
 }
 
+/// The names a page lists, without their kinds.
+fn listed(text: &str) -> Vec<String> {
+    let page = json(text);
+    let names = page["names"].as_array().cloned().unwrap_or_default();
+    names
+        .iter()
+        .filter_map(|n| n["name"].as_str().map(str::to_owned))
+        .collect()
+}
+
 fn json(text: &str) -> serde_json::Value {
     serde_json::from_str(text).unwrap_or_else(|e| panic!("{e}: {text}"))
 }
@@ -37,12 +47,26 @@ fn a_source_lists_the_names_its_moving_slots_hold() {
         assert_eq!(status, 200, "{text}");
     }
     // An alias in the slot is a catalog name too, and a deleted index stays
-    // a raw name until its entry is swept: the caller reads each name.
+    // a raw name until its entry is swept: the page reads each name's kind,
+    // and the names outside the span it reaches.
     let (status, text) = send(&a, "PUT", "/tenant-42_x/_alias/tenant-42_all", None);
+    assert_eq!(status, 200, "{text}");
+    let (status, text) = send(&a, "PUT", "/initech_x/_alias/tenant-42_wide", None);
+    assert_eq!(status, 200, "{text}");
+    let (status, text) = send(&a, "PUT", "/tenant-42_y/_alias/initech_pointer", None);
+    assert_eq!(status, 200, "{text}");
+    // A hint left on an index by an alias that no longer names it is not
+    // shown: the alias is read.
+    let (status, text) = send(&a, "PUT", "/tenant-42_x/_alias/initech_old", None);
+    assert_eq!(status, 200, "{text}");
+    let (status, text) = send(&a, "PUT", "/initech_x/_alias/initech_old", None);
+    assert_eq!(status, 200, "{text}");
+    let (status, text) = send(&a, "DELETE", "/tenant-42_x/_alias/initech_old", None);
     assert_eq!(status, 200, "{text}");
     let (status, text) = send(&a, "DELETE", "/tenant-42_z", None);
     assert_eq!(status, 200, "{text}");
-    let path = "/_serverless/slot_moves/_names?target=b";
+    // The moving span: names outside it are what a page shows.
+    let path = "/_serverless/slot_moves/_names?target=b&lo=0&hi=5000";
     // No move yet: nothing to list.
     let (status, text) = send(&a, "GET", path, None);
     assert_eq!(status, 409, "{text}");
@@ -73,7 +97,13 @@ fn a_source_lists_the_names_its_moving_slots_hold() {
     assert_eq!(page["epoch"], 2);
     assert_eq!(
         page["names"],
-        serde_json::json!(["tenant-42_all", "tenant-42_x", "tenant-42_y", "tenant-42_z"])
+        serde_json::json!([
+            {"name": "tenant-42_all", "kind": "alias", "outside": []},
+            {"name": "tenant-42_wide", "kind": "alias", "outside": ["initech_x"]},
+            {"name": "tenant-42_x", "kind": "index", "outside": []},
+            {"name": "tenant-42_y", "kind": "index", "outside": ["initech_pointer"]},
+            {"name": "tenant-42_z", "kind": "gone", "outside": []},
+        ])
     );
     assert_eq!(page["next"], serde_json::Value::Null);
     // Frozen, the list is the same; a page resumes after a name, also one
@@ -81,16 +111,10 @@ fn a_source_lists_the_names_its_moving_slots_hold() {
     map(&a, "a", &origins, "3;_;0-5000=a>b!;5001-16383=a");
     let (status, text) = send(&a, "GET", &format!("{path}&after=tenant-42_x"), None);
     assert_eq!(status, 200, "{text}");
-    assert_eq!(
-        json(&text)["names"],
-        serde_json::json!(["tenant-42_y", "tenant-42_z"])
-    );
+    assert_eq!(listed(&text), ["tenant-42_y", "tenant-42_z"]);
     let (status, text) = send(&a, "GET", &format!("{path}&after=tenant-42_x0"), None);
     assert_eq!(status, 200, "{text}");
-    assert_eq!(
-        json(&text)["names"],
-        serde_json::json!(["tenant-42_y", "tenant-42_z"])
-    );
+    assert_eq!(listed(&text), ["tenant-42_y", "tenant-42_z"]);
 }
 
 // AC-27

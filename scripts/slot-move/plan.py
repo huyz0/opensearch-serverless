@@ -221,13 +221,3 @@ def slot_of(name, separator):
     for b in tenant_key(name, separator).encode():
         h = ((h ^ b) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
     return h & 16383
-
-
-def kind_of(name, settings_answer):
-    """What a listed name is, from the source's `GET /<name>/_settings`
-    answer (None for 404): "index", "other" when it names other indices,
-    or "gone"; the caller asks whether a gone name is an alias or a data
-    stream."""
-    if settings_answer is None:
-        return "gone"
-    return "index" if list(settings_answer) == [name] else "other"

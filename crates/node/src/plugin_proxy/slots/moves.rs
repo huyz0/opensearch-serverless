@@ -2,10 +2,11 @@
 //! the catalog names this cluster holds in slots its map moves to another
 //! cluster, or that cluster owns, the candidates a move resolves and,
 //! once it ended, retires. A call makes one LIST of at
-//! most [`MAX_LIST_KEYS`] catalog names and reads no descriptor; the names
-//! are placed by the map in memory. They are raw catalog names: indices,
-//! aliases, data streams, and names deleted but not yet swept alike, so
-//! the caller reads each one's kind. A moving slot takes no creates, so the
+//! most [`MAX_LIST_KEYS`] catalog names, placed by the map in memory, and
+//! reads the register of each name in the span to answer its kind (an
+//! index, an alias, a data stream, or gone) and the first names outside
+//! the span it reaches: an alias's members, the aliases naming an index
+//! ([`move_kinds`]). A moving slot takes no creates, so the
 //! list is final once every node of this cluster has read the moving
 //! epoch; a move lists again after its seal. `lo` and `hi` keep the page to
 //! the names whose slot is within them, so one move's tool sees only its
@@ -20,15 +21,18 @@ use oss_rest::{
     Exception, JSON, Method, Request, Response, RestError, RouteError, Router, write_json_str,
 };
 
+use super::move_kinds::{self, READERS, RECORD_BYTES, SHOWN};
 use crate::settings::clusters_live::{LiveClusters, Mapped, is_local};
 
 /// The query parameters a page takes.
 const PARAMS: &[&str] = &["target", "after", "lo", "hi"];
 
-/// What a page holds at most: the raw names one LIST answers and the same
-/// names escaped into the answer, at most six bytes a byte, with room for
-/// each key's prefix and the framing.
-const ANSWER_BYTES: usize = MAX_LIST_KEYS * (MAX_NAME_BYTES * 7 + 256);
+/// What a page holds at most: the raw names one LIST answers, the names
+/// outside the span each shows, and all of them escaped into the answer, at
+/// most six bytes a byte, with room for each key's prefix and the framing;
+/// and the buffers of the readers of the names' kinds.
+const ANSWER_BYTES: usize =
+    MAX_LIST_KEYS * ((1 + SHOWN) * MAX_NAME_BYTES * 7 + 256) + READERS * RECORD_BYTES;
 
 /// The names a source pages through, over the map it follows.
 struct Names {
@@ -68,17 +72,32 @@ impl Names {
                 }
                 _ => unavailable(&e.to_string()),
             })?;
-        let moving = names
+        // ALLOC: at most MAX_LIST_KEYS borrowed names.
+        let moving: Vec<&str> = names
             .iter()
-            .filter(|name| placed_at(&mapped, name, &target) && in_span(&mapped, name, span));
+            .map(String::as_str)
+            .filter(|name| placed_at(&mapped, name, &target) && in_span(&mapped, name, span))
+            .collect();
+        let inside = |name: &str| in_span(&mapped, name, span);
+        let kinds = move_kinds::kinds(&self.descriptors, &moving, &inside)
+            .map_err(|e| unavailable(&e.to_string()))?;
         // ALLOC: the answer, within ANSWER_BYTES reserved above.
         let mut out: Vec<u8> = Vec::with_capacity(64);
         write!(out, "{{\"epoch\":{},\"names\":[", mapped.map().epoch())?;
-        for (at, name) in moving.enumerate() {
+        for (at, (name, kind)) in moving.iter().zip(&kinds).enumerate() {
             if at > 0 {
                 out.push(b',');
             }
+            out.extend_from_slice(b"{\"name\":");
             write_json_str(&mut out, name)?;
+            write!(out, ",\"kind\":\"{}\",\"outside\":[", kind.word())?;
+            for (at, other) in kind.outside().iter().enumerate() {
+                if at > 0 {
+                    out.push(b',');
+                }
+                write_json_str(&mut out, other)?;
+            }
+            out.extend_from_slice(b"]}");
         }
         out.extend_from_slice(b"],\"next\":");
         match next {

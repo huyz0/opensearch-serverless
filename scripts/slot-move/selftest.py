@@ -204,8 +204,6 @@ def main():
     assert plan.write_order({"a": 0, "b": 0, "c": 0}, "b", "a") == ["a", "b", "c"]
     assert plan.designated({"b": 0, "a": 0}) == "a"
 
-    assert plan.kind_of("x", {"x": {}}) == "index"
-    assert plan.kind_of("x", {"y": {}}) == "other"
     # The server's slot of a name, a backing index with its stream's.
     assert plan.slot_of("tenant-42_x", "_") == 3554
     assert plan.slot_of(".ds-tenant-42_logs-000001", "_") == 3554
@@ -219,7 +217,6 @@ def main():
     assert carry.streams_template("t-2", [low, high])
     assert not carry.streams_template("t-1", [low, high])
     assert not carry.streams_template("u", [low])
-    assert plan.kind_of("x", None) == "gone"
     assert plan.origin_ids("a=http://h:1,b=https://g") == {"a", "b"}
     assert plan.origin_ids("") == set()
     # A record left behind by a stopped run follows the map to its end.
