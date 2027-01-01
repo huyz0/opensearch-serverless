@@ -242,3 +242,100 @@ fn bad_bodies_fail_as_java_fails() {
     let validated = validate(&[], &[]);
     assert!(validated.is_ok());
 }
+
+#[test]
+fn a_buckets_path_is_read_as_one_path_into_a_multi_bucket_aggregation() {
+    let sibling = |path: &str| {
+        format!(
+            r#"{{"aggs":{{"t":{{"terms":{{"field":"f"}},"aggs":{{"s":{{"stats":{{"field":"g"}}}},"q":{{"percentiles":{{"field":"g"}}}}}}}},"p":{{"avg_bucket":{{"buckets_path":{path}}}}}}}}}"#
+        )
+    };
+    let reason = |body: &str| {
+        parse_chunks([body.as_bytes()])
+            .expect_err("refused")
+            .into_failure()
+            .reason
+            .clone()
+    };
+    let yet = |what: &str| format!("{what} is not supported by this node yet");
+    assert_eq!(
+        reason(&sibling("[1]")),
+        "Unexpected token VALUE_NUMBER [buckets_path] in [p]"
+    );
+    assert_eq!(
+        reason(&sibling("[]")),
+        yet("a [avg_bucket] aggregation with 0 [buckets_path]s")
+    );
+    assert_eq!(
+        reason(&sibling(r#"["t>_count","t>_count"]"#)),
+        yet("a [avg_bucket] aggregation with 2 [buckets_path]s")
+    );
+    for path in ["t>_x", "t>s.", "t>s.nope", "t>q.50"] {
+        assert_eq!(
+            reason(&sibling(&format!("{path:?}"))),
+            yet(&format!(
+                "the [buckets_path] [{path}] of the [avg_bucket] aggregation [p]"
+            )),
+        );
+    }
+    let stats = parse_chunks([sibling(r#""t>s.avg""#).as_bytes()]).expect("parses");
+    assert_eq!(
+        stats.pipelines[0].value,
+        BucketValue::Sub {
+            name: "s".to_owned(),
+            metric: "avg".to_owned()
+        }
+    );
+    let skip = r#"{"aggs":{"t":{"terms":{"field":"f"}},"p":{"avg_bucket":{"buckets_path":"t>_count","gap_policy":"skip"}}}}"#;
+    let skip = parse_chunks([skip.as_bytes()]).expect("parses");
+    assert!(!skip.pipelines[0].insert_zeros);
+    // A pipeline sharing a sibling's name is refused like two aggregations.
+    for body in [
+        r#"{"aggs":{"t":{"terms":{"field":"f"}},"p":{"avg_bucket":{"buckets_path":"t>_count"}},"p":{"max_bucket":{"buckets_path":"t>_count"}}}}"#,
+        r#"{"aggs":{"t":{"terms":{"field":"f"}},"t":{"avg_bucket":{"buckets_path":"t>_count"}}}}"#,
+    ] {
+        assert!(
+            reason(body).starts_with("Two sibling aggregations cannot have the same name: ["),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn a_buckets_path_starting_at_a_metric_names_its_builder() {
+    for (metric, class) in [
+        ("min", "Min"),
+        ("max", "Max"),
+        ("sum", "Sum"),
+        ("avg", "Avg"),
+        ("stats", "Stats"),
+        ("value_count", "ValueCount"),
+        ("cardinality", "Cardinality"),
+    ] {
+        let body = format!(
+            r#"{{"aggs":{{"m":{{"{metric}":{{"field":"f"}}}},"p":{{"avg_bucket":{{"buckets_path":"m"}}}}}}}}"#
+        );
+        let failure = parse_chunks([body.as_bytes()])
+            .expect_err("refused")
+            .into_failure();
+        assert_eq!(
+            failure.reason,
+            format!(
+                "Validation Failed: 1: The first aggregation in buckets_path must be a \
+                 multi-bucket aggregation for aggregation [p] found \
+                 :org.opensearch.search.aggregations.metrics.{class}AggregationBuilder for \
+                 buckets path: m;"
+            )
+        );
+    }
+    let body =
+        r#"{"aggs":{"m":{"percentiles":{"field":"f"}},"p":{"avg_bucket":{"buckets_path":"m"}}}}"#;
+    let failure = parse_chunks([body.as_bytes()])
+        .expect_err("refused")
+        .into_failure();
+    assert_eq!(
+        failure.reason,
+        "a [avg_bucket] aggregation over a [percentiles] aggregation is not supported by this \
+         node yet"
+    );
+}
