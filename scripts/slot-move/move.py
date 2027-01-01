@@ -448,7 +448,9 @@ class Move:
             self.ask(src, "POST", f"/_serverless/slot_moves/_seal?index={q(name)}{named}",
                      timeout=LONG)
         if self.record:
-            self.post_names(src, indices)
+            # Its aliases and data streams first: the retire deletes each
+            # before its members (AC-44).
+            self.post_names(src, carry.carried(names) + indices)
         for name in indices:
             self.ask(tgt, "POST", f"/_serverless/slot_moves/_land?index={q(name)}", timeout=LONG)
         say(f"sealed and landed {len(indices)} indices")
