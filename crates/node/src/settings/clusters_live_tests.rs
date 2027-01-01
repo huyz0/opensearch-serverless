@@ -1,6 +1,7 @@
 //! Tests of the create check against the slot map a node follows.
 
 use super::*;
+use crate::settings::clusters_fence::FrozenCheck;
 use oss_meta::MetaError;
 fn source<'a>(pairs: &'a [(&'a str, &'a str)]) -> &'a [(&'a str, &'a str)] {
     pairs
@@ -160,6 +161,7 @@ fn a_node_whose_map_read_is_too_old_creates_and_deletes_nothing() {
         (SELF_KEY, "a"),
         (key, "5"),
     ]));
+    live.answered();
     let creates = SlotCheck::new(Arc::clone(&live));
     let changes = FrozenCheck::new(Arc::clone(&live));
     assert_eq!(status(creates.check("tenant-42_x")), None);
@@ -175,14 +177,23 @@ fn a_node_whose_map_read_is_too_old_creates_and_deletes_nothing() {
     assert_eq!(status(creates.check("tenant-42_x")), None);
     // Without a map one cluster moves nothing: no fence.
     let alone = Arc::new(LiveClusters::default());
-    alone.apply(&source(&[(SELF_KEY, "a"), (key, "5")]));
+    alone.apply(&source(&[(key, "5")]));
+    alone.answered();
     alone.map_age().age_by(6_000);
-    assert_eq!(
-        status(SlotCheck::new(Arc::clone(&alone)).check("tenant-42_x")),
-        None
-    );
+    let creates = SlotCheck::new(Arc::clone(&alone));
+    assert_eq!(status(creates.check("tenant-42_x")), None);
     assert_eq!(
         status(FrozenCheck::new(alone).check_delete("tenant-42_x")),
         None
+    );
+    // One of several clusters with no map read yet is fenced: a map may
+    // have been set since.
+    let named = Arc::new(LiveClusters::default());
+    named.apply(&source(&[(SELF_KEY, "a"), (key, "5")]));
+    named.answered();
+    named.map_age().age_by(6_000);
+    assert_eq!(
+        status(SlotCheck::new(named).check("tenant-42_x")),
+        Some(503)
     );
 }

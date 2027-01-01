@@ -263,10 +263,22 @@ impl PluginGates {
         self.stock_upstream.apply(held);
     }
 
-    /// The cluster settings register answered a read, newer or not.
-    pub fn answered(&self) {
+    /// The cluster settings register answered a read sent at `sent`, newer
+    /// or not.
+    pub fn answered(&self, sent: std::time::Instant) {
         #[cfg(feature = "writer")]
-        self.clusters.answered();
+        self.clusters.answered_at(sent);
+        #[cfg(not(feature = "writer"))]
+        let _ = sent;
+    }
+
+    /// The node polls the cluster settings register every `poll`.
+    pub fn settings_poll(&self, poll: std::time::Duration) {
+        #[cfg(feature = "writer")]
+        self.clusters
+            .set_poll_ms(u64::try_from(poll.as_millis()).unwrap_or(u64::MAX));
+        #[cfg(not(feature = "writer"))]
+        let _ = poll;
     }
 
     /// What `_cluster/health` shows under `serverless_warnings`: a route

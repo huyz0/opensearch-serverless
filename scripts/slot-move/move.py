@@ -32,10 +32,11 @@ the new epoch forwards requests in the span to the target, which answers
 
 After each epoch it writes, and before its first listing of a resumed
 move, the run waits the longest `serverless.clusters.map_max_age_seconds`
-(or `serverless.cluster.settings_poll_millis`, if longer) of the clusters
-and 5 s (or `--settle-seconds`): past it a node holding a map either read
-the epoch or refuses to create, change or delete any name the map places
-(AC-47), so the names listed after the wait are final.
+of the clusters (never below twice `serverless.cluster.settings_poll_millis`
+and 5 s) and 5 s more (or `--settle-seconds`): past it a node of several
+clusters either read the epoch or refuses to create, change or delete any
+name the map places (AC-47), so the names listed after the wait are final
+but for a create checked before the wait that ends more than 5 s after it.
 
 Steps, each printed as it ends:
 
@@ -187,7 +188,14 @@ class Cluster:
             except (TypeError, ValueError):
                 return default
         poll = number(POLL_KEY, POLL_DEFAULT_MILLIS) / 1000
-        return held, max(poll, number(MAX_AGE_KEY, MAX_AGE_DEFAULT))
+        return held, fence_seconds(poll, number(MAX_AGE_KEY, MAX_AGE_DEFAULT))
+
+
+def fence_seconds(poll, max_age):
+    """How long after a map is written every node holding one read it or
+    refuses what it places: the age bound, never below twice the poll and
+    5 s, as a node takes it (AC-47)."""
+    return max(max_age, 2 * poll + 5)
 
 
 def permanent(answer):
@@ -294,6 +302,7 @@ class Move:
             try:
                 return self.read()
             except Lost as e:
+                self.known = self.followed = None
                 self.lost(e)
 
     def write(self, next_map, source):
@@ -431,8 +440,11 @@ class Move:
                 if self.run_once():
                     return
             except Lost as e:
-                # The freeze that stands may be another run's, later.
+                # The freeze that stands may be another run's, later; the
+                # names this run listed may be of a move since called off.
                 self.frozen_at = None
+                self.known = None
+                self.followed = None
                 self.lost(e)
 
     def check_progress(self, rank):

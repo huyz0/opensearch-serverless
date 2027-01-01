@@ -8,14 +8,13 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use oss_format::{ORIGINS_KEY, Origins, SELF_KEY, SLOTS_KEY, SlotGate, SlotMap};
 use oss_meta::{CreateCheck, MetaError};
 use oss_types::settings::{IntSetting, Scope, Setting, Source};
 
 use super::clusters::RETIRE_HOLD;
-pub(crate) use super::clusters_fence::FrozenCheck;
 use super::clusters_fence::{MAP_MAX_AGE, MapAge, stale_reason};
 
 /// `serverless.clusters.gain_pause_seconds`: how long a cluster that gained
@@ -152,8 +151,9 @@ impl LiveClusters {
     pub(crate) fn apply(&self, held: &dyn Source) {
         self.follow(held);
         // After the map is in place: a create that sees the register
-        // answered sees what it held.
-        self.answered();
+        // answered sees what it held. The read's age is its caller's to
+        // stamp, from when it was sent.
+        self.answered.store(true, Ordering::Release);
     }
 
     fn follow(&self, held: &dyn Source) {
@@ -207,16 +207,31 @@ impl LiveClusters {
     /// The register answered a read, whatever it held: a register never
     /// written answers no newer value, and still tells the node no map is
     /// set.
+    #[cfg(test)]
     pub(crate) fn answered(&self) {
-        self.age.read();
+        self.age.read_now();
         self.answered.store(true, Ordering::Release);
+    }
+
+    /// A read sent at `sent` answered (AC-47).
+    pub(crate) fn answered_at(&self, sent: Instant) {
+        self.age.read_at(sent);
+        self.answered.store(true, Ordering::Release);
+    }
+
+    /// The node polls the settings register every `poll_ms`.
+    pub(crate) fn set_poll_ms(&self, poll_ms: u64) {
+        self.age.set_poll_ms(poll_ms);
     }
 
     /// `503` for a create or delete (`doing`) of `name` the map places,
     /// while a map is held and its last read is past
     /// [`MAP_MAX_AGE`] (AC-47).
     pub(crate) fn fresh(&self, name: &str, doing: &str) -> Result<(), MetaError> {
-        if is_local(name) || matches!(self.current().held, Held::None) {
+        let seen = self.current();
+        // One cluster alone moves nothing; one that names itself is one of
+        // several, map or not.
+        if is_local(name) || (matches!(seen.held, Held::None) && seen.text[1].is_empty()) {
             return Ok(());
         }
         match self.age.stale_ms() {

@@ -101,6 +101,7 @@ pub(super) fn start(
     let quorum = Arc::clone(&assembled.quorum_log);
     let held_warned = std::sync::atomic::AtomicBool::new(false);
     let poll = Duration::from_millis(config.meta.poll_millis);
+    gates.settings_poll(poll);
     let (load, disk) = (Arc::clone(load), crate::disk_class::Watch::new(poll));
     let shedder = crate::disk_class::shed::Shedder::new(Instant::now(), poll);
     let get_hedge = Arc::clone(&assembled.get_hedge);
@@ -115,6 +116,8 @@ pub(super) fn start(
     let tick: Arc<dyn Fn() + Send + Sync> = {
         let handle = handle.clone();
         Arc::new(move || {
+            // The read's age runs from when it was sent (AC-47).
+            let sent = Instant::now();
             let read = feed.read();
             if let Ok(true) = read {
                 let held = feed.live().current();
@@ -131,7 +134,7 @@ pub(super) fn start(
             // a register never written included: its default is `verdict`,
             // and a node that has read nothing stays off.
             if read.is_ok() {
-                gates.answered();
+                gates.answered(sent);
                 applying.apply(&*now);
             }
             // Peers pick this node only while its replica advertises.

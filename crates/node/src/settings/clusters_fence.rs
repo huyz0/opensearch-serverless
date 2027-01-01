@@ -24,7 +24,7 @@ pub(crate) const MAP_MAX_AGE: IntSetting = IntSetting::new(
     5,
     3_600,
     Scope::Node,
-    "Seconds since a node last read the cluster settings register after which, while a slot map is set, it refuses to create or delete indices and aliases the map places (503, retried). A slot move waits this long and a margin after each map it writes, so every node either read it or refuses.",
+    "Seconds since a node last sent a read of the cluster settings register that answered after which, while this cluster is one of several serverless clusters, it refuses to create, change or delete indices, aliases and data streams the slot map places (503, retried); never less than twice the settings poll and 5 s. A slot move waits this long and a margin after each map it writes, so every node either read it or refuses. Not lowered while a slot moves.",
 )
 .dynamic();
 
@@ -35,6 +35,9 @@ pub(crate) struct MapAge {
     /// Milliseconds from `start` to the last answer, plus one; 0 for none.
     read_ms: AtomicU64,
     max_ms: AtomicU64,
+    /// The least bound: twice the settings poll and a margin, so a node
+    /// polling on time is never fenced between polls.
+    floor_ms: AtomicU64,
     /// Milliseconds the clock is moved on by, only ever by tests.
     ahead_ms: AtomicU64,
 }
@@ -45,20 +48,40 @@ impl Default for MapAge {
             start: Instant::now(),
             read_ms: AtomicU64::new(0),
             max_ms: AtomicU64::new(seconds_ms(MAP_MAX_AGE.default())),
+            floor_ms: AtomicU64::new(0),
             ahead_ms: AtomicU64::new(0),
         }
     }
 }
+
+/// Added to twice the poll for the bound's floor.
+const POLL_MARGIN_MS: u64 = 5_000;
 
 fn seconds_ms(seconds: i32) -> u64 {
     u64::try_from(seconds).unwrap_or(0).saturating_mul(1_000)
 }
 
 impl MapAge {
-    /// The register answered now.
-    pub(crate) fn read(&self) {
+    /// A read sent at `sent` answered: the node knows the register as it
+    /// stood then, not when the answer came.
+    pub(crate) fn read_at(&self, sent: Instant) {
+        let at = u64::try_from(sent.saturating_duration_since(self.start).as_millis())
+            .unwrap_or(u64::MAX)
+            .saturating_add(1);
+        self.read_ms.fetch_max(at, Ordering::AcqRel);
+    }
+
+    /// A read answered now, on the clock tests move on.
+    #[cfg(test)]
+    pub(crate) fn read_now(&self) {
         let at = self.elapsed_ms().saturating_add(1);
         self.read_ms.fetch_max(at, Ordering::AcqRel);
+    }
+
+    /// The node polls the register every `poll_ms`.
+    pub(crate) fn set_poll_ms(&self, poll_ms: u64) {
+        let floor = poll_ms.saturating_mul(2).saturating_add(POLL_MARGIN_MS);
+        self.floor_ms.store(floor, Ordering::Relaxed);
     }
 
     /// The bound, from the setting's value.
@@ -66,9 +89,11 @@ impl MapAge {
         self.max_ms.store(seconds_ms(seconds), Ordering::Relaxed);
     }
 
-    /// The bound in milliseconds.
+    /// The bound in milliseconds, never below the poll's floor.
     pub(crate) fn max_ms(&self) -> u64 {
-        self.max_ms.load(Ordering::Relaxed)
+        self.max_ms
+            .load(Ordering::Relaxed)
+            .max(self.floor_ms.load(Ordering::Relaxed))
     }
 
     /// Milliseconds since the last answer when past the bound, else `None`;
@@ -169,13 +194,23 @@ mod tests {
     fn a_map_read_long_ago_is_stale_and_one_never_read_is_not_judged() {
         let age = MapAge::default();
         assert_eq!(age.stale_ms(), None, "never read");
-        age.read();
+        let sent = Instant::now();
+        age.read_at(sent);
         assert_eq!(age.stale_ms(), None, "just read");
         age.set_max_seconds(5);
         age.age_by(6_000);
         assert!(age.stale_ms().is_some_and(|ms| ms >= 6_000));
-        age.read();
+        // A read sent back then that answers only now lifts nothing: the
+        // node knows the register as it stood when the read was sent.
+        age.read_at(sent);
+        assert!(age.stale_ms().is_some());
+        age.read_now();
         assert_eq!(age.stale_ms(), None, "read again");
+        // A slow poll raises the bound to twice it and a margin.
+        age.set_poll_ms(10_000);
+        assert_eq!(age.max_ms(), 25_000);
+        age.set_max_seconds(60);
+        assert_eq!(age.max_ms(), 60_000);
         assert!(stale_reason("x", "created", 7).contains(MAP_MAX_AGE.key()));
     }
 }
