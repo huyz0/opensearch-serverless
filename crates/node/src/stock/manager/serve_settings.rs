@@ -14,9 +14,9 @@
 //! for any `human` parameter, `false` included), and the
 //! `ClusterBlockException` itself, whose own fields this node does not
 //! write (the refusal names the block, with status 500 where Java's has
-//! the block's). Resolution failures are Java's exceptions, naming their
-//! index but not Java's `resource.type` and `resource.id`; an
-//! `IndexClosedException` names none. The manager's `SettingsFilter`, which only
+//! the block's). Resolution failures are Java's exceptions, set on the index
+//! they name (by name only, as Java's resolver sets it, but for a closed
+//! index, which carries its uuid). The manager's `SettingsFilter`, which only
 //! plugins fill, is not applied.
 //!
 //! Ported from `server/src/main/java/org/opensearch/action/admin/indices/settings/get/TransportGetSettingsAction.java`
@@ -82,7 +82,7 @@ pub(super) fn answer(
 ) -> Result<(), RemoteException> {
     let names =
         resolve::concrete_index_names(state, &options(request.options, true), &request.indices)
-            .map_err(|e| resolve_error(&e))?;
+            .map_err(|e| resolve_error(state, &e))?;
     blocked(state, &names, |b| b.levels.contains(&METADATA_READ))?;
     if request.include_defaults {
         return Err(unserved("include_defaults"));
@@ -186,12 +186,24 @@ pub(super) fn blocked(
     }
 }
 
-/// The exception the Java's resolution fails with.
-pub(super) fn resolve_error(error: &ResolveError) -> RemoteException {
+/// The exception the Java's resolution over `state` fails with.
+pub(super) fn resolve_error(state: &ClusterState, error: &ResolveError) -> RemoteException {
     let (_, message) = error.java();
     let index = match error {
-        ResolveError::IndexNotFound { index, .. } => index.as_deref(),
-        ResolveError::InvalidIndexName { index, .. } => Some(index.as_str()),
+        ResolveError::IndexNotFound { index, .. } => index.as_deref().map(ExceptionIndex::named),
+        ResolveError::InvalidIndexName { index, .. } => Some(ExceptionIndex::named(index)),
+        // `new IndexClosedException(Index)`: its name and uuid.
+        ResolveError::IndexClosed(name) => Some(ExceptionIndex {
+            // ALLOC: one index name and uuid per refused request.
+            name: name.clone(),
+            uuid: state
+                .metadata
+                .indices
+                .get(name)
+                .and_then(|index| index.settings.get("index.uuid"))
+                .unwrap_or(ExceptionIndex::NO_UUID)
+                .to_owned(),
+        }),
         _ => None,
     };
     let kind = match error {
@@ -205,7 +217,7 @@ pub(super) fn resolve_error(error: &ResolveError) -> RemoteException {
         kind: Some(kind),
         message: Some(message),
         // ALLOC: one index name per refused request.
-        set_on: index.map(|name| Box::new(SetOn::Index(ExceptionIndex::named(name)))),
+        set_on: index.map(|index| Box::new(SetOn::Index(index))),
         complete: true,
         ..RemoteException::default()
     }

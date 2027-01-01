@@ -26,11 +26,11 @@ struct ToFollower {
 /// The most pending tasks requests waiting for the follower's thread at
 /// once, so a burst of them cannot take the room joins and checks need.
 pub(crate) const PENDING_AT_ONCE: usize = 16;
-/// The bytes of metadata changes waiting for the follower's thread, and the
-/// most of them at once: an eighth of its inbox, kept apart as the pending
-/// tasks requests are.
+/// The bytes of metadata changes waiting for the follower's thread, kept
+/// apart as the pending tasks requests are; each counts at least
+/// `ADMIN_BYTES / ADMIN_AT_ONCE`.
 const ADMIN_BYTES: usize = 4 << 20;
-/// As [`ADMIN_BYTES`], in requests.
+/// The most metadata changes waiting at once: an eighth of the inbox.
 pub(crate) const ADMIN_AT_ONCE: usize = 128;
 
 impl Handler for ToFollower {

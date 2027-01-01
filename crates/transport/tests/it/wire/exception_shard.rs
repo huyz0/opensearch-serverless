@@ -100,7 +100,8 @@ fn metadata_naming_no_whole_shard_sets_none_and_is_read_past() {
         let mut input = Input::new(&encoded);
         let read = RemoteException::read(&mut input).unwrap().unwrap();
         assert_eq!(read.shard(), None, "{entries:?}");
-        let whole_index = entries.iter().any(|(k, _)| *k == "opensearch.index_uuid");
+        let keys = |key| entries.iter().any(|(k, _)| *k == key);
+        let whole_index = keys("opensearch.index_uuid") && !keys("opensearch.shard");
         assert_eq!(read.index().is_some(), whole_index, "{entries:?}");
         assert!(read.complete);
         assert!(input.bool("the byte after").unwrap(), "{entries:?}");

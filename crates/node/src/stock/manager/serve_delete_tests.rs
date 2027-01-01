@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use oss_stock_cluster_state::Set;
 use oss_stock_cluster_state::SettingValue;
 use oss_stock_cluster_state::blocks::ClusterBlock;
@@ -123,11 +125,54 @@ fn a_missing_index_and_an_unreadable_request_are_java_s_exceptions() {
 }
 
 #[test]
+fn a_request_naming_no_index_is_refused_whatever_the_settings() {
+    let e = ready(&recorded(16), &request(&[])).unwrap_err();
+    assert_eq!(e.kind, Some(ExceptionKind::Jdk(6)));
+    assert_eq!(
+        e.message.as_deref(),
+        Some("Validation Failed: 1: index / indices is missing;")
+    );
+}
+
+#[test]
+fn a_closed_index_is_deleted_and_a_hidden_one_is_not_matched_by_a_wildcard() {
+    let mut state = recorded(16);
+    let all = names(&state);
+    let (closed, hidden) = (all[0].clone(), all[1].clone());
+    let mut index = (**state.metadata.indices.get(&closed).unwrap()).clone();
+    index.state = 1;
+    state
+        .metadata
+        .indices
+        .insert(closed.clone(), Arc::new(index));
+    let mut index = (**state.metadata.indices.get(&hidden).unwrap()).clone();
+    index
+        .settings
+        .0
+        .insert("index.hidden".into(), SettingValue::String("true".into()));
+    state
+        .metadata
+        .indices
+        .insert(hidden.clone(), Arc::new(index));
+    let Some((AdminOp::Delete { indices, .. }, _)) = ready(&state, &request(&["*"])).unwrap()
+    else {
+        panic!("a task");
+    };
+    let got: Vec<&str> = indices.iter().map(|i| i.name.as_str()).collect();
+    assert!(got.contains(&closed.as_str()), "{got:?}");
+    assert!(!got.contains(&hidden.as_str()), "{got:?}");
+    assert!(
+        ready(&state, &request(&[&hidden])).unwrap().is_some(),
+        "by name"
+    );
+}
+
+#[test]
 fn a_name_is_required_only_when_the_cluster_settings_say_so() {
     let mut state = recorded(16);
     let name = names(&state)[0].clone();
     set_requires_name(&mut state, Some("true"), None);
-    for wild in [&["*"][..], &["_all"], &[], &[&name, "a*"]] {
+    for wild in [&["*"][..], &["_all"], &[&name, "a*"]] {
         let e = ready(&state, &request(wild)).unwrap_err();
         assert_eq!(e.kind, Some(ExceptionKind::Jdk(6)), "{wild:?}");
         assert_eq!(

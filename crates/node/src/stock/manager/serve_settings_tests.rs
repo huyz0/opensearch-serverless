@@ -289,6 +289,18 @@ fn a_closed_index_under_options_that_forbid_it_is_index_closed() {
     r.options.options |= 1 << 4;
     let e = get(state.clone(), &r).unwrap_err();
     assert_eq!(kind(&e), Some(ExceptionKind::OpenSearch(INDEX_CLOSED)));
+    let set_on = e.index().expect("its index");
+    let uuid = state
+        .metadata
+        .indices
+        .get(&name)
+        .unwrap()
+        .settings
+        .get("index.uuid");
+    assert_eq!(
+        (set_on.name.as_str(), Some(set_on.uuid.as_str())),
+        (name.as_str(), uuid)
+    );
     assert_eq!(
         get(state, &request(&[&name])).unwrap().len(),
         1,

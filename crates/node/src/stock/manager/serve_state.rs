@@ -91,7 +91,7 @@ pub(super) fn answer(
     let names = if parts.resolves_indices() && !request.indices.is_empty() {
         Some(
             resolve::concrete_index_names(state, &options(request.options, true), &request.indices)
-                .map_err(|e| resolve_error(&e))?,
+                .map_err(|e| resolve_error(state, &e))?,
         )
     } else {
         None

@@ -89,9 +89,9 @@ fn entries(entries: &[(&str, &str)], out: &mut Output<'_>) -> Result<(), WireErr
 /// Reads the metadata map (`readMapOfLists`), keeping the shard when all
 /// three keys name a value and the number is one, the first value of each
 /// as Java's `getShardId` takes it, else the index when its two keys name
-/// one; other keys are read past.
+/// one and no shard key is there; other keys are read past.
 pub(crate) fn read(input: &mut Input<'_>) -> Result<Option<SetOn>, WireError> {
-    let (mut index, mut uuid, mut shard) = (None, None, None);
+    let (mut index, mut uuid, mut shard, mut shard_key) = (None, None, None, false);
     let entries = input.count(2, WHAT)?;
     for _ in 0..entries {
         let key = input.string(WHAT)?;
@@ -105,7 +105,10 @@ pub(crate) fn read(input: &mut Input<'_>) -> Result<Option<SetOn>, WireError> {
         match key.as_str() {
             INDEX => index = one,
             UUID => uuid = one,
-            SHARD => shard = one.and_then(|n| n.parse().ok()),
+            SHARD => {
+                shard_key = true;
+                shard = one.and_then(|n| n.parse().ok());
+            }
             _ => {}
         }
     }
@@ -113,7 +116,9 @@ pub(crate) fn read(input: &mut Input<'_>) -> Result<Option<SetOn>, WireError> {
         (Some(index), Some(uuid), Some(shard)) => {
             Some(SetOn::Shard(ExceptionShard { index, uuid, shard }))
         }
-        (Some(name), Some(uuid), None) => Some(SetOn::Index(ExceptionIndex { name, uuid })),
+        (Some(name), Some(uuid), None) if !shard_key => {
+            Some(SetOn::Index(ExceptionIndex { name, uuid }))
+        }
         _ => None,
     })
 }
