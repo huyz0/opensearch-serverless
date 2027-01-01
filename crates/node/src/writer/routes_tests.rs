@@ -94,6 +94,19 @@ fn a_route_with_no_transport_asks_no_other_node() {
         PrepareOutcome::Unsupported
     );
     assert!(!routes.handed_remote("n2", ("logs", "logs-uuid"), 0, b"head", -1));
+    let refused = routes
+        .seal_remote("n2", &logs, 0, true, Duration::ZERO)
+        .expect_err("no one to ask");
+    assert_eq!(refused.reason, "no transport to ask another node to seal");
+    assert!(refused.holder.is_none());
+    assert_eq!(
+        routes.follow_nudge_remote("n2", "f1"),
+        Err("no transport to tell another node".to_owned())
+    );
+    assert_eq!(
+        routes.leader_poll_remote("n2", &Default::default()),
+        Err("no transport to ask another node".to_owned())
+    );
 }
 
 #[test]
