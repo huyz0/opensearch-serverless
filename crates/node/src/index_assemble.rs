@@ -272,7 +272,7 @@ pub(crate) fn restore_routes(
 
 /// How long an alias change's reservation holds before another writer may
 /// undo it.
-const ALIAS_LEASE_TTL_MILLIS: i64 = 30_000;
+pub(crate) const ALIAS_LEASE_TTL_MILLIS: i64 = 30_000;
 
 /// The alias routes, and the migration routes that move aliases at
 /// cutover, over one alias service.

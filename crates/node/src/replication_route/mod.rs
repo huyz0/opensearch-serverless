@@ -10,6 +10,7 @@
 //! the manifest's term, and lifts the block.
 
 mod bootstrap;
+mod carry;
 mod mark;
 mod move_names;
 mod move_record;
@@ -255,6 +256,7 @@ fn routes(router: Router, service: Arc<ReplicationService>) -> Result<Router, Ro
     let (take_move, step_move) = (Arc::clone(&service), Arc::clone(&service));
     let (read_moves, acknowledge) = (Arc::clone(&service), Arc::clone(&service));
     let post_names = Arc::clone(&service);
+    let carry = Arc::clone(&service);
     let retire = service;
     router
         .route(
@@ -268,6 +270,12 @@ fn routes(router: Router, service: Arc<ReplicationService>) -> Result<Router, Ro
             "/_serverless/slot_moves/_record/_step",
             move_record_route::PARAMS,
             move |req: &mut Request<'_>, resp: &mut Response<'_>| step_move.step_move(req, resp),
+        )?
+        .route(
+            Method::Post,
+            "/_serverless/slot_moves/_carry",
+            carry::PARAMS,
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| carry.carry(req, resp),
         )?
         .route(
             Method::Post,
