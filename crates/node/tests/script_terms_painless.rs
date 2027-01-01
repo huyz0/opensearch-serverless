@@ -148,6 +148,28 @@ fn a_terms_over_a_script_without_a_number_type_buckets_its_values_as_strings() {
         text.contains(r#""buckets":[{"key":"","doc_count":5},{"key":"a","doc_count":5}]"#),
         "{text}"
     );
+    // An array, a set and a field's values give each of their elements.
+    for (script, want) in [
+        (
+            "new String[] {'x', 'y'}",
+            r#""buckets":[{"key":"x","doc_count":5},{"key":"y","doc_count":5}]"#,
+        ),
+        (
+            "new HashSet(['s', 's'])",
+            r#""buckets":[{"key":"s","doc_count":5}]"#,
+        ),
+        (
+            "doc['year']",
+            r#""buckets":[{"key":"2002","doc_count":2},{"key":"1999","doc_count":1},"#,
+        ),
+    ] {
+        let (status, text) = aggregate(
+            &node,
+            &format!(r#"{{"t":{{"terms":{{"script":"{script}"}}}}}}"#),
+        );
+        assert_eq!(status, 200, "{script}: {text}");
+        assert!(text.contains(want), "{script}: {text}");
+    }
     // A script that gives no value counts nothing; `min_doc_count` 0 is refused.
     let (status, text) = aggregate(&node, r#"{"t":{"terms":{"script":"null"}}}"#);
     assert_eq!(status, 200, "{text}");
