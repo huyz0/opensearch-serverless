@@ -15,6 +15,7 @@ use oss_stock_leader::{Bodies, CheckAnswer, LeaderEffect as Effect, SendFailure}
 use oss_transport::stream::{Output, TaskId};
 use oss_transport::version::WireVersion;
 
+use super::super::super::TermVersion;
 use super::super::super::allocation::fetch_request;
 use super::super::super::leader_settings;
 use super::super::{Out, Purpose, Stand};
@@ -140,11 +141,22 @@ impl Stand {
             Effect::Committed {
                 version,
                 elapsed_ms,
-            } => oss_obs::debug!(
-                "stock cluster-manager committed",
-                version = version,
-                elapsed_ms = elapsed_ms
-            ),
+            } => {
+                oss_obs::debug!(
+                    "stock cluster-manager committed",
+                    version = version,
+                    elapsed_ms = elapsed_ms
+                );
+                let published = self
+                    .lead
+                    .as_ref()
+                    .and_then(|lead| lead.leader.publishing(version));
+                if let Some((state, _)) = published {
+                    let committed = TermVersion::of(state);
+                    // ALLOC: one shared term and version per committed state.
+                    self.out.push_back(Out::Committed(Arc::new(committed)));
+                }
+            }
             Effect::NodeAck {
                 node,
                 version,

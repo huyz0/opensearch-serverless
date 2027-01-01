@@ -28,8 +28,7 @@ use oss_transport::exception::{ExceptionKind, RemoteException};
 use oss_transport::server::{Handler, Handlers, Request, ServerConfig, Unknown};
 use oss_transport::stream::Output;
 
-use super::super::committed::Committed;
-use super::serve_term::{TERM, TermCheck};
+use super::serve_term::{Newest, TERM, TermCheck};
 
 /// `NodeClosedException`'s registry id.
 const NODE_CLOSED: i32 = 9;
@@ -65,17 +64,21 @@ impl Unserved {
 /// The driver's answer mode for unserved actions, shared with the
 /// server's handler.
 #[derive(Debug, Default)]
-pub(crate) struct Answering(AtomicU8);
+pub(crate) struct Answering {
+    mode: AtomicU8,
+    /// What the term check answers while this node leads.
+    pub(crate) newest: Newest,
+}
 
 impl Answering {
     /// The mode now.
     pub(crate) fn get(&self) -> Unserved {
-        Unserved::of(self.0.load(Ordering::Acquire))
+        Unserved::of(self.mode.load(Ordering::Acquire))
     }
 
     /// Sets the mode.
     pub(crate) fn set(&self, mode: Unserved) {
-        self.0.store(mode as u8, Ordering::Release);
+        self.mode.store(mode as u8, Ordering::Release);
     }
 }
 
@@ -120,11 +123,11 @@ impl Handler for HandingOn {
 
 /// The mode the driver sets; on an `eligible` member, `server` answers
 /// the actions no handler serves by it, and `handlers` gain the term
-/// check, answered from `committed` while this node leads.
+/// check, answered from the mode's newest committed state while this node
+/// leads.
 pub(crate) fn handing_on(
     eligible: bool,
     (server, handlers): (&mut ServerConfig, &mut Handlers),
-    committed: &Arc<Committed>,
 ) -> Arc<Answering> {
     let mode = Arc::new(Answering::default());
     if eligible {
@@ -134,7 +137,6 @@ pub(crate) fn handing_on(
         })));
         let check = TermCheck {
             mode: Arc::clone(&mode),
-            committed: Arc::clone(committed),
         };
         // ALLOC: one handler entry per node.
         handlers.insert(TERM.to_owned(), Arc::new(check));

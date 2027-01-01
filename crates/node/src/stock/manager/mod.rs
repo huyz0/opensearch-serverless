@@ -20,6 +20,7 @@ mod serve_term;
 mod stand;
 
 pub(crate) use handing_on::{Answering, Unserved, handing_on};
+pub(crate) use serve_term::{TermVersion, note as note_term};
 
 pub(crate) use stand::{Out, Stand, owns, random_long};
 
