@@ -11,9 +11,12 @@
 //! hints it wrote (readers confirm a hint, so one left costs a GET at its
 //! index's next detach). Anything else is counted left. The delete asks the
 //! change check as any delete does: after the flip it refuses nothing in
-//! the span, and a refusal leaves the record for the next visit.
+//! the span. A record changed since read, or a delete refused 503 (a map
+//! not read yet), fails the pass, which resumes from its checkpoint and
+//! judges the record again, so none is stranded by the move ending.
 //!
-//! Cost: one GET of the record, one GET a member, and the delete (the
+//! Cost: one GET of the record (beside the index retire's own read, which
+//! found no index), one GET a member, and the delete (the
 //! conditional delete; in tombstone mode a marker PUT and the swap); a
 //! record left costs its reads only.
 
@@ -69,9 +72,9 @@ impl ReplicationService {
         let held = HeldAt::unsealed(read.generation);
         match self.descriptors.delete_if_unchanged(name, held, now) {
             Ok(true) => Ok(Fate::Retired),
-            // Changed since read, or refused: judged again at the next
-            // visit.
-            Ok(false) | Err(MetaError::Refused { .. }) => Ok(Fate::Left),
+            // ALLOC: error path; one message.
+            Ok(false) => Err(format!("[{name}] changed while retired; judged again")),
+            Err(MetaError::Refused { status: 409, .. }) => Ok(Fate::Left),
             Err(e) => Err(e.to_string()),
         }
     }
