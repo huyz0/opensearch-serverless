@@ -115,6 +115,27 @@ fn active(follower_root: &std::path::Path, name: &str) -> Vec<String> {
         .collect()
 }
 
+/// Whether bucket pages of `follower_root` name run `name` in any state:
+/// a follow that ended has no entry at all.
+fn named(follower_root: &std::path::Path, name: &str) -> bool {
+    use oss_node::writer::migrate::bucket;
+    let store = oss_blob::FsStore::new(follower_root).expect("opens");
+    let root = bucket::replications("");
+    let count = bucket::count(&store, &root).expect("count");
+    let b = bucket::bucket_of(name, count);
+    let mut number: u32 = 0;
+    while let Some((page, _)) = bucket::read_page(&store, &root, b, number).expect("reads") {
+        if page.entries.iter().any(|e| e.id == name) {
+            return true;
+        }
+        if !page.more {
+            return false;
+        }
+        number = number.saturating_add(1);
+    }
+    false
+}
+
 /// `follower`'s status once `done` holds of it, within 60 s.
 fn wait_until(
     node: &oss_node::boot::Node,
@@ -186,14 +207,8 @@ fn a_follow_past_the_cap_says_why_a_stop_ends_its_entry_and_an_orphan_entry_goes
         Some("{}"),
     );
     assert_eq!(r.status, 200, "{}", r.text());
-    let started = Instant::now();
-    while active(follower_root.path(), "copy").contains(&"copy".to_owned()) {
-        assert!(
-            started.elapsed() < Duration::from_secs(30),
-            "copy still active"
-        );
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    // A stop removes the entry, in the stop's own answer.
+    assert!(!named(follower_root.path(), "copy"), "entry removed");
 }
 
 #[test]
@@ -217,9 +232,9 @@ fn a_follow_whose_first_copy_fails_ends_its_registry_entry() {
     assert_eq!(r.status, 200, "{}", r.text());
     let failed = wait_until(&node, "copy", |s| s["status"] == "FAILED");
     assert!(failed["reason"].is_string(), "{failed}");
-    // The record says failed first; its entry is marked final right after.
+    // The record says failed first; its entry is removed right after.
     let started = Instant::now();
-    while active(follower_root.path(), "copy").contains(&"copy".to_owned()) {
+    while named(follower_root.path(), "copy") {
         assert!(
             started.elapsed() < Duration::from_secs(30),
             "copy still active"

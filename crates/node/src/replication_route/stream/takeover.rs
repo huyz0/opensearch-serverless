@@ -289,7 +289,7 @@ impl ReplicationService {
             let why = format!("remote [{}] is not configured", claimed.leader_alias);
             let reason = Some((Why::FirstCopyFailed, why));
             if let Ok(Some(_)) = self.rewrite(&claimed, generation, State::Failed, reason) {
-                self.mark_final(&claimed);
+                self.remove_entry(&claimed);
             }
             return;
         };
