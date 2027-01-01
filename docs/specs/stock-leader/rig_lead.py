@@ -18,8 +18,9 @@ Java data nodes to the rig and stops its Java manager-eligible nodes, so run
 - the data nodes follow the member, the indices stay green;
 - a Java node answers `_cluster/state`, `_cat/shards` and get mapping from
   its own state, the leader answering the term check; `_cluster/health`
-  (green at the shards level, and a wait that times out) comes from the
-  leader; a create is refused by name;
+  (green at the shards level, and a wait that times out), pending tasks,
+  `_cat/indices` and get settings come from the leader; a create is
+  refused by name;
 - a data node holding a copy stops: the leader removes it and its copy waits
   out the delay; it starts again within the delay and takes its copy back;
 - a data node stops for good: its copies are given to the other data node
@@ -180,6 +181,12 @@ def reads(port, leader):
     keys = {"insert_order", "priority", "source", "executing", "time_in_queue_millis", "time_in_execution_millis"}
     if not isinstance(pending.get("tasks"), list) or any(keys - set(t) for t in pending["tasks"]):
         fail(f"_cluster/pending_tasks from the leader: {pending}")
+    cat = {i["index"]: i for i in read(port, "/_cat/indices?format=json")}
+    if not {"kept", "moved"} <= set(cat) or cat["kept"]["health"] != "green":
+        fail(f"_cat/indices from the leader: {cat}")
+    settings = read(port, "/kept/_settings/index.number_of_*")
+    if settings.get("kept", {}).get("settings", {}).get("index", {}).get("number_of_shards") != "2":
+        fail(f"GET kept/_settings from the leader: {settings}")
     try:
         late = get(port, "/_cluster/health?wait_for_nodes=9&timeout=1s")
         fail(f"a wait for nine nodes did not time out: {late}")
@@ -194,7 +201,7 @@ def reads(port, leader):
         body = e.read().decode()
         if "does not serve [indices:admin/create] yet" not in body:
             fail(f"create refused without the name: {e.code} {body[:300]}")
-    print("   _cluster/state, _cat/shards, GET _mapping, _cluster/health and _cluster/pending_tasks answered; create refused by name")
+    print("   _cluster/state, _cat/shards, GET _mapping, _cluster/health, _cluster/pending_tasks, _cat/indices and GET _settings answered; create refused by name")
 
 
 def main():
