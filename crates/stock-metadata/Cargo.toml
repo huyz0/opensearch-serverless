@@ -1,0 +1,18 @@
+[package]
+name = "oss-stock-metadata"
+description = "opensearch-serverless: stock OpenSearch's metadata services (delete index, ...) as pure executors over a cluster state, sans-IO"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+oss-stock-cluster-state = { workspace = true }
+
+[dev-dependencies]
+oss-transport = { workspace = true }
+
+[lints]
+workspace = true
