@@ -101,7 +101,9 @@ impl Newest {
 }
 
 /// What the driver notes of the Stand's `out` for the term check: a
-/// state a publish quorum accepted, or one this node applied.
+/// state a publish quorum accepted, or one this node applied. The driver
+/// rings [`Answering::wake`] itself once an applied state is in the slot
+/// the health waits read.
 pub(crate) fn note(answering: &Answering, out: &Out) {
     match out {
         Out::Committed(committed) => answering.newest.offer(committed),

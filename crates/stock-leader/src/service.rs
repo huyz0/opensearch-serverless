@@ -204,6 +204,12 @@ impl<K: Hash + Eq + Clone, T> ManagerService<K, T> {
         self.queue.pending(now_ms)
     }
 
+    /// The count of [`ManagerService::pending`] and the longest wait of a
+    /// task not yet executing, in milliseconds.
+    pub fn load(&self, now_ms: u64) -> (usize, u64) {
+        self.queue.load(now_ms)
+    }
+
     /// When the next queued time-out falls, for the host's timer.
     pub fn next_deadline_ms(&self) -> Option<u64> {
         self.queue.next_deadline_ms()

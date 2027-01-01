@@ -117,6 +117,7 @@ fn a_changed_state_is_patched_published_and_its_tasks_wait_for_the_commit() {
     service
         .submit("j", Priority::Normal, "s", vec!["noop"], 0, None)
         .unwrap();
+    assert_eq!(service.load(7), (2, 7), "two runs, the oldest 7 ms old");
     let Step::Publish {
         state: published,
         refused,

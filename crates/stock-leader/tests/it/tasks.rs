@@ -255,6 +255,11 @@ fn pending_lists_the_executing_batch_then_runs_by_priority() {
         (2, "shard-failed", true, 30)
     );
     assert_eq!(rows.len(), 4);
+    assert_eq!(
+        queue.load(130),
+        (4, 120),
+        "the oldest still waiting, create-index [a] at 10"
+    );
     queue.finished();
     // `x` runs next and takes both of its runs; neither is listed after.
     let _ = queue.next_batch(150).unwrap();
@@ -267,8 +272,16 @@ fn pending_lists_the_executing_batch_then_runs_by_priority() {
         shown,
         vec![(1, "create-index [a]", true), (4, "reroute", false)]
     );
+    assert_eq!(
+        queue.load(200),
+        (2, 160),
+        "the executing batch counts, not its wait"
+    );
     queue.finished();
     assert_eq!(queue.pending(200).len(), 1);
+    let _ = queue.next_batch(200).unwrap();
+    queue.finished();
+    assert_eq!(queue.load(200), (0, 0));
 }
 
 #[test]
