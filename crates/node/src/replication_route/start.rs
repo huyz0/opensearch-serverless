@@ -19,6 +19,7 @@ use oss_types::settings::Source;
 
 use super::bootstrap::Job;
 use super::{ReplicationService, refuse, unavailable};
+use crate::doc_route::scratch::{Detached, Scratch};
 use crate::index_route::Released;
 use crate::route_util::read_body;
 use crate::stock_s3::{RepoPlace, SourceRefused, open_source};
@@ -166,6 +167,11 @@ impl ReplicationService {
                 format!("index [{follower}] already exists"),
             ));
         }
+        // The first copy's buffers, before anything is written: a node
+        // without the memory answers 429, to be asked again, and starts
+        // nothing.
+        let mut reserved = Detached::new(self.budget.clone());
+        reserved.reserve(super::bootstrap::copy_reservation())?;
         let (remote, leader_base) = self.remote(&alias)?;
         let leader: Arc<dyn BlobStore> = Arc::new(remote);
         let read = RemoteStore::new(Arc::clone(&leader), &leader_base)
@@ -222,6 +228,7 @@ impl ReplicationService {
             generation,
             leader,
             leader_base,
+            _reserved: reserved,
         })?;
         self.nudge_server(&follower);
         Ok(())

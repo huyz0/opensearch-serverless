@@ -12,6 +12,7 @@
 //! whose copy no longer runs here is run again. A member change reads only
 //! the follows whose starter left; nothing is read while none waits.
 
+use crate::doc_route::scratch::{Detached, Scratch};
 use std::sync::Arc;
 
 use oss_format::NodeLease;
@@ -233,6 +234,21 @@ impl ReplicationService {
     /// Claims `record`'s first copy, read at `generation` in bucket `b`,
     /// for this process, and runs it again here.
     fn take_first_copy(self: &Arc<Self>, record: Follow, generation: u64, b: u32) {
+        // The copy's buffers before the claim: without the memory, the
+        // follow is looked at again later, unclaimed.
+        let mut reserved = Detached::new(self.budget.clone());
+        if reserved
+            .reserve(super::super::bootstrap::copy_reservation())
+            .is_err()
+        {
+            let waiting = Waiting {
+                bucket: b,
+                at: crate::clock::now_millis().saturating_add(BUCKET_RETRY_MILLIS),
+                starter: starter_of(&record),
+            };
+            note(&mut self.stream.lock(), &record.follower, waiting);
+            return;
+        }
         let mut claimed = record;
         claimed.node = Some(self.node.clone());
         claimed.ephemeral = Some(self.ephemeral.clone());
@@ -279,6 +295,7 @@ impl ReplicationService {
             generation,
             leader,
             leader_base,
+            _reserved: reserved,
         };
         // A thread that cannot start moves the record to `failed`.
         let _ = self.spawn_bootstrap(job);

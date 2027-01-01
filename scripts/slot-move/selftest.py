@@ -2,6 +2,7 @@
 """Checks plan.py, the slot move's decisions, with no cluster."""
 
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -97,6 +98,37 @@ def a_lost_step_is_asked_again_unless_the_span_went_back():
         assert "went back" in str(e), e
 
 
+def workers_keep_order_and_stop_at_a_refusal():
+    run = move.Move({}, 0, 99, "b", "r", 10, settle=0, workers=4)
+    assert run.each(range(20), lambda n: n * n) == [n * n for n in range(20)]
+    started = []
+
+    def work(n):
+        started.append(n)
+        if n == 3:
+            raise plan.Refused("three")
+        time.sleep(0.01)
+        return n
+    assert refused(run.each, range(200), work)
+    # Calls not yet started when the refusal came are never asked.
+    assert len(started) < 200, len(started)
+    one = move.Move({}, 0, 99, "b", "r", 10, settle=0, workers=1)
+    assert one.each([2, 1], str) == ["2", "1"]
+
+
+def a_busy_node_is_asked_again_after_a_growing_wait():
+    run = move.Move({}, 0, 99, "b", "r", 10, settle=0)
+    waits, answers = [], [(None, (429, "busy"))] * 3 + [("ok", None)]
+    real = move.time.sleep
+    move.time.sleep = waits.append
+    try:
+        assert run.retry("x", lambda: answers.pop(0)) == "ok"
+    finally:
+        move.time.sleep = real
+    first = move.BUSY_FIRST_WAIT
+    assert waits == [first, first * 2, first * 4], waits
+
+
 def refused(fn, *args):
     try:
         fn(*args)
@@ -186,6 +218,8 @@ def main():
     assert record.rest_of("retiring", "flipped") == []
     assert record.rest_of("frozen", "called_off") == ["calling_off", "called_off"]
     assert record.rest_of("flipped", "called_off") == []
+    workers_keep_order_and_stop_at_a_refusal()
+    a_busy_node_is_asked_again_after_a_growing_wait()
     racing_runs_leave_one_map_an_epoch()
     a_lost_step_is_asked_again_unless_the_span_went_back()
     print("selftest: ok")

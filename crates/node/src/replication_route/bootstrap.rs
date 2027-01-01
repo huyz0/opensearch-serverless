@@ -14,7 +14,7 @@ use oss_meta::{CopyBuffers, FollowCopy, Followed, RestoreError};
 use oss_rest::RestError;
 
 use super::{ReplicationService, refuse};
-use crate::doc_route::scratch::{Detached, Scratch};
+use crate::doc_route::scratch::Detached;
 use crate::writer::migrate::follow::{self, Follow, Reason, State, Why};
 
 /// The bytes of each copy buffer.
@@ -40,6 +40,14 @@ pub(super) struct Job {
     pub(super) generation: u64,
     pub(super) leader: Arc<dyn BlobStore>,
     pub(super) leader_base: String,
+    /// The copy's buffers, reserved by the start before it wrote anything
+    /// and held until the copy ends.
+    pub(super) _reserved: Detached,
+}
+
+/// What a first copy reserves: two copy buffers and one register buffer.
+pub(super) fn copy_reservation() -> usize {
+    COPY_BYTES.saturating_mul(2).saturating_add(MANIFEST_BYTES)
 }
 
 impl ReplicationService {
@@ -173,13 +181,8 @@ impl ReplicationService {
     /// meanwhile, `Err(Some(why))` for one that failed.
     fn copy_all(&self, job: &Job) -> Result<(), Option<String>> {
         let record = &job.record;
-        let mut scratch = Detached::new(self.budget.clone());
-        let held = COPY_BYTES.saturating_mul(2).saturating_add(MANIFEST_BYTES);
-        scratch
-            .reserve(held)
-            // ALLOC: error path; one message.
-            .map_err(|_| Some("no memory for the copy's buffers".to_owned()))?;
-        // ALLOC: two copy buffers and one register buffer a follow, reserved above.
+        // ALLOC: two copy buffers and one register buffer a follow, held in
+        // `job._reserved` since the start or the takeover.
         let (mut read, mut write) = (vec![0u8; COPY_BYTES], vec![0u8; COPY_BYTES]);
         let mut manifest = vec![0u8; MANIFEST_BYTES];
         let copy = FollowCopy::new(
