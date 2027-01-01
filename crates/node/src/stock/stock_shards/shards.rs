@@ -301,7 +301,9 @@ impl Engine for StockShards {
             (shard.index.name.clone(), shard.id),
             shard.index.uuid.clone(),
         );
-        slots.insert(key(shard), Arc::new(Mutex::new(slot)));
+        let slot = Arc::new(Mutex::new(slot));
+        lock_now(&slot).merges.adopt(&slot);
+        slots.insert(key(shard), slot);
         Ok(())
     }
 
