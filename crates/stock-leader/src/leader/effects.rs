@@ -14,6 +14,7 @@ use crate::followers::CheckId;
 use crate::joins::JoinTask;
 use crate::publication::Form;
 
+use super::admin::AdminOp;
 use super::mapping::MappingTask;
 use crate::service::TaskFailure;
 use crate::tasks::Priority;
@@ -126,6 +127,14 @@ pub enum Effect<C> {
         /// Done, or why not.
         result: Result<(), TaskFailure>,
     },
+    /// Answer a metadata task ([`super::Leader::admin`]): acknowledged by
+    /// every node in time or not, or why it failed.
+    AdminAnswer {
+        /// The request's call.
+        call: C,
+        /// Whether every node acknowledged, or why it failed.
+        result: Result<bool, TaskFailure>,
+    },
     /// Answer a mapping update: whether every node acknowledged it within
     /// its ack timeout, or its failure.
     MappingAnswer {
@@ -206,6 +215,14 @@ pub enum LeaderTask<C> {
         /// The update.
         task: Box<MappingTask>,
     },
+    /// A metadata change, answered with [`Effect::AdminAnswer`] by its ack
+    /// id.
+    Admin {
+        /// The id its call is kept under until answered.
+        ack: u64,
+        /// The change.
+        op: Box<AdminOp>,
+    },
 }
 
 /// Why a mapping update failed.
@@ -235,6 +252,9 @@ pub enum TaskKey {
     ShardFailed,
     /// `MetadataMappingService.PutMappingExecutor`.
     PutMapping,
+    /// A task with an executor of its own, as the Java's metadata services
+    /// submit theirs: each number names one task.
+    Unbatched(u64),
 }
 
 /// The leader's dynamic settings.

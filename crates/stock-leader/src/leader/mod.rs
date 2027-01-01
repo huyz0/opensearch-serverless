@@ -61,6 +61,7 @@
 //! publication of this leader, not the caretaker's electing one.
 
 mod acks;
+mod admin;
 mod checks;
 mod effects;
 mod exec;
@@ -81,6 +82,7 @@ use oss_stock_manager::state::term_of;
 use oss_stock_manager::{CoordinationState, ElectionStrategy, PersistedState};
 use oss_transport::node::DiscoveryNode;
 
+pub use admin::{AdminOp, AdminTimeouts};
 pub use checks::LAGGING;
 pub use effects::{
     Effect, Handback, LeaderSettings, LeaderTask, MappingFailure, StateBudget, TaskKey, Unbounded,
@@ -139,8 +141,10 @@ pub struct Leader<P, S, C> {
     owed_removals: VecDeque<(DiscoveryNode, String)>,
     owed_reroute: Option<(Priority, String)>,
     reconfiguring: bool,
-    /// The mapping updates' calls, until answered.
-    acks: acks::Acks<C>,
+    /// The acknowledged tasks' calls, until answered.
+    acks: acks::Books<C>,
+    /// The number of the last unbatched task.
+    unbatched: u64,
     /// The merge failures of the last mapping batch, by ack id.
     mapping_failures: Vec<(u64, oss_stock_mapping::Failure)>,
     life: Life,
@@ -204,7 +208,8 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
             owed_removals: VecDeque::new(),
             owed_reroute: None,
             reconfiguring: false,
-            acks: acks::Acks::default(),
+            acks: acks::Books::default(),
+            unbatched: 0,
             mapping_failures: Vec::new(),
             life: Life::Leading,
             effects: VecDeque::new(),
@@ -373,11 +378,14 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
                 now_ms,
                 post_join_reroute: false,
                 mapping: mapping::MappingOut::default(),
+                admin: None,
             };
             let step = self.service.run_next(&self.applied, &mut executors, now_ms);
             let post_join_reroute = executors.post_join_reroute;
             let mapping = executors.mapping;
-            self.acks.ran(&mapping.ran);
+            let admin = executors.admin;
+            self.acks.mapping.ran(&mapping.ran);
+            self.acks.admin.ran(admin.as_slice());
             self.mapping_failures = mapping.failures;
             if post_join_reroute {
                 self.request_reroute(POST_JOIN_REROUTE, Priority::High, now_ms);
@@ -387,11 +395,11 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
                 crate::service::Step::Done(outcomes) => self.answer(outcomes),
                 crate::service::Step::Publish { state, refused } => {
                     self.answer(refused.into_iter().map(|(task, f)| (task, Err(f))));
-                    self.acks.publishing(
-                        &mapping.succeeded,
-                        state.version,
-                        state.nodes.nodes.len(),
-                    );
+                    let (version, nodes) = (state.version, state.nodes.nodes.len());
+                    self.acks
+                        .mapping
+                        .publishing(&mapping.succeeded, version, nodes);
+                    self.acks.admin.publishing(admin.as_slice(), version, nodes);
                     self.start_round(*state, now_ms);
                 }
             }
@@ -431,6 +439,7 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
                         .push_back(Effect::ShardFailedAnswer { call, result });
                 }
                 LeaderTask::PutMapping { ack, .. } => self.mapping_answered(ack, result),
+                LeaderTask::Admin { ack, .. } => self.admin_answered(ack, result),
             }
         }
     }
