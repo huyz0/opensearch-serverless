@@ -318,6 +318,8 @@ jobs:
         run: |
           cargo fmt --all --check
           cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+          # The shipped reader-only build: code only another feature reads is dead here.
+          cargo clippy --locked --workspace --all-targets -- -D warnings
           python3 scripts/gen-crate-map.py --check
           RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps --document-private-items
 

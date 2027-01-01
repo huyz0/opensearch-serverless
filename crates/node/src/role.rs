@@ -23,7 +23,9 @@ impl Role {
 }
 
 /// Whether this build runs a route node's divert to a stock cluster and
-/// its health check: a build with every role (ADR 0218 section 9).
+/// its health check: a build with every role (ADR 0218 section 9). Read
+/// only by the boot, which builds with the reader and writer.
+#[cfg(all(feature = "reader", feature = "writer"))]
 pub const ROUTES_STOCK: bool = cfg!(all(
     feature = "reader",
     feature = "writer",
