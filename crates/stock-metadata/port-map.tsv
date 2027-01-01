@@ -1,0 +1,7 @@
+rust_path	kind	java_source	note
+src/lib.rs	new		crate root: module list and re-exports
+src/delete.rs	port	server/src/main/java/org/opensearch/cluster/metadata/MetadataDeleteIndexService.java@3.10.0	deleteIndices: uuid check, data streams, snapshots, routing, blocks, metadata, graveyard, restores
+src/delete_tests.rs	new		unit tests of delete.rs
+src/error.rs	new		Java's exception class, message and cause for a refused request
+src/java_hash.rs	port	java.base/java/util/HashMap.java	String.hashCode, Index.hashCode, the spread and the table Java's HashSet grows to, for its iteration order
+tests/recorded.rs	new		every case Java recorded, replayed

@@ -88,6 +88,11 @@ impl<K: Hash + Eq + Clone, V> Map<K, V> {
         self.entries.iter()
     }
 
+    /// The entries in wire order, each value to change in place.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&K, &mut V)> {
+        self.entries.iter_mut().map(|(k, v)| (&*k, v))
+    }
+
     /// The keys, in wire order.
     pub fn keys(&self) -> impl Iterator<Item = &K> {
         self.entries.iter().map(|(k, _)| k)
@@ -227,6 +232,21 @@ mod tests {
         assert_eq!(Arc::as_ptr(map.get("a").unwrap()), at);
         assert_eq!(map.keys().copied().collect::<Vec<_>>(), vec!["a", "b"]);
         assert!(map.make_mut("c").is_none());
+    }
+
+    #[test]
+    fn values_change_in_place_in_wire_order() {
+        let mut map: Map<&str, i32> = [("x", 1), ("y", 2)].into_iter().collect();
+        for (key, value) in map.iter_mut() {
+            if *key == "y" {
+                *value = 20;
+            }
+        }
+        assert_eq!(
+            map.iter().copied().collect::<Vec<_>>(),
+            vec![("x", 1), ("y", 20)]
+        );
+        assert_eq!(map.get("y"), Some(&20));
     }
 
     #[test]
