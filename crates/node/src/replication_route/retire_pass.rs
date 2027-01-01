@@ -9,7 +9,8 @@
 //! span and the flip's own time (the flip's alone when the map no longer
 //! gives a gained time). The pass then
 //! takes the record for this node's run, marks it `retiring`, pages through
-//! the catalog's names from the record's cursor (one LIST a page), and
+//! the catalog's names from the record's cursor (one LIST a page; or the
+//! parts of the names its run posted, one GET each, AC-42), and
 //! retires each index in the span whose seal names this move; every other
 //! name in the span is counted and its first names kept as left. The cursor
 //! and counts are written to the record after each page that found a name
@@ -44,7 +45,9 @@ const CHECKPOINT_EVERY: Duration = Duration::from_secs(120);
 /// Who the deletes are published as.
 const PRINCIPAL: &str = "_slot_move_retire";
 /// What a page of names holds at most.
-const PAGE_BYTES: usize = MAX_LIST_KEYS * (MAX_NAME_BYTES + 64);
+/// What a page of names holds at most: a catalog page, or a posted part
+/// read whole and then split into names.
+const PAGE_BYTES: usize = MAX_LIST_KEYS * (MAX_NAME_BYTES + 64) + super::move_names::PART_BYTES;
 
 /// When a move's copies may be retired.
 #[derive(Debug, PartialEq, Eq)]
@@ -185,11 +188,15 @@ impl ReplicationService {
                 self.retire_save(&id, &run, &progress, false)?;
                 return Ok(Some(stopped));
             }
-            // LIST: one page of the catalog's names, from the record's cursor.
-            let (names, next, _) = self
-                .descriptors
-                .raw_names_after("", progress.cursor.as_deref(), MAX_LIST_KEYS)
-                .map_err(|e| e.to_string())?;
+            // The names the run posted, or a page of the catalog (AC-42).
+            let page = self.retire_page(&entry, progress.cursor.as_deref())?;
+            if page.restarted {
+                // Copies retired stay counted (a second visit finds them
+                // gone); the names left are counted afresh.
+                (progress.left, progress.sealed_left) = (0, 0);
+                progress.left_names.clear();
+            }
+            let (names, next) = (page.names, page.next);
             let mut found = false;
             for name in &names {
                 if !in_span(&mapped, name, (entry.lo, entry.hi)) {
@@ -352,7 +359,7 @@ impl ReplicationService {
 }
 
 /// Whether `name`, not this cluster's own, falls in the slots `lo` to `hi`.
-fn in_span(mapped: &Mapped, name: &str, (lo, hi): (u16, u16)) -> bool {
+pub(super) fn in_span(mapped: &Mapped, name: &str, (lo, hi): (u16, u16)) -> bool {
     let slot = oss_format::slot_of(oss_format::tenant_key(name, mapped.map().separator()));
     !is_local(name) && (lo..=hi).contains(&slot)
 }
@@ -400,6 +407,7 @@ mod tests {
             flip_ms: flip.map(|f| f.1),
             ended_ms: None,
             retire: Progress::default(),
+            names: move_record::Manifest::default(),
         }
     }
 

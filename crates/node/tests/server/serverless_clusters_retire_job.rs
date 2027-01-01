@@ -13,13 +13,13 @@ use oss_testkit::TempDir;
 
 use crate::serverless_clusters_forward::{map, send};
 
-fn json(text: &str) -> serde_json::Value {
+pub(crate) fn json(text: &str) -> serde_json::Value {
     serde_json::from_str(text).unwrap_or_else(|e| panic!("{e}: {text}"))
 }
 
 /// A node whose view of the live members refreshes fast, so it is the
 /// retire job's designated node within a second.
-fn boot(root: &std::path::Path) -> Node {
+pub(crate) fn boot(root: &std::path::Path) -> Node {
     let root = root.display().to_string();
     let config = NodeConfig::from_lookup(|key| {
         Some(
@@ -40,7 +40,7 @@ fn boot(root: &std::path::Path) -> Node {
 }
 
 /// The slots value with `slot` as `placed` and every other slot `a`'s.
-fn slots(epoch: u32, slot: u16, placed: &str) -> String {
+pub(crate) fn slots(epoch: u32, slot: u16, placed: &str) -> String {
     let mut ranges = Vec::new();
     if slot > 0 {
         ranges.push(format!("0-{}=a", slot.saturating_sub(1)));
@@ -52,14 +52,14 @@ fn slots(epoch: u32, slot: u16, placed: &str) -> String {
     format!("{epoch};_;{}", ranges.join(";"))
 }
 
-fn ok(node: &Node, method: &str, path: &str, body: Option<&str>) -> String {
+pub(crate) fn ok(node: &Node, method: &str, path: &str, body: Option<&str>) -> String {
     let (status, text) = send(node, method, path, body);
     assert_eq!(status, 200, "{method} {path}: {text}");
     text
 }
 
 /// Sets the open register's `flip_millis` to `at`, as a flip that long ago.
-fn flipped_at(root: &std::path::Path, at: u128) {
+pub(crate) fn flipped_at(root: &std::path::Path, at: u128) {
     let store = FsStore::new(root).expect("store");
     let mut buf = vec![0u8; 64 << 10];
     let read = store

@@ -129,6 +129,18 @@ pub(super) struct Entry {
     pub(super) ended_ms: Option<u64>,
     /// How far the retire of the source's copies went.
     pub(super) retire: Progress,
+    /// The names the run sealed, posted in parts (AC-42).
+    pub(super) names: Manifest,
+}
+
+/// The names a run sealed, as it posted them: parts `0..parts` are
+/// written, and `done` says no part follows. A retire reads a done list
+/// instead of paging the catalog. An older build rewriting the entry drops
+/// it, and its retire pages the catalog: it costs LISTs, nothing else.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Manifest {
+    pub(super) parts: u32,
+    pub(super) done: bool,
 }
 
 /// How far a retire of a move's copies went: its checkpoint.
@@ -274,6 +286,12 @@ pub(super) fn take(
         if (entry.lo, entry.hi) != (named.lo, named.hi) || entry.target != named.target {
             return Err(Refusal::Overlaps(entry.id()));
         }
+        // Another run before the flip seals its own names: the list of the
+        // run before it is dropped, so the retire walks unless the new run
+        // posts one (AC-42).
+        if entry.run != named.run && matches!(entry.step, Step::Moving | Step::Frozen) {
+            entry.names = Manifest::default();
+        }
         named.run.clone_into(&mut entry.run);
         return Ok((i, false));
     }
@@ -294,6 +312,7 @@ pub(super) fn take(
         flip_ms: None,
         ended_ms: None,
         retire: Progress::default(),
+        names: Manifest::default(),
     });
     Ok((open.len().saturating_sub(1), true))
 }
