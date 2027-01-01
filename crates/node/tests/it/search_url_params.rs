@@ -337,6 +337,8 @@ const BUCKETS: &str = r#"{"size":0,"aggs":{
   "h":{"histogram":{"field":"year","interval":5},"aggs":{"s":{"sum":{"field":"year"}}}},
   "d":{"date_histogram":{"field":"published","calendar_interval":"year"}},
   "r":{"range":{"field":"year","ranges":[{"to":2000},{"from":2000}]}},
+  "dr":{"date_range":{"field":"published","ranges":[{"to":"2005-01-01"}]}},
+  "ur":{"date_range":{"field":"nowhere","ranges":[{"to":"2005-01-01"}]}},
   "fs":{"filters":{"filters":{"a":{"term":{"tag":"animal"}}}},"aggs":{"lo":{"min":{"field":"year"}}}},
   "f":{"filter":{"term":{"tag":"animal"}},"aggs":{"hi":{"max":{"field":"year"}}}},
   "cp":{"composite":{"sources":[{"y":{"terms":{"field":"year"}}}]}}}}"#;
@@ -355,6 +357,8 @@ fn typed_keys_prefixes_a_bucket_aggregation_and_its_sub_aggregations() {
         "sum#s",
         "date_histogram#d",
         "range#r",
+        "date_range#dr",
+        "date_range#ur",
         "filters#fs",
         "min#lo",
         "filter#f",
@@ -365,7 +369,7 @@ fn typed_keys_prefixes_a_bucket_aggregation_and_its_sub_aggregations() {
     }
     let (_, plain) = post("", BUCKETS);
     for key in [
-        "t", "m", "inner", "k", "c", "h", "s", "d", "r", "fs", "lo", "f", "hi", "cp",
+        "t", "m", "inner", "k", "c", "h", "s", "d", "r", "dr", "ur", "fs", "lo", "f", "hi", "cp",
     ] {
         assert!(plain.contains(&format!(r#""{key}":"#)), "{key}: {plain}");
     }
