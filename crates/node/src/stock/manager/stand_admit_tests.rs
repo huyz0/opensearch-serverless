@@ -10,7 +10,11 @@ use super::{Out, Rig, TERM, java, pre_vote, sent};
 /// A rig whose member is the only voter, leading with no target: the
 /// full leader it handed over to.
 pub(super) fn stayed(tag: &str) -> Rig {
-    let mut rig = Rig::with_voters(tag, &[]);
+    leading(Rig::with_voters(tag, &[]))
+}
+
+/// `rig`, its member the only voter, once it leads.
+pub(super) fn leading(mut rig: Rig) -> Rig {
     rig.fire();
     let outs = rig.outs();
     if let Some(call) = sent(&outs, REQUEST_PRE_VOTE).first() {

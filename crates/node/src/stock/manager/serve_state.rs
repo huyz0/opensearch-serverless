@@ -15,8 +15,7 @@
 //! next state yet. A `local` request, which a node sends to one it names
 //! (a remote cluster's sniff does), is answered only while this node
 //! leads, where Java answers it from any node's applied state. Resolution
-//! failures are Java's exceptions without their `opensearch.index`
-//! metadata, as for `indices:monitor/settings/get`.
+//! failures are Java's exceptions, as for `indices:monitor/settings/get`.
 //!
 //! Ported from `server/src/main/java/org/opensearch/action/admin/cluster/state/TransportClusterStateAction.java`
 //! at 3.10.0 (`clusterManagerOperation`).
@@ -26,7 +25,6 @@ use std::sync::Arc;
 use oss_stock_cluster_state::view::{Parts, view};
 use oss_stock_cluster_state::{ClusterState, CustomRegistry, StateError, WireCtx, resolve};
 use oss_stock_wire::cluster_state::{ACTION, ClusterStateRequest, write_response};
-use oss_stock_wire::common::TimeValue;
 use oss_transport::WireError;
 use oss_transport::exception::RemoteException;
 use oss_transport::server::{Handler, Request};
@@ -73,7 +71,7 @@ pub(super) fn answer(
     if let Some(version) = request.wait_for_metadata_version
         && state.metadata.version < version
     {
-        if no_time_left(request.wait_for_timeout) {
+        if request.wait_for_timeout.to_millis() <= 0 {
             // `ClusterStateResponse(name, null, true)`.
             return write_response(out, &state.cluster_name, None, true).map_err(|_| too_large());
         }
@@ -92,8 +90,8 @@ pub(super) fn answer(
     };
     let names = if parts.resolves_indices() && !request.indices.is_empty() {
         Some(
-            resolve::concrete_index_names(state, &options(request.options), &request.indices)
-                .map_err(|e| resolve_error(&e))?,
+            resolve::concrete_index_names(state, &options(request.options, true), &request.indices)
+                .map_err(|e| resolve_error(state, &e))?,
         )
     } else {
         None
@@ -130,18 +128,6 @@ fn too_large() -> RemoteException {
         "the cluster state answer is larger than a transport frame",
         "INTERNAL_SERVER_ERROR",
     )
-}
-
-/// Whether `timeout` is no more than zero milliseconds, which Java's
-/// observer times out at once (`TimeValue.millis() <= 0`).
-fn no_time_left(timeout: TimeValue) -> bool {
-    const NANOS_PER_MILLI: i64 = 1_000_000;
-    const MICROS_PER_MILLI: i64 = 1_000;
-    match timeout.unit {
-        0 => timeout.duration < NANOS_PER_MILLI,
-        1 => timeout.duration < MICROS_PER_MILLI,
-        _ => timeout.duration <= 0,
-    }
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 # Stock metadata services
 
-Stock OpenSearch 3.10.0's metadata services in `oss-stock-metadata`, as pure executors a Rust leader calls ([ADR 0227](../../adr/0227-a-rust-node-leads-a-stock-cluster-with-no-java-manager.md), decision in the options brief `stock-mode/m5-admin-writes-options.md` of the project files): given the committed cluster state and a request, the state Java's service builds before its reroute, or the exception Java throws. Delete index comes first. The leader runs each as a task of its own and answers it once acknowledged, counted in its own book of the leader's ack countdown (`leader/acks.rs`, shared with the mapping updates); the node's handler for `indices:admin/delete` is a later change.
+Stock OpenSearch 3.10.0's metadata services in `oss-stock-metadata`, as pure executors a Rust leader calls ([ADR 0227](../../adr/0227-a-rust-node-leads-a-stock-cluster-with-no-java-manager.md), decision in the options brief `stock-mode/m5-admin-writes-options.md` of the project files): given the committed cluster state and a request, the state Java's service builds before its reroute, or the exception Java throws. Delete index comes first. The leader runs each as a task of its own and answers it once acknowledged, counted in its own book of the leader's ack countdown (`leader/acks.rs`, shared with the mapping updates); the node's handler for `indices:admin/delete` is [stock-leader](../stock-leader/SPEC.md)'s AC-33.
 
 ## Scope
 

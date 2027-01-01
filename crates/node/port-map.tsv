@@ -1568,6 +1568,10 @@ src/stock/manager/serve_health.rs	port	server/src/main/java/org/opensearch/actio
 src/stock/manager/serve_health_tests.rs	new		tests of the health answer and its refusals
 src/stock/manager/pending_bound_tests.rs	new		tests of the bound on pending tasks requests waiting for the coordination thread
 src/stock/manager/serve_pending.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/tasks/TransportPendingClusterTasksAction.java@3.10.0	the queue a leading member lists; NodeClosedException when not leading; an answer past 16 MiB refused
+src/stock/manager/serve_delete.rs	port	server/src/main/java/org/opensearch/action/admin/indices/delete/TransportDeleteIndexAction.java@3.10.0	the delete request made the leader's task over the applied state, with DestructiveOperations.failDestructive and ClusterBlocks.indicesAllowReleaseResources; the block exception refused by name
+src/stock/manager/serve_delete_tests.rs	new		tests of a delete request's checks, names and time-outs
+src/stock/manager/stand_admin.rs	new		the cluster-manager actions the coordination thread serves, pending tasks and index deletes, refused for a retry when not leading; the Java's transport actions check this in TransportClusterManagerNodeAction
+src/stock/manager/stand_delete_tests.rs	new		tests of an index delete through the standing machine
 src/stock/manager/serve_settings.rs	port	server/src/main/java/org/opensearch/action/admin/indices/settings/get/TransportGetSettingsAction.java@3.10.0	the index settings a leading member answers from its applied state, filtered by name; defaults, human forms and the block exception refused by name; NodeClosedException when not leading
 src/stock/manager/serve_settings_tests.rs	new		tests of the get settings answer and its refusals
 src/stock/manager/serve_state.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/state/TransportClusterStateAction.java@3.10.0	the parts of its applied state a leading member answers, named indices resolved only for routing and metadata; a wait for a later metadata version refused by name; NodeClosedException when not leading

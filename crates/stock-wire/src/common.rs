@@ -42,6 +42,20 @@ impl TimeValue {
         Self { duration, unit: 2 }
     }
 
+    /// `TimeValue.millis()`: the whole milliseconds, toward zero; past what
+    /// a long holds, its end.
+    pub fn to_millis(self) -> i64 {
+        match self.unit {
+            0 => self.duration / 1_000_000,
+            1 => self.duration / 1_000,
+            2 => self.duration,
+            3 => self.duration.saturating_mul(1_000),
+            4 => self.duration.saturating_mul(60_000),
+            5 => self.duration.saturating_mul(3_600_000),
+            _ => self.duration.saturating_mul(86_400_000),
+        }
+    }
+
     /// `readTimeValue`: a zlong, then the unit's ordinal.
     ///
     /// # Errors
@@ -189,6 +203,29 @@ mod tests {
         assert!(preallocated::<u64>(PREALLOC).capacity() >= PREALLOC);
         // The allocator may round up, but not to a declared count of a million.
         assert!(preallocated::<u64>(1 << 20).capacity() < 1 << 10);
+    }
+
+    #[test]
+    fn a_time_value_in_milliseconds_is_java_s_whole_ones() {
+        let millis = |duration, unit| TimeValue { duration, unit }.to_millis();
+        let of_each_unit: Vec<i64> = (0..=6).map(|unit| millis(3_000_000, unit)).collect();
+        assert_eq!(
+            of_each_unit,
+            [
+                3,
+                3_000,
+                3_000_000,
+                3_000_000_000,
+                180_000_000_000,
+                10_800_000_000_000,
+                259_200_000_000_000
+            ]
+        );
+        assert_eq!(millis(999_999, 0), 0);
+        assert_eq!(millis(-999_999, 0), 0);
+        assert_eq!(millis(-1, 2), -1);
+        assert_eq!(millis(i64::MAX, 6), i64::MAX);
+        assert_eq!(millis(i64::MIN, 3), i64::MIN);
     }
 
     #[test]

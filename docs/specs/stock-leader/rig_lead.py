@@ -22,6 +22,9 @@ Java data nodes to the rig and stops its Java manager-eligible nodes, so run
   `_cat/indices` and get settings come from the leader; a create is
   refused by name; a document with new fields is indexed, the leader
   merging them into the mapping (`auto_put`);
+- a Java node's `DELETE` of an index and of a wildcard is acknowledged by the
+  leader, the data nodes drop the files, the graveyard keeps a tombstone each;
+  a missing index, one with a read-only block and a second delete are refused;
 - a data node holding a copy stops: the leader removes it and its copy waits
   out the delay; it starts again within the delay and takes its copy back;
 - a data node stops for good: its copies are given to the other data node
@@ -212,6 +215,56 @@ def reads(port, leader):
     print("   a document with new fields indexed; the leader merged them into the mapping")
 
 
+def delete(port, path):
+    request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", method="DELETE")
+    try:
+        with urllib.request.urlopen(request, timeout=90) as answer:
+            return answer.status, json.loads(answer.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read().decode())
+
+
+def on_disk(uuid):
+    """The data nodes' directories of the index `uuid`."""
+    run = Path(rig.load_state()["run"])
+    return [str(p) for i in DATA for p in (run / cluster.node_name(i)).glob(f"data/nodes/*/indices/{uuid}")]
+
+
+def deletes(port):
+    state = get(port, "/_cluster/state/metadata?local=true")["metadata"]["indices"]
+    uuids = {n: state[n]["settings"]["index"]["uuid"] for n in ("dropped", "swept-1", "swept-2", "locked")}
+    if any(not on_disk(u) for u in uuids.values()):
+        fail(f"an index has no files before its delete: {uuids}")
+    for path, names in (("/dropped", ["dropped"]), ("/swept-*", ["swept-1", "swept-2"])):
+        code, body = delete(port, path)
+        if code != 200 or body != {"acknowledged": True}:
+            fail(f"DELETE {path}: {code} {body}")
+        # Acknowledged: every node applied the state without it.
+        for i in DATA:
+            left = get(cluster.HTTP_BASE + i, "/_cluster/state/metadata,routing_table?local=true")
+            held = set(left["metadata"]["indices"]) | set(left["routing_table"]["indices"])
+            if held & set(names):
+                fail(f"stock-{i} still holds {held & set(names)} once {path} was acknowledged")
+        for name in names:
+            wait(f"{name}'s files gone", lambda n=name: not on_disk(uuids[n]), seconds=60)
+    stones = get(port, "/_cluster/state/metadata?local=true")["metadata"]["index-graveyard"]["tombstones"]
+    buried = {(t["index"]["index_name"], t["index"]["index_uuid"]) for t in stones}
+    gone = {(n, uuids[n]) for n in ("dropped", "swept-1", "swept-2")}
+    if not gone <= buried:
+        fail(f"no tombstone for {gone - buried}: {stones}")
+    code, body = delete(port, "/dropped")
+    error = body.get("error", {})
+    if code != 404 or error.get("type") != "index_not_found_exception" or error.get("index") != "dropped":
+        fail(f"a second DELETE dropped: {code} {body}")
+    code, body = delete(port, "/locked")
+    if code == 200 or "index read-only (api)" not in json.dumps(body) or not on_disk(uuids["locked"]):
+        fail(f"DELETE of a read-only index: {code} {body}")
+    code, body = delete(port, "/none-*")
+    if code != 200 or not body["acknowledged"]:
+        fail(f"DELETE of a wildcard matching nothing: {code} {body}")
+    print("   one index and two by wildcard deleted, acknowledged, files gone, tombstones kept; missing and read-only refused")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", default=str(ROOT / "target" / "debug" / "oss-node"))
@@ -240,6 +293,9 @@ def main():
         step("indices made on the data nodes while Java leads")
         index(port, "kept", 1, f"{DELAY_S}s")
         index(port, "moved", 1, f"{DELAY_S}s")
+        for name in ("dropped", "swept-1", "swept-2", "locked"):
+            index(port, name, 1, "60s")
+        put(port, "/locked/_settings", {"index.blocks.read_only": True})
         for name in ("kept", "moved"):
             wait(f"{name} green", lambda n=name: health(watch, n)["status"] == "green", seconds=120)
         print(f"   kept: {copies(watch, 'kept')}")
@@ -264,6 +320,9 @@ def main():
 
         step("Java nodes answer cluster-manager reads from their own state")
         reads(watch, leader)
+
+        step("a Java node deletes indices through the Rust leader")
+        deletes(watch)
 
         step("a data node stops and starts again within the delay")
         holder = next(n for _, primary, n in copies(watch, "kept") if not primary)

@@ -61,8 +61,8 @@ mod effects;
 mod mapping;
 #[path = "stand_lead_parts.rs"]
 mod parts;
-pub(super) use parts::is_shard_report;
-use parts::{Held, UuidIds, failure_text, give_back, read_entry, send_failure, wall_ms};
+use parts::{Held, UuidIds, failure_text, give_back, read_entry, send_failure};
+pub(super) use parts::{is_shard_report, wall_ms};
 
 type Led = Leader<DiskPersistedState<DirFiles>, DefaultElectionStrategy, Asker>;
 
