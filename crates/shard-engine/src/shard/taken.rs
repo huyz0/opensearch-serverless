@@ -96,6 +96,11 @@ impl Shard<'_> {
     pub fn flush_stalled(&self) -> bool {
         self.writer.flush_stalled()
     }
+
+    /// Whether a taken flush is not yet published or abandoned.
+    pub fn flush_in_flight(&self) -> bool {
+        self.writer.flush_in_flight()
+    }
 }
 
 /// Builds `taken` over `dir`, under the node's write reserve as a flush in

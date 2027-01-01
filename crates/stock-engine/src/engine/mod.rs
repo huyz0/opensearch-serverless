@@ -29,7 +29,7 @@ pub use open::Clock;
 pub use ops::Replicated;
 pub use oss_doc::fast::{Fast, FastPlan};
 pub use schema::Schema;
-pub use taken::{BuiltFlush, FailedFlush, TakenFlush, build_flush};
+pub use taken::{BuiltFlush, FailedFlush, RanShardMerge, ShardMerge, TakenFlush, build_flush};
 
 use crate::seqno::LocalCheckpointTracker;
 use crate::translog::Translog;
@@ -53,6 +53,10 @@ pub struct LocalShard<'d> {
     flushed_local_checkpoint: i64,
     /// Lucene holds writes no commit has.
     dirty: bool,
+    /// Lucene holds a published merge no commit has: committed before the
+    /// next write ([`LocalShard::commit_merged`]) or flush, not by a refresh,
+    /// since searches see the same documents either way.
+    merged: bool,
     /// Why the shard failed, once it has.
     failed: Option<String>,
     /// Translog operations kept for recovery sources: from each sequence

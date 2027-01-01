@@ -24,6 +24,7 @@ fn the_merge_settings_come_from_the_register_not_the_environment() {
             segments_per_tier: 8,
             max_merge_at_once: 10,
             max_merged_segment_bytes: 64 << 20,
+            stock_off_lock: false,
         },
         "the defaults, not the environment's"
     );
@@ -32,6 +33,7 @@ fn the_merge_settings_come_from_the_register_not_the_environment() {
         ("serverless.writer.merge.segments_per_tier", "16"),
         ("serverless.writer.merge.max_merge_at_once", "12"),
         ("serverless.writer.merge.max_merged_segment_mb", "128"),
+        ("serverless.writer.merge.stock_off_lock", "true"),
     ]);
     let c = NodeConfig::from_lookup(over(env(&VARS), &set)).expect("valid");
     assert_eq!(
@@ -41,6 +43,7 @@ fn the_merge_settings_come_from_the_register_not_the_environment() {
             segments_per_tier: 16,
             max_merge_at_once: 12,
             max_merged_segment_bytes: 128 << 20,
+            stock_off_lock: true,
         }
     );
     let named = warnings(&env(&VARS), &none);
