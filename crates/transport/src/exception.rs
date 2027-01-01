@@ -15,7 +15,7 @@
 use crate::error::WireError;
 use crate::exception_fields;
 use crate::exception_shard;
-pub use crate::exception_shard::ExceptionShard;
+pub use crate::exception_shard::{ExceptionIndex, ExceptionShard, SetOn};
 use crate::node::TransportAddress;
 use crate::stream::{Input, Output};
 
@@ -95,9 +95,9 @@ pub struct RemoteException {
     pub action: Option<String>,
     /// The address a transport exception names.
     pub address: Option<Box<TransportAddress>>,
-    /// The shard an OpenSearch exception is set on, from its metadata; not
-    /// written for a JDK kind, which carries no metadata.
-    pub shard: Option<Box<ExceptionShard>>,
+    /// The shard or index an OpenSearch exception is set on, from its
+    /// metadata; not written for a JDK kind, which carries no metadata.
+    pub set_on: Option<Box<SetOn>>,
     /// Whether every byte of it was understood; false when an exception
     /// whose own fields this reader does not know stopped the read. True
     /// does not mean it can be written: own fields read by
@@ -111,6 +111,22 @@ impl RemoteException {
         match (&self.kind, &self.cause) {
             (Some(ExceptionKind::OpenSearch(ids::REMOTE_TRANSPORT)), Some(cause)) => cause,
             _ => self,
+        }
+    }
+
+    /// The shard it is set on.
+    pub fn shard(&self) -> Option<&ExceptionShard> {
+        match self.set_on.as_deref()? {
+            SetOn::Shard(shard) => Some(shard),
+            SetOn::Index(_) => None,
+        }
+    }
+
+    /// The index it is set on, when it names no shard.
+    pub fn index(&self) -> Option<&ExceptionIndex> {
+        match self.set_on.as_deref()? {
+            SetOn::Index(index) => Some(index),
+            SetOn::Shard(_) => None,
         }
     }
 
@@ -220,7 +236,7 @@ impl RemoteException {
 
     /// Writes this exception (`writeException`), without stack traces,
     /// suppressed exceptions or headers; an OpenSearch exception's metadata
-    /// names its shard, if set.
+    /// names its shard or index, if set.
     ///
     /// # Errors
     ///
@@ -276,7 +292,7 @@ impl RemoteException {
         for _ in 0..3 {
             out.count(0)?;
         }
-        exception_shard::write(self.shard.as_deref(), out)?;
+        exception_shard::write(self.set_on.as_deref(), out)?;
         match self.kind {
             Some(ExceptionKind::OpenSearch(ids::SECURITY | ids::STATUS)) => {
                 out.string(self.status.as_deref().unwrap_or("INTERNAL_SERVER_ERROR"))
@@ -371,8 +387,8 @@ fn read_at(
             return Ok(Some(out));
         }
         skip_map_of_lists(input)?;
-        // ALLOC: the shard an exception names, once a failure read.
-        out.shard = exception_shard::read(input)?.map(Box::new);
+        // ALLOC: the shard or index an exception names, once a failure read.
+        out.set_on = exception_shard::read(input)?.map(Box::new);
         match id {
             ids::SECURITY | ids::STATUS => out.status = Some(input.string(WHAT)?),
             ids::NOT_SERIALIZABLE => {

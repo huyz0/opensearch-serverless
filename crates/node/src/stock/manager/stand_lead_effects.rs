@@ -19,7 +19,7 @@ use super::super::super::TermVersion;
 use super::super::super::allocation::fetch_request;
 use super::super::super::leader_settings;
 use super::super::{Out, Purpose, Stand};
-use super::parts::{exception_of, not_cluster_manager};
+use super::parts::{admin_exception_of, exception_of, not_cluster_manager};
 use super::{FETCH_TIMEOUT, LeadCall, fetched};
 use crate::profile::stock::STATE_LIMIT;
 use crate::profile::stock::applier::StateApplier;
@@ -140,7 +140,7 @@ impl Stand {
                     },
                     Err(failure) => Out::Fail {
                         request: call.request,
-                        exception: Box::new(exception_of(failure, None)),
+                        exception: Box::new(admin_exception_of(failure)),
                     },
                 };
                 self.out.push_back(out);

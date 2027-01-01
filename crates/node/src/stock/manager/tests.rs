@@ -317,6 +317,7 @@ fn only_an_eligible_member_takes_joins_and_shard_reports() {
         oss_stock_wire::cluster_shard::actions::FAILURE,
         oss_stock_wire::mapping::actions::AUTO_PUT,
         oss_stock_wire::cluster_tasks::actions::PENDING,
+        oss_stock_wire::index_delete::ACTION,
     ] {
         assert!(eligible.contains_key(action), "{action}");
         assert!(!other.contains_key(action), "{action}");

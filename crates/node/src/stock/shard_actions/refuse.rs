@@ -4,7 +4,7 @@
 
 use oss_stock_wire::exception::WireException;
 use oss_stock_wire::shard::ShardId;
-use oss_transport::exception::{ExceptionKind, ExceptionShard, RemoteException, ids};
+use oss_transport::exception::{ExceptionKind, ExceptionShard, RemoteException, SetOn, ids};
 
 /// `ShardNotFoundException`'s registry id.
 const SHARD_NOT_FOUND: i32 = 11;
@@ -32,13 +32,13 @@ fn exception(kind: ExceptionKind, message: String) -> RemoteException {
 /// raises: a Java coordinator's REST answer shows the shard as the error's
 /// `index`, `shard` and `index_uuid`.
 pub(crate) fn on(mut e: RemoteException, shard: &ShardId) -> RemoteException {
-    e.shard = Some(Box::new(ExceptionShard {
+    e.set_on = Some(Box::new(SetOn::Shard(ExceptionShard {
         // ALLOC: one index name and uuid an exception set on its shard.
         index: shard.index.name.clone(),
         // ALLOC: as above.
         uuid: shard.index.uuid.clone(),
         shard: shard.id,
-    }));
+    })));
     e
 }
 
@@ -75,13 +75,13 @@ pub(crate) fn not_held_named(index: &str, uuid: Option<&str>, shard: i32) -> Rem
         // ALLOC: one message per refused request.
         "no such shard".to_owned(),
     );
-    e.shard = Some(Box::new(ExceptionShard {
+    e.set_on = Some(Box::new(SetOn::Shard(ExceptionShard {
         // ALLOC: one index name and uuid a refused request.
         index: index.to_owned(),
         // ALLOC: as above.
         uuid: uuid.unwrap_or(UNKNOWN_UUID).to_owned(),
         shard,
-    }));
+    })));
     e
 }
 

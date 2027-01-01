@@ -155,7 +155,7 @@ fn a_hop_whose_state_never_comes_is_unavailable_at_its_deadline() {
     assert!(started.elapsed() >= Duration::from_millis(200));
     assert_eq!(refused.kind, UNAVAILABLE_SHARDS);
     // Java names the shard in front of its words and sets none.
-    assert_eq!(refused.shard, None);
+    assert_eq!(refused.shard(), None);
     let words = refused.message.unwrap_or_default();
     assert!(words.contains(&format!("[{routed}]")), "{words}");
     assert!(
