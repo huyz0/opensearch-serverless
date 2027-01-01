@@ -218,7 +218,7 @@ impl MetaRegisters {
             Arc::clone(&live.clusters),
         )));
         // ALLOC: once a node, at assembly.
-        self.changes = Some(Arc::new(crate::settings::clusters_live::FrozenCheck::new(
+        self.changes = Some(Arc::new(crate::settings::clusters_fence::FrozenCheck::new(
             Arc::clone(&live.clusters),
         )));
         let this = self;

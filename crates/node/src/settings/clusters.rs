@@ -11,6 +11,8 @@ use oss_format::{
 };
 use oss_types::settings::{IntSetting, Scope, Setting, Source, StrSetting};
 
+use super::clusters_fence::MAP_MAX_AGE;
+
 /// `serverless.clusters.slots`: which cluster owns each slot.
 pub(crate) const SLOTS: StrSetting = StrSetting::new(
     "serverless.clusters.slots",
@@ -60,7 +62,7 @@ pub static SETTINGS: &[&Setting] = &[
 
 /// Whether `key` is one of these settings.
 pub(crate) fn names(key: &str) -> bool {
-    [SLOTS_KEY, ORIGINS_KEY, SELF_KEY].contains(&key)
+    [SLOTS_KEY, ORIGINS_KEY, SELF_KEY, MAP_MAX_AGE.key()].contains(&key)
 }
 
 /// Why `value` cannot be `key`'s value, for one of these settings.
@@ -82,7 +84,41 @@ pub(crate) fn refusal(key: &str, value: Option<&str>) -> Option<String> {
 ///
 /// The rule broken, in words.
 pub(crate) fn judge(before: &ClusterSettings, after: &ClusterSettings) -> Result<(), String> {
-    oss_format::judge_cluster_values(values(before), values(after))
+    oss_format::judge_cluster_values(values(before), values(after))?;
+    judge_bound(before, after)
+}
+
+/// Refuses any change to the map age bound while a slot moves (AC-47).
+fn judge_bound(before: &ClusterSettings, after: &ClusterSettings) -> Result<(), String> {
+    // A node whose reads fail keeps the bound it read, and a move waits the
+    // bound it read before writing its epoch: a lower bound would end the
+    // move's wait first, and a higher one read by a node that missed the
+    // epoch would fence it only after the move stopped waiting.
+    let bound = |settings: &ClusterSettings| {
+        settings
+            .value(MAP_MAX_AGE.key())
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or_else(|| i64::from(MAP_MAX_AGE.default()))
+    };
+    if bound(after) != bound(before) && (moving(before) || moving(after)) {
+        // ALLOC: error path; one message.
+        return Err(format!(
+            "[{}] is not changed while a slot moves between serverless clusters",
+            MAP_MAX_AGE.key()
+        ));
+    }
+    Ok(())
+}
+
+/// Whether `settings`' slot map moves any slot.
+fn moving(settings: &ClusterSettings) -> bool {
+    let Some(map) = settings
+        .value(SLOTS_KEY)
+        .and_then(|v| SlotMap::parse(v).ok())
+    else {
+        return false;
+    };
+    (0..oss_format::SLOTS).any(|slot| map.place(slot).is_some_and(|at| at.target.is_some()))
 }
 
 fn values(settings: &ClusterSettings) -> ClusterValues<'_> {
@@ -106,6 +142,22 @@ mod tests {
         assert_eq!(refusal(SLOTS_KEY, None), None);
         assert_eq!(refusal("other", Some("x")), None);
         assert!(names(SLOTS_KEY) && !names("serverless.clusters.other"));
+        // The map's age bound is not changed while a slot moves.
+        let held = |pairs: &[(&str, &str)]| {
+            let mut settings = ClusterSettings::default();
+            let changes: Vec<(&str, Option<&str>)> =
+                pairs.iter().map(|(k, v)| (*k, Some(*v))).collect();
+            settings.apply(&changes).expect("applied");
+            settings
+        };
+        let bound = MAP_MAX_AGE.key();
+        let moving = held(&[(SLOTS_KEY, "2;_;0-5=a>b;6-16383=a"), (bound, "60")]);
+        let lower = held(&[(SLOTS_KEY, "2;_;0-5=a>b;6-16383=a"), (bound, "30")]);
+        assert!(judge_bound(&moving, &lower).unwrap_err().contains(bound));
+        assert!(judge_bound(&lower, &moving).is_err(), "raised");
+        let still = held(&[(SLOTS_KEY, "2;_;0-16383=a"), (bound, "60")]);
+        let lowered = held(&[(SLOTS_KEY, "2;_;0-16383=a"), (bound, "30")]);
+        assert!(judge_bound(&still, &lowered).is_ok(), "nothing moves");
         // Only the security administrator moves tenants between clusters.
         assert!(crate::security_runtime::admin_only_setting(SLOTS_KEY));
         assert!(crate::security_runtime::admin_only_setting(SELF_KEY));

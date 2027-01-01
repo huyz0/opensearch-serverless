@@ -31,11 +31,12 @@ the new epoch forwards requests in the span to the target, which answers
 503 until it reads the epoch too.
 
 After each epoch it writes, and before its first listing of a resumed
-move, the run waits the longest `serverless.cluster.settings_poll_millis`
-of the clusters and 5 s (or `--settle-seconds`), so a node polling on
-time has read the epoch before names are listed: a node still behind
-could otherwise create or delete a name after the listing. The wait is
-time, not proof: a node whose register reads fail for longer is not seen.
+move, the run waits the longest `serverless.clusters.map_max_age_seconds`
+of the clusters (never below twice `serverless.cluster.settings_poll_millis`
+and 5 s) and 5 s more (or `--settle-seconds`): past it a node of several
+clusters either read the epoch or refuses to create, change or delete any
+name the map places (AC-47), so the names listed after the wait are final
+but for a create checked before the wait that ends more than 5 s after it.
 
 Steps, each printed as it ends:
 
@@ -47,7 +48,8 @@ Steps, each printed as it ends:
    has no template for (AC-43); the target follows each index and the move
    waits until every follow syncs;
 3. freeze (`owner>target!`): writes in the span are answered 503 retry;
-   the names are listed again, each index sealed on the source, then
+   the names the follow listed are read again (AC-48, no LIST; a resumed
+   run lists them), each index sealed on the source, then
    landed on the target (a land asked again checks it, so a land whose
    answer was lost is checked before the flip);
 4. flip (`target@<gained>`): the target owns the span, gained at the
@@ -118,7 +120,13 @@ SELF_KEY = "serverless.clusters.self"
 ORIGINS_KEY = "serverless.clusters.origins"
 POLL_KEY = "serverless.cluster.settings_poll_millis"
 POLL_DEFAULT_MILLIS = 10_000
+# Past it since its last read of the settings, a node holding a map creates,
+# changes and deletes nothing it places (AC-47).
+MAX_AGE_KEY = "serverless.clusters.map_max_age_seconds"
+MAX_AGE_DEFAULT = 30
 SETTLE_MARGIN = 5.0
+# The names one `_kinds` call reads again: a catalog page's worth.
+KINDS_PAGE = 1000
 RETRIED = (0, 409, 429, 503)
 # The first and the longest wait before a call refused 429 is asked again.
 BUSY_FIRST_WAIT = 0.2
@@ -167,15 +175,28 @@ class Cluster:
         return answer
 
     def settings(self):
-        """The persisted settings, and the settings poll in seconds."""
+        """The persisted settings, and how long after a map is written every
+        node read it or refuses what it would place: the map's age bound,
+        never below twice the settings poll and 5 s, in seconds (the node
+        refuses a change to the bound while a slot moves)."""
         answer = self.must("GET", "/_cluster/settings?flat_settings=true&include_defaults=true")
         held = answer.get("persistent", {})
-        poll = held.get(POLL_KEY) or answer.get("defaults", {}).get(POLL_KEY)
-        try:
-            millis = int(poll)
-        except (TypeError, ValueError):
-            millis = POLL_DEFAULT_MILLIS
-        return held, millis / 1000
+        defaults = answer.get("defaults", {})
+
+        def number(key, default):
+            try:
+                return int(held.get(key) or defaults.get(key))
+            except (TypeError, ValueError):
+                return default
+        poll = number(POLL_KEY, POLL_DEFAULT_MILLIS) / 1000
+        return held, fence_seconds(poll, number(MAX_AGE_KEY, MAX_AGE_DEFAULT))
+
+
+def fence_seconds(poll, max_age):
+    """How long after a map is written every node holding one read it or
+    refuses what it places: the age bound, never below twice the poll and
+    5 s, as a node takes it (AC-47)."""
+    return max(max_age, 2 * poll + 5)
 
 
 def permanent(answer):
@@ -201,10 +222,13 @@ class Move:
         self.lo, self.hi, self.to, self.remote, self.wait = lo, hi, to, remote, wait
         # Given, or the longest settings poll of any cluster and a margin.
         self.settle_given = settle
-        self.settle = settle if settle is not None else POLL_DEFAULT_MILLIS / 1000 + SETTLE_MARGIN
+        self.settle = settle if settle is not None else MAX_AGE_DEFAULT + SETTLE_MARGIN
         self.frozen_at = None
         self.settled = False
         self.followed = None
+        # The names this run's follow listing found, final once the moving
+        # epoch settled: the freeze reads them again, not the catalog.
+        self.known = None
         # The names outside the span each name reaches, from the last
         # listing: an alias's members, the aliases naming an index.
         self.outside = {}
@@ -279,6 +303,7 @@ class Move:
             try:
                 return self.read()
             except Lost as e:
+                self.known = self.followed = None
                 self.lost(e)
 
     def write(self, next_map, source):
@@ -343,10 +368,10 @@ class Move:
                 raise
         return done
 
-    def ask(self, cluster, method, path, ok=(200,), timeout=120):
+    def ask(self, cluster, method, path, ok=(200,), timeout=120, body=None):
         """`retry` over one call: its answer once its status is in `ok`."""
         def attempt():
-            status, answer = cluster.call(method, path, timeout=timeout)
+            status, answer = cluster.call(method, path, body, timeout=timeout)
             if status in ok:
                 return (answer if answer is not None else {}), None
             return None, (status, answer)
@@ -392,6 +417,21 @@ class Move:
             out.append((entry["name"], entry["kind"]))
         return out
 
+    def kinds(self, source, epoch):
+        """[(name, kind)] of the names this run listed, read again at
+        `epoch` or later, a page of names a call (AC-48)."""
+        src = self.clusters[source]
+        path = (f"/_serverless/slot_moves/_names/_kinds?target={q(self.to)}"
+                f"&lo={self.lo}&hi={self.hi}&epoch={epoch}")
+        out = []
+        for at in range(0, len(self.known), KINDS_PAGE):
+            page = self.known[at:at + KINDS_PAGE]
+            answer = self.ask(src, "POST", path, body={"names": page}, timeout=LONG)
+            for entry in answer["names"]:
+                self.outside[entry["name"]] = entry.get("outside") or []
+                out.append((entry["name"], entry["kind"]))
+        return out
+
     def indices(self, source, epoch):
         return [name for name, kind in self.names(source, epoch) if kind == "index"]
 
@@ -401,8 +441,11 @@ class Move:
                 if self.run_once():
                     return
             except Lost as e:
-                # The freeze that stands may be another run's, later.
+                # The freeze that stands may be another run's, later; the
+                # names this run listed may be of a move since called off.
                 self.frozen_at = None
+                self.known = None
+                self.followed = None
                 self.lost(e)
 
     def check_progress(self, rank):
@@ -483,11 +526,15 @@ class Move:
             self.retry(f"sync [{name}]", synced)
         self.each(indices, wait_synced)
         self.followed = set(indices)
+        self.known = [name for name, _ in names]
         say(f"followed {len(indices)} indices")
 
     def land(self, source, epoch):
         src, tgt = self.clusters[source], self.clusters[self.to]
-        names = self.names(source, epoch)
+        # The names are final since the moving epoch settled (AC-47): a run
+        # that listed them reads the same names again at the freeze epoch,
+        # no LIST; a resumed run lists them.
+        names = self.kinds(source, epoch) if self.known is not None else self.names(source, epoch)
         # Aliases are final from the freeze: checked again against it.
         carry.check_span(self, names)
         indices = [name for name, kind in names if kind == "index"]

@@ -123,6 +123,7 @@ pub(crate) const ALL_ACCESS: &[&str] = &[
     "/_serverless/migrations/{id}/_resume",
     "/_serverless/migrations/{id}/_signal/{name}",
     "/_serverless/slot_moves/_names",
+    "/_serverless/slot_moves/_names/_kinds",
     "/_serverless/slot_moves/_record",
     "/_serverless/slot_moves/_record/_step",
     "/_serverless/slot_moves/_record/_acknowledge",

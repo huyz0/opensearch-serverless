@@ -6,6 +6,8 @@ use oss_types::settings::{Registry, RegistryError, Setting};
 #[cfg(feature = "writer")]
 pub(crate) mod clusters;
 #[cfg(feature = "writer")]
+pub(crate) mod clusters_fence;
+#[cfg(feature = "writer")]
 pub(crate) mod clusters_live;
 #[cfg(feature = "writer")]
 pub(crate) mod formed;
@@ -109,6 +111,8 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         clusters::SETTINGS,
         #[cfg(feature = "writer")]
         clusters_live::SETTINGS,
+        #[cfg(feature = "writer")]
+        clusters_fence::SETTINGS,
         membership::SETTINGS,
         warm::SETTINGS,
         write_pipeline::SETTINGS,
