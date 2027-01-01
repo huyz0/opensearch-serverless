@@ -2503,6 +2503,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oss-stock-metadata"
+version = "0.1.0"
+dependencies = [
+ "oss-stock-cluster-state",
+ "oss-transport",
+]
+
+[[package]]
 name = "oss-stock-tls"
 version = "0.1.0"
 dependencies = [

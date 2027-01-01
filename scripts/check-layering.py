@@ -72,6 +72,7 @@ LAYERS = {
     "oss-stock-allocation": (3, "stock"),
     "oss-stock-mapping": (3, "stock"),
     "oss-stock-manager": (4, "stock"),
+    "oss-stock-metadata": (4, "stock"),
     "oss-stock-leader": (5, "stock"),
     "oss-stock-engine": (4, "stock"),
     "oss-node": (6, "root"),
