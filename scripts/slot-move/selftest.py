@@ -210,6 +210,32 @@ def main():
     assert plan.tenant_key(".ds-logs-x", "_") == ".ds-logs-x"
     assert plan.tenant_key("acme", "_") == "acme"
     assert plan.tenant_key("_x", "_") == "_x"
+    # Chunks: whole slots, widened to fit the free register entries.
+    import chunks
+    assert chunks.spans(0, 9, 4) == [(0, 3), (4, 7), (8, 9)]
+    assert chunks.width_for(0, 99, 10, 30) == 10
+    assert chunks.width_for(0, 99, 1, 30) == 4
+    try:
+        chunks.width_for(0, 9, 1, 0)
+        raise AssertionError("no free entry refused")
+    except plan.Refused:
+        pass
+    class Sub:
+        def __init__(self, lo, hi):
+            self.lo, self.hi = lo, hi
+    subs = [Sub(7000, 8999), Sub(9000, 12999)]
+    assert chunks.share([("acme_x", "index"), ("globex_x", "index"), ("acme_all", "alias")],
+                        subs, "_") == [[("acme_x", "index"), ("acme_all", "alias")],
+                                       [("globex_x", "index")]]
+    held = [{"lo": 0, "hi": 4, "target": "b"}, {"lo": 5, "hi": 9, "target": "b"},
+            {"lo": 0, "hi": 9, "target": "c"}]
+    assert chunks.own_chunks(held, 0, 9, "b") == [(0, 4), (5, 9)]
+    assert chunks.own_chunks(held, 0, 9, "d") == []
+    try:
+        chunks.own_chunks(held[:1], 0, 9, "b")
+        raise AssertionError("a part cut refused")
+    except plan.Refused:
+        pass
     # The wait after a map covers the age bound, or twice a slow poll.
     assert move.fence_seconds(10, 30) == 30
     assert move.fence_seconds(60, 30) == 125
