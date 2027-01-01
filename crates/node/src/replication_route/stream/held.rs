@@ -36,6 +36,9 @@ pub(super) struct Shard {
     /// that moves its due later leaves that entry to be put back at the
     /// new time when it comes up, so a shard has one live entry.
     pub(super) queued: Option<u64>,
+    /// Busy answers in a row from its leader bucket's poller since its
+    /// last step, each putting it back [`BUSY_PAUSE_MILLIS`] later.
+    pub(super) busy: usize,
 }
 
 /// One follow a node serves.
@@ -63,6 +66,14 @@ pub(super) struct Held {
     /// read: retried a few times before the follow pauses.
     pub(super) not_member: u8,
 }
+
+/// How many busy answers in a row a follow waits out before it reads its
+/// leader bucket itself: the poller's read in flight usually answers it
+/// within a few pauses, where a read here is one more GET of the bucket.
+pub(super) const BUSY_TRIES: usize = 8;
+/// How long a shard told its poller is busy waits before it asks again,
+/// back in the queue: the worker polls other shards meanwhile.
+pub(super) const BUSY_PAUSE_MILLIS: u64 = 100;
 
 impl Held {
     /// The reason its record should hold: the kind of the first shard's
@@ -357,6 +368,7 @@ impl Table {
         };
         s.due = now.saturating_add(s.wait);
         s.copying = false;
+        s.busy = 0;
         // A live entry due no later stays, and is put back at the new due
         // when it comes up: one live entry a shard.
         if s.queued.is_some_and(|q| q <= s.due) {
@@ -366,6 +378,32 @@ impl Table {
         self.queue
             // ALLOC: one queue entry a step, replacing the one popped.
             .push(Reverse((s.due, follower.to_owned(), shard)));
+    }
+
+    /// Puts `shard` of `follower`, whose bucket's poller answered that it
+    /// is busy reading the bucket, back in the queue due a pause after
+    /// `now`, its backoff wait left as it was: whether it was, `false` once [`BUSY_TRIES`] busy
+    /// answers came since its last step (the count starts again) or it is
+    /// not held. A step, its own or a mate's from one read, ends the count.
+    pub(super) fn busy_again(&mut self, (follower, shard): (&str, u32), now: u64) -> bool {
+        let Some(s) = self.shard_mut(follower, shard) else {
+            return false;
+        };
+        if s.busy >= BUSY_TRIES {
+            s.busy = 0;
+            return false;
+        }
+        s.busy = s.busy.saturating_add(1);
+        s.due = now.saturating_add(BUSY_PAUSE_MILLIS);
+        if s.queued.is_some_and(|q| q <= s.due) {
+            return true;
+        }
+        let due = s.due;
+        s.queued = Some(due);
+        self.queue
+            // ALLOC: one queue entry a busy answer, replacing the one popped.
+            .push(Reverse((due, follower.to_owned(), shard)));
+        true
     }
 
     /// Marks `shard` of `follower` copying, off the queue until

@@ -232,3 +232,33 @@ fn a_follow_held_again_under_another_leader_bucket_moves_with_it() {
     assert!(names(&mut t, "a").is_empty());
     assert_eq!(names(&mut t, "c"), ["b"]);
 }
+
+#[test]
+fn a_busy_poller_puts_a_shard_back_a_pause_later_until_the_tries_run_out() {
+    use super::{BUSY_PAUSE_MILLIS, BUSY_TRIES};
+    let mut t = Table::default();
+    t.hold(follow("a", 2), 1, 3, 0);
+    assert_eq!(t.pop_due(0), Some(("a".to_owned(), 0)));
+    assert_eq!(t.pop_due(0), Some(("a".to_owned(), 1)));
+    // Each busy answer puts the shard back a pause later, keeping its wait.
+    let mut at = 0;
+    for _ in 0..BUSY_TRIES {
+        assert!(t.busy_again(("a", 0), at));
+        assert_eq!(t.pop_due(at + BUSY_PAUSE_MILLIS - 1), None);
+        at += BUSY_PAUSE_MILLIS;
+        assert_eq!(t.pop_due(at), Some(("a".to_owned(), 0)));
+    }
+    // The tries run out: the caller reads the bucket itself, and the
+    // count starts again.
+    assert!(!t.busy_again(("a", 0), at));
+    assert!(t.busy_again(("a", 0), at));
+    // A step starts it again too.
+    t.after(("a", 0), Came::Idle, at, WAITS);
+    for _ in 0..BUSY_TRIES {
+        assert!(t.busy_again(("a", 0), at));
+    }
+    assert!(!t.busy_again(("a", 0), at));
+    // Shard 1 was never put back; a follow not held is never put back.
+    assert_eq!(t.pop_due(u64::MAX).map(|(_, s)| s), Some(0));
+    assert!(!t.busy_again(("gone", 0), at));
+}
