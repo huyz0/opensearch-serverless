@@ -1564,6 +1564,8 @@ src/stock/manager/serve_term.rs	port	server/src/main/java/org/opensearch/action/
 src/stock/manager/serve_term_tests.rs	new		tests of the term check's bytes and its refusals
 src/stock/manager/serve_health.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/health/TransportClusterHealthAction.java@3.10.0	the health a leading member answers from its applied state with its queue and fetch load; waits handed to health_waits; NodeClosedException when not leading
 src/stock/manager/serve_health_tests.rs	new		tests of the health answer and its refusals
+src/stock/manager/pending_bound_tests.rs	new		tests of the bound on pending tasks requests waiting for the coordination thread
+src/stock/manager/serve_pending.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/tasks/TransportPendingClusterTasksAction.java@3.10.0	the queue a leading member lists; NodeClosedException when not leading; an answer past 16 MiB refused
 src/stock/manager/health_waits.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/health/TransportClusterHealthAction.java@3.10.0	executeHealth's observer: bounded waits checked on one thread when a state applies or the queue empties, answered when met, out of time or stopping
 src/stock/manager/health_waits_tests.rs	new		tests of health waits over a real transport server
 src/stock/manager/allocation.rs	new		one leadership's shard allocation behind the leader's Allocator: the allocation service with the gateway allocators, its fetches sent at most a bound at once, the delays kept once a state is applied and the next delayed copy's time; the Java's AllocationService, ShardsBatchGatewayAllocator and DelayedAllocationService live apart in the manager's node
@@ -1942,6 +1944,7 @@ src/stock/stock_shards/read_ahead.rs	new		reads a shard bulk's sources against t
 src/stock/stock_shards/primary_bulk.rs	new		a stock primary bulk that builds the segment its writer is due to flush after letting the copy go; Java flushes a DWPT on the indexing thread with the others still adding
 src/stock/stock_shards/primary_bulk_tests.rs	new		tests of bulks building segments off the copy lock and of holders waiting for the build
 src/replication_route/moving.rs	new		the target's follow and land of an index whose slot moves to this serverless cluster; no Java counterpart
+src/stock/manager/stand_pending_tests.rs	new		tests of the pending tasks list through the standing machine
 src/stock/stock_shards/merging.rs	new		the merge settings and gate of the stock copies held here: the hybrid writer's tiered merge after a refresh, one gate a member; Java merges each shard on its own threads under the index's TieredMergePolicy
 src/stock/stock_shards/search_refresh_tests.rs	new		tests of how a stock copy's search reads its refresh interval, split from search_tests.rs
 src/replication_route/moving_ends.rs	new		the target's read of a move's follow and its drop of a move called off; no Java counterpart

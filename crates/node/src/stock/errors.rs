@@ -15,7 +15,7 @@ const INCOMPATIBLE_VERSION_ID: i32 = 75;
 const UNHEALTHY_ID: i32 = 159;
 /// The stream's keys for `IllegalArgumentException` and `IllegalStateException`.
 const ILLEGAL_ARGUMENT_KEY: i32 = 6;
-const ILLEGAL_STATE_KEY: i32 = 14;
+pub(crate) const ILLEGAL_STATE_KEY: i32 = 14;
 
 /// The exception a rejection is, as a Java node writes it.
 fn exception(rejection: Rejection) -> RemoteException {
