@@ -373,7 +373,11 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
                     self.request_reroute(&reason, priority, now_ms);
                 }
             }
-            TaskKey::Join | TaskKey::Reconfigure | TaskKey::NodeLeft | TaskKey::Reroute => {}
+            TaskKey::Join
+            | TaskKey::Reconfigure
+            | TaskKey::NodeLeft
+            | TaskKey::Reroute
+            | TaskKey::PutMapping => {}
         }
     }
 }

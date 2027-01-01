@@ -2242,6 +2242,7 @@ dependencies = [
  "oss-stock-engine",
  "oss-stock-leader",
  "oss-stock-manager",
+ "oss-stock-mapping",
  "oss-stock-tls",
  "oss-stock-wire",
  "oss-testkit",
@@ -2478,6 +2479,7 @@ dependencies = [
  "oss-stock-cluster-state",
  "oss-stock-coordination",
  "oss-stock-manager",
+ "oss-stock-mapping",
  "oss-stock-wire",
  "oss-transport",
 ]

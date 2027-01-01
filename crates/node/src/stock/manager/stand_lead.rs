@@ -57,6 +57,8 @@ use crate::profile::stock::applier::StateApplier;
 
 #[path = "stand_lead_effects.rs"]
 mod effects;
+#[path = "serve_mapping.rs"]
+mod mapping;
 #[path = "stand_lead_parts.rs"]
 mod parts;
 pub(super) use parts::is_shard_report;

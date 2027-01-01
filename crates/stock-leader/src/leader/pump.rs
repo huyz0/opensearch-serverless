@@ -34,6 +34,8 @@ pub(super) struct Pump<'a, P, S, C> {
     pub(super) effects: &'a mut VecDeque<Effect<C>>,
     /// Takes the applied version of each node's successful ack.
     pub(super) lag: &'a mut LagDetector,
+    /// Counts the commit and each node's ack for the mapping updates.
+    pub(super) acks: &'a mut super::acks::Acks<C>,
     pub(super) now_ms: u64,
 }
 
@@ -79,6 +81,8 @@ impl<P: PersistedState, S: ElectionStrategy, C> Pump<'_, P, S, C> {
                     });
                 }
                 publication::Effect::Committed { elapsed_ms } => {
+                    self.acks
+                        .committed(version, elapsed_ms, self.now_ms, self.effects);
                     self.effects.push_back(Effect::Committed {
                         version,
                         elapsed_ms,
@@ -88,6 +92,7 @@ impl<P: PersistedState, S: ElectionStrategy, C> Pump<'_, P, S, C> {
                     if error.is_none() {
                         self.lag.applied(&node, version);
                     }
+                    self.acks.node_ack(version, error.is_some(), self.effects);
                     self.effects.push_back(Effect::NodeAck {
                         node,
                         version,

@@ -97,6 +97,7 @@ pub(crate) fn handlers(events: &SyncSender<Event>, bound: usize, eligible: bool)
             oss_stock_coordination::actions::JOIN,
             oss_stock_wire::cluster_shard::actions::STARTED,
             oss_stock_wire::cluster_shard::actions::FAILURE,
+            oss_stock_wire::mapping::actions::AUTO_PUT,
         ]
     } else {
         &[]

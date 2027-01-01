@@ -95,6 +95,8 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
         let Some(round) = self.round.take_if(|r| r.version() == version && r.finished) else {
             return;
         };
+        // `localNodeAckEvent`: this node applied the state.
+        self.acks.node_ack(version, false, &mut self.effects);
         let previous = std::mem::replace(&mut self.applied, Arc::clone(&round.state));
         self.budget.release(previous.version);
         let completed = round.publication.completed_nodes();
@@ -130,6 +132,7 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
             return;
         };
         self.budget.release(round.version());
+        self.acks.node_ack(version, true, &mut self.effects);
         if let Some(published) = self.service.published(version, Err(error.to_owned())) {
             self.answer(published.outcomes);
         }
@@ -207,6 +210,7 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
             max_term_seen: &mut self.max_term_seen,
             effects: &mut self.effects,
             lag: &mut self.lag,
+            acks: &mut self.acks,
             now_ms,
         };
         let result = pump.run(round, produced);

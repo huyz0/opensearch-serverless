@@ -13,6 +13,8 @@ use oss_transport::node::DiscoveryNode;
 use crate::followers::CheckId;
 use crate::joins::JoinTask;
 use crate::publication::Form;
+
+use super::mapping::MappingTask;
 use crate::service::TaskFailure;
 use crate::tasks::Priority;
 
@@ -124,6 +126,14 @@ pub enum Effect<C> {
         /// Done, or why not.
         result: Result<(), TaskFailure>,
     },
+    /// Answer a mapping update: whether every node acknowledged it within
+    /// its ack timeout, or its failure.
+    MappingAnswer {
+        /// The request's call.
+        call: C,
+        /// Acknowledged or not, or why it failed.
+        result: Result<bool, MappingFailure>,
+    },
     /// A node removal, reroute or shard start failed, or a shard start
     /// found the queue full, for the host's log at error level
     /// (`unexpected failure during [source]`).
@@ -188,6 +198,24 @@ pub enum LeaderTask<C> {
         /// The request.
         entry: Box<FailedShardEntry>,
     },
+    /// A mapping update (`PutMappingClusterStateUpdateRequest`), answered
+    /// with [`Effect::MappingAnswer`] by its ack id.
+    PutMapping {
+        /// The id its call is kept under until answered.
+        ack: u64,
+        /// The update.
+        task: Box<MappingTask>,
+    },
+}
+
+/// Why a mapping update failed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MappingFailure {
+    /// As any task fails, or with the Java exception its checks throw.
+    Task(TaskFailure),
+    /// The merge's exception, with its causes, or this port's refusal
+    /// ([`oss_stock_mapping::Kind::Unsupported`]).
+    Mapping(oss_stock_mapping::Failure),
 }
 
 /// The batching key of a [`LeaderTask`], naming its executor.
@@ -205,6 +233,8 @@ pub enum TaskKey {
     ShardStarted,
     /// `ShardFailedClusterStateTaskExecutor`.
     ShardFailed,
+    /// `MetadataMappingService.PutMappingExecutor`.
+    PutMapping,
 }
 
 /// The leader's dynamic settings.

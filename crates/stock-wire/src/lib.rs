@@ -22,6 +22,7 @@ pub mod gateway;
 pub mod generic;
 pub mod get;
 pub mod index_settings;
+pub mod mapping;
 pub mod nodes;
 pub mod recovery;
 pub mod replication;
