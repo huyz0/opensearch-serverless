@@ -327,6 +327,52 @@ impl ReplicationService {
         }
     }
 
+    /// `POST /_serverless/slot_moves/_record/_acknowledge?id=`: an
+    /// administrator takes a move that ended retired with names left out of
+    /// the open register, writing its ended record first; health stops
+    /// warning of it. Asked again once it is out, it answers the ended
+    /// record. A move still open, or ended leaving nothing (its record
+    /// written), answers 409; no such move, 404.
+    pub(super) fn acknowledge(
+        &self,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+    ) -> Result<(), RestError> {
+        let id = text(req, "id")?;
+        let taken = self.change_open(|open| {
+            let Some(i) = open.iter().position(|e| e.id() == id) else {
+                return Ok(None);
+            };
+            let entry = open
+                .get(i)
+                .cloned()
+                .ok_or_else(|| store_failed("a move vanished"))?;
+            if !entry.kept() {
+                return Err(move_refused(format!(
+                    "slot move [{id}] is {}; only a move retired with names left is acknowledged",
+                    entry.step.name()
+                )));
+            }
+            self.write_ended(&entry)?;
+            open.remove(i);
+            Ok(Some(entry))
+        })?;
+        let entry = match taken {
+            Some(entry) => entry,
+            None => match self.read_ended(&id)? {
+                Some(ended) if ended.kept() => ended,
+                Some(ended) => {
+                    return Err(move_refused(format!(
+                        "slot move [{id}] ended {} leaving nothing to acknowledge",
+                        ended.step.name()
+                    )));
+                }
+                None => return Err(refusal(&Refusal::NotOpen, &id)),
+            },
+        };
+        resp.send(200, JSON, entry.to_json().as_bytes())
+    }
+
     /// `GET /_serverless/slot_moves/_record[?id=]`: the open moves, or the
     /// move `id`, open or ended.
     pub(super) fn read_moves(
@@ -336,8 +382,9 @@ impl ReplicationService {
     ) -> Result<(), RestError> {
         let (mut open, _) = self.read_open()?;
         let Some(id) = req.param("id") else {
-            // An ended entry not yet taken out is no open move.
-            open.retain(|e| !e.step.ends());
+            // An ended entry not yet taken out is no open move; a kept one
+            // is listed, since it holds a place until acknowledged.
+            open.retain(|e| !e.step.ends() || e.kept());
             return resp.send(200, JSON, open_json(&open).as_bytes());
         };
         let entry = match open.into_iter().find(|e| e.id() == id) {

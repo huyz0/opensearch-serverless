@@ -130,6 +130,14 @@ fn a_move_record_is_taken_stepped_with_the_map_and_kept_once_ended() {
     );
     let (status, text) = send(&a, "GET", &format!("{RECORD}?id=1-2-b-9"), None);
     assert_eq!(status, 404, "{text}");
+    // AC-41: a move that ended leaving nothing has nothing to acknowledge,
+    // and no such move is not found.
+    let ack = |id: &str| send(&a, "POST", &format!("{RECORD}/_acknowledge?id={id}"), None);
+    let (status, text) = ack(id);
+    assert_eq!(status, 409, "{text}");
+    assert!(text.contains("leaving nothing"), "{text}");
+    let (status, text) = ack("1-2-b-9");
+    assert_eq!(status, 404, "{text}");
     // Another run names no open move.
     let (status, text) = step(&a, id, "r9", "retired");
     assert_eq!(status, 404, "{text}");

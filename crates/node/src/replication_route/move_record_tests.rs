@@ -211,7 +211,7 @@ fn an_entry_of_a_later_format_is_refused_not_rewritten() {
     take(&mut open, &named(0, 99, "b", "r1"), 7, 100).unwrap();
     let text = open[0].to_json();
     assert!(text.contains(r#""format":1"#), "{text}");
-    let later = text.replace(r#""format":1"#, r#""format":2"#);
+    let later = text.replace(r#""format":1"#, r#""format":3"#);
     assert!(
         Entry::parse(later.as_bytes())
             .unwrap_err()
@@ -246,9 +246,54 @@ fn every_open_move_with_its_worst_progress_fits_the_register() {
         for m in 0..100 {
             progress.leave(&format!("{m}{}", "\\".repeat(20)));
         }
+        progress.left = u64::MAX;
         checkpoint(&mut open, &id, &run, &progress).unwrap();
+        // Kept: retired with names left, at its longest.
+        step(&mut open, &id, &run, Step::Retired, big, big).unwrap();
+        assert!(open[n].kept());
     }
     let text = open_json(&open);
     assert!(text.len() <= MAX_OPEN_BYTES, "{}", text.len());
     assert_eq!(parse_open(text.as_bytes()).unwrap(), open);
+}
+
+#[test]
+fn a_move_retired_with_names_left_stays_open_until_acknowledged() {
+    let mut open = Vec::new();
+    take(&mut open, &named(0, 99, "b", "r1"), 7, 100).unwrap();
+    let id = open[0].id();
+    for next in [Step::Frozen, Step::Flipped, Step::Retiring] {
+        step(&mut open, &id, "r1", next, 8, 200).unwrap();
+    }
+    let mut progress = Progress::default();
+    progress.leave("tenant-1_alias");
+    progress.left = 1;
+    checkpoint(&mut open, &id, "r1", &progress).unwrap();
+    step(&mut open, &id, "r1", Step::Retired, 8, 300).unwrap();
+    assert!(open[0].kept());
+    // Kept: not swept, written at a format older builds refuse.
+    assert!(take_ended(&mut open).is_empty());
+    let text = open[0].to_json();
+    assert!(text.contains(r#""format":2"#), "{text}");
+    assert_eq!(Entry::parse(text.as_bytes()).unwrap(), open[0]);
+    assert_eq!(parse_open(open_json(&open).as_bytes()).unwrap(), open);
+    // It holds a place: the register fills, and the refusal names the way out.
+    for n in 1..MAX_OPEN {
+        let lo = u16::try_from(n * 100).unwrap();
+        take(&mut open, &named(lo, lo + 99, "b", "r1"), 7, 100).unwrap();
+    }
+    let full = take(&mut open, &named(9_000, 9_001, "b", "r1"), 7, 100).unwrap_err();
+    assert!(
+        full.reason("x").contains(ACKNOWLEDGE),
+        "{}",
+        full.reason("x")
+    );
+    // A move retired with nothing left, or with only sealed copies left
+    // (it stays retiring), is not kept.
+    let mut clean = open[0].clone();
+    clean.retire.left = 0;
+    assert!(!clean.kept());
+    let mut retiring = open[0].clone();
+    retiring.step = Step::Retiring;
+    assert!(!retiring.kept());
 }

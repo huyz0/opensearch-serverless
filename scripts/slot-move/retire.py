@@ -50,7 +50,8 @@ def wait_for_job(move, source, record_id):
     if done.get("left"):
         raise plan.Refused(f"[{source}] keeps {done['left']} names, among them "
                            f"{done.get('left_names')}: aliases, data streams, indices "
-                           "this move did not seal; an administrator decides")
+                           "this move did not seal; an administrator decides, then "
+                           f"acknowledges the move: POST {record.RECORD}/_acknowledge?id={entry.get('id')}")
     say(f"[{source}] holds no copy in slots {move.lo}-{move.hi}")
 
 
