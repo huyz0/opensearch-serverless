@@ -11,13 +11,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use oss_meta::{CreateCheck, MetaError};
-use oss_types::settings::{IntSetting, Scope};
+use oss_types::settings::{IntSetting, Scope, Setting};
 
 use super::clusters_live::{LiveClusters, is_local};
 
-/// `serverless.clusters.map_max_age_seconds`: past it since its last good
-/// read of the cluster settings register, a node holding a slot map refuses
-/// creates and deletes of names the map places, `503` to be retried.
+/// Every setting this module defines, for the node's registry.
+pub(crate) static SETTINGS: &[&Setting] = &[MAP_MAX_AGE.setting()];
+
+/// `serverless.clusters.map_max_age_seconds`: past it since its last read
+/// of the cluster settings register that answered, a node of several
+/// clusters refuses creates, changes and deletes of names the map places,
+/// `503` to be retried.
 pub(crate) const MAP_MAX_AGE: IntSetting = IntSetting::new(
     "serverless.clusters.map_max_age_seconds",
     30,

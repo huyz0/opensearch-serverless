@@ -111,6 +111,8 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         clusters::SETTINGS,
         #[cfg(feature = "writer")]
         clusters_live::SETTINGS,
+        #[cfg(feature = "writer")]
+        clusters_fence::SETTINGS,
         membership::SETTINGS,
         warm::SETTINGS,
         write_pipeline::SETTINGS,

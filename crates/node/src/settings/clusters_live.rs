@@ -44,11 +44,7 @@ pub(crate) const MAX_FORWARDS: IntSetting = IntSetting::new(
 .dynamic();
 
 /// Every setting this module defines, for the node's registry.
-pub static SETTINGS: &[&Setting] = &[
-    GAIN_PAUSE.setting(),
-    MAX_FORWARDS.setting(),
-    MAP_MAX_AGE.setting(),
-];
+pub static SETTINGS: &[&Setting] = &[GAIN_PAUSE.setting(), MAX_FORWARDS.setting()];
 
 /// Added to the pause for clocks that differ between the node that wrote
 /// the map and the node reading it.
