@@ -51,3 +51,12 @@ java -cp "$CP:out" org.opensearch.action.admin.cluster.tasks.PendingTasksRecordi
 ```
 
 `crates/stock-wire/tests/cluster_tasks.rs` reads every row and writes it back.
+
+`get-settings.txt` is what 3.10.0 writes for `indices:monitor/settings/get`: the get settings request (the defaults; the indices, options, name and parent `_cat/indices` sends; and `human`, `include_defaults` and `local` set) and its answer (empty, and two indices, one with a null, a list and plain values, one non-ASCII name with no settings). Every row was read back and written again to the same bytes. `GetSettingsRecordings.java` writes it, with the same class path as above:
+
+```bash
+javac -proc:none -nowarn -cp "$CP" -d out crates/stock-wire/tests/fixtures/GetSettingsRecordings.java
+java -cp "$CP:out" org.opensearch.action.admin.indices.settings.get.GetSettingsRecordings > crates/stock-wire/tests/fixtures/get-settings.txt
+```
+
+`crates/stock-wire/tests/get_settings.rs` reads every request row and writes it back, and writes every answer row from its parts.

@@ -29,10 +29,12 @@ use oss_transport::server::{Handler, Handlers, Request, ServerConfig, Unknown};
 use oss_transport::stream::Output;
 
 use oss_stock_wire::cluster_health::actions::HEALTH;
+use oss_stock_wire::index_settings::actions::GET as GET_SETTINGS;
 
 use super::super::committed::Committed;
 use super::health_waits::{Waits, Wake};
 use super::serve_health::{HealthCheck, Load};
+use super::serve_settings::GetSettings;
 use super::serve_term::{Newest, TERM, TermCheck};
 
 /// `NodeClosedException`'s registry id.
@@ -143,7 +145,8 @@ impl Handler for HandingOn {
 /// The mode the driver sets; on an `eligible` member, `server` answers
 /// the actions no handler serves by it, and `handlers` gain the term
 /// check, answered from the mode's newest committed state, and cluster
-/// health, answered from `committed`, while this node leads.
+/// health and index settings, answered from `committed`, while this node
+/// leads.
 pub(crate) fn handing_on(
     eligible: bool,
     (server, handlers): (&mut ServerConfig, &mut Handlers),
@@ -167,6 +170,12 @@ pub(crate) fn handing_on(
         };
         // ALLOC: one handler entry per node.
         handlers.insert(HEALTH.to_owned(), Arc::new(health));
+        let settings = GetSettings {
+            mode: Arc::clone(&mode),
+            committed: Arc::clone(committed),
+        };
+        // ALLOC: one handler entry per node.
+        handlers.insert(GET_SETTINGS.to_owned(), Arc::new(settings));
     }
     mode
 }

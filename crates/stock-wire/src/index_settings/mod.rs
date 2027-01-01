@@ -13,6 +13,8 @@
 
 use oss_transport::stream::{Input, Output, TaskId};
 
+pub mod get;
+
 use crate::Error;
 use crate::common::TimeValue;
 use crate::search::context::IndicesOptions;
@@ -21,6 +23,8 @@ use crate::search::context::IndicesOptions;
 pub mod actions {
     /// `UpdateSettingsAction.NAME`.
     pub const UPDATE: &str = "indices:admin/settings/update";
+    /// `GetSettingsAction.NAME`.
+    pub const GET: &str = "indices:monitor/settings/get";
 }
 
 /// The generic value type of a string (`StreamOutput.writeGenericValue`).
