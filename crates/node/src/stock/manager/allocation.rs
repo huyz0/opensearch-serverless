@@ -259,6 +259,12 @@ impl Allocation {
         }
     }
 
+    /// The shards whose data is being fetched
+    /// (`getNumberOfInFlightFetches`).
+    pub(crate) fn in_flight(&self) -> usize {
+        self.gateway.in_flight()
+    }
+
     /// The fetches out, the answer bytes kept and the nodes left out of a
     /// batch for the budget, for the host's log.
     pub(crate) fn gateway_load(&self) -> (usize, usize, usize) {

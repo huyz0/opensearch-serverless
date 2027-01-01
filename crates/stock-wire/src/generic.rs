@@ -342,7 +342,7 @@ fn read_float(input: &mut Input<'_>) -> Result<f32, Error> {
 }
 
 /// `readDouble`: the IEEE bits as a long.
-fn read_double(input: &mut Input<'_>) -> Result<f64, Error> {
+pub(crate) fn read_double(input: &mut Input<'_>) -> Result<f64, Error> {
     let bits = input.long("a double")?;
     Ok(f64::from_bits(u64::from_be_bytes(bits.to_be_bytes())))
 }
@@ -356,7 +356,7 @@ fn write_float(out: &mut Output<'_>, value: f32) -> Result<(), Error> {
 
 /// `writeDouble`: `doubleToLongBits`, which writes every NaN as
 /// `0x7ff8000000000000`.
-fn write_double(out: &mut Output<'_>, value: f64) -> Result<(), Error> {
+pub(crate) fn write_double(out: &mut Output<'_>, value: f64) -> Result<(), Error> {
     let value = if value.is_nan() { f64::NAN } else { value };
     out.long(i64::from_be_bytes(value.to_bits().to_be_bytes()))?;
     Ok(())

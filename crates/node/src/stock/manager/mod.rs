@@ -15,7 +15,9 @@
 mod allocation;
 mod files;
 mod handing_on;
+mod health_waits;
 mod leader_settings;
+mod serve_health;
 mod serve_term;
 mod stand;
 

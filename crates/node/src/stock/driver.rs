@@ -321,8 +321,10 @@ impl Run {
             };
             self.stood(out);
         }
+        let now = self.now();
         if let Some(stand) = self.stand.as_mut() {
             self.handing_on.set(stand.unserved(follower));
+            self.handing_on.set_load(stand.load(now));
         }
     }
 
@@ -358,6 +360,8 @@ impl Run {
                 view.applied_uuid = Some(state.state_uuid.clone());
                 drop(view);
                 self.committed.applied(state);
+                // After the slot holds it, so the health waits see it.
+                self.handing_on.wake.poke();
                 None
             }
             Out::Committed(_) => None,
