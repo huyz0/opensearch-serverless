@@ -179,6 +179,19 @@ pub(super) fn give_back(
     follower.resume(term, accepted, last_join);
 }
 
+impl super::super::Stand {
+    /// What a health answer reports of the leader at `now`: the tasks
+    /// pending, the longest wait of one not yet executing in milliseconds,
+    /// and the shards whose data is being fetched; nothing while it does
+    /// not lead.
+    pub(crate) fn load(&self, now: oss_stock_coordination::Millis) -> (usize, u64, usize) {
+        self.lead.as_ref().map_or((0, 0, 0), |lead| {
+            let (pending, waited) = lead.leader.task_load(now);
+            (pending, waited, lead.allocation().in_flight())
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use oss_stock_wire::shard::Index;

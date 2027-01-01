@@ -33,6 +33,7 @@ fn only_an_eligible_member_answers_unknown_actions_itself() {
     let mode = handing_on(true, (&mut config, &mut handlers), &committed);
     assert!(config.unknown.is_some());
     assert!(handlers.contains_key(TERM));
+    assert!(handlers.contains_key(HEALTH));
     assert_eq!(mode.get(), Unserved::NotFound, "not until it leads");
     for each in [Unserved::HandingOn, Unserved::Leading, Unserved::NotFound] {
         mode.set(each);

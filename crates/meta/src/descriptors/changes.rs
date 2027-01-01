@@ -29,6 +29,21 @@ pub(crate) fn not_sealed(name: &str) -> MetaError {
     }
 }
 
+/// The type of an automatic retire's refusal of an index sealed, but not
+/// by the move retiring: its seal names another move, or none.
+pub const SEALED_BY_OTHER: &str = "serverless_slot_sealed_by_other_exception";
+
+/// The refusal of an automatic retire of an index whose seal names another
+/// move, or none.
+pub(crate) fn sealed_by_another(name: &str) -> MetaError {
+    MetaError::Refused {
+        status: 409,
+        kind: SEALED_BY_OTHER,
+        // ALLOC: error path; one message.
+        reason: format!("[{name}] is not sealed by this move, so this move does not retire it"),
+    }
+}
+
 /// What a change knows of the descriptor it replaces: the generation it
 /// read and whether that record holds the slot seal.
 #[derive(Clone, Copy, Debug)]

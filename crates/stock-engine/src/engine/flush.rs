@@ -104,6 +104,7 @@ impl LocalShard<'_> {
         self.ensure_open()?;
         let needed = force
             || self.dirty
+            || self.merged
             || self.tracker.processed_checkpoint() > self.flushed_local_checkpoint;
         if needed {
             self.sync()?;
@@ -159,7 +160,7 @@ impl LocalShard<'_> {
 
     /// Commits Lucene with the checkpoints; answers the commit's local
     /// checkpoint.
-    fn commit(&mut self) -> Result<i64, EngineError> {
+    pub(super) fn commit(&mut self) -> Result<i64, EngineError> {
         // `SoftDeletesPolicy.getMinRetainedSeqNo` with no retention lease
         // and no retained operations: what the persisted global checkpoint
         // passed, never past the safe commit, never backwards.
@@ -176,6 +177,7 @@ impl LocalShard<'_> {
             return Err(self.fail(EngineError::Engine(e)));
         }
         self.dirty = false;
+        self.merged = false;
         Ok(local_checkpoint)
     }
 

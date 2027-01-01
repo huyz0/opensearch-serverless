@@ -198,7 +198,10 @@ impl StockShards {
         });
         // Only a refresh commits, and waits for a segment a bulk builds.
         let held = if due { lock(&slot) } else { lock_now(&slot) };
-        let key = self.run_held(shard, &slot, held, |engine, _| {
+        // A search starts no merge: merges start from writes and the
+        // upkeep, not beside the queries they would compete with.
+        let mut held = held;
+        let key = held.group_engine(|engine, _| {
             if let Some(reason) = engine.failure() {
                 // ALLOC: error path; the reason, once a refused search.
                 return Err(EngineError::Failed(reason.to_owned()));
@@ -210,7 +213,13 @@ impl StockShards {
                 .shard()
                 .last_reader()
                 .map(|reader| reader.reader_cache_helper().key()))
-        })?;
+        });
+        let key = match key {
+            Some(Ok(key)) => key,
+            Some(Err(e)) => return Err(self.failed(shard, (&slot, held), &e)),
+            None => return Err(refuse::not_held(shard)),
+        };
+        drop(held);
         let mut held = lock_now(&slot);
         let now = Instant::now();
         if due {
@@ -228,7 +237,7 @@ impl StockShards {
         // The engine's reader now, which a write between the two locks may
         // have moved past `key`: the view keeps the one it copies.
         let taken = held
-            .with(|s| {
+            .engine(|s| {
                 s.shard().last_reader().map(|reader| {
                     (
                         reader.reader_cache_helper().key(),

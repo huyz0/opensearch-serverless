@@ -54,9 +54,21 @@ pub const MAX_MERGED_SEGMENT_MB: LongSetting = LongSetting::new(
      stock member, which holds the cap to a quarter of that pool).",
 );
 
+/// `serverless.writer.merge.stock_off_lock`.
+pub const STOCK_OFF_LOCK: BoolSetting = BoolSetting::new(
+    "serverless.writer.merge.stock_off_lock",
+    false,
+    Scope::Node,
+    "Whether a stock shard copy this node holds runs its merges on a thread of their own without \
+     the copy's lock, committed by the copy's next write, instead of inside its refresh. Off by \
+     default: measured faster indexing and a lower worst-case search latency, but a higher \
+     search p99 while the copy indexes (docs/specs/stock-copy-merges).",
+);
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     ENABLED.setting(),
+    STOCK_OFF_LOCK.setting(),
     SEGMENTS_PER_TIER.setting(),
     MAX_MERGE_AT_ONCE.setting(),
     MAX_MERGED_SEGMENT_MB.setting(),
@@ -76,6 +88,8 @@ pub struct MergeConfig {
     pub max_merge_at_once: usize,
     /// The size past which a segment is not merged, in bytes.
     pub max_merged_segment_bytes: u64,
+    /// Whether stock copies run their merges without their lock.
+    pub stock_off_lock: bool,
 }
 
 impl MergeConfig {
@@ -86,6 +100,7 @@ impl MergeConfig {
             segments_per_tier: 8,
             max_merge_at_once: 10,
             max_merged_segment_bytes: 64 << 20,
+            stock_off_lock: false,
         }
     }
 
@@ -128,6 +143,16 @@ impl MergeConfig {
                 .unwrap_or(10),
             max_merged_segment_bytes: number("OSS_WRITER_MERGE_MAX_SEGMENT_MB", "64", 1, 1024)?
                 << 20,
+            stock_off_lock: match text(STOCK_OFF_LOCK.setting().key, "false").as_str() {
+                "true" => true,
+                "false" => false,
+                other => {
+                    return Err(format!(
+                        "{} is [{other}], not true or false",
+                        STOCK_OFF_LOCK.setting().key
+                    ));
+                }
+            },
         })
     }
 }

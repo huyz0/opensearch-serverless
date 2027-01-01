@@ -206,6 +206,7 @@ impl<'d> LocalShard<'d> {
             min_retained_seq_no,
             flushed_local_checkpoint: local_checkpoint,
             dirty: false,
+            merged: false,
             failed: None,
             history_holds: std::collections::BTreeMap::new(),
             schema,

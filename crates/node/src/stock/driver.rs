@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use oss_stock_coordination::{CallFailure, CallId, Effect, Follower, Millis, Mode, RequestId};
 
-use super::manager::{Answering, Out, Stand, random_long};
+use super::manager::{Answering, Out, Stand, note_term, random_long};
 use oss_transport::client::Client;
 use oss_transport::exception::RemoteException;
 use oss_transport::node::{DiscoveryNode, TransportAddress};
@@ -321,12 +321,15 @@ impl Run {
             };
             self.stood(out);
         }
+        let now = self.now();
         if let Some(stand) = self.stand.as_mut() {
             self.handing_on.set(stand.unserved(follower));
+            self.handing_on.set_load(stand.load(now));
         }
     }
 
     fn stood(&mut self, out: Out) {
+        note_term(&self.handing_on, &out);
         let refused = match out {
             Out::Send {
                 call,
@@ -357,8 +360,11 @@ impl Run {
                 view.applied_uuid = Some(state.state_uuid.clone());
                 drop(view);
                 self.committed.applied(state);
+                // After the slot holds it, so the health waits see it.
+                self.handing_on.wake.poke();
                 None
             }
+            Out::Committed(_) => None,
         };
         if let Some(event) = refused {
             self.own.push_back(event);

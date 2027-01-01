@@ -184,6 +184,17 @@ fn started_copies_start_once_in_a_batch_then_a_reroute_follows_publication() {
     l.shard_started(started(0, "gone", 0), 0);
     l.shard_started(started(0, "p", 2), 0);
     let pending = l.pending_tasks(0);
+    let waiting = pending
+        .iter()
+        .filter(|t| !t.executing)
+        .map(|t| t.age_ms)
+        .max();
+    assert_eq!(
+        l.task_load(25),
+        (pending.len(), waiting.map_or(0, |age| age + 25)),
+        "the count listed and the longest wait, without listing"
+    );
+    assert!(pending.len() > 1);
     assert_eq!(
         pending
             .iter()

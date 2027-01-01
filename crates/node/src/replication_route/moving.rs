@@ -388,6 +388,7 @@ pub(super) fn carried(settings: &[u8]) -> Result<Vec<(String, Option<String>)>, 
     let dropped = [
         oss_writer::bulk::FOLLOWER_KEY,
         oss_format::SLOT_SEALED_KEY,
+        oss_format::SEALED_BY_MOVE_KEY,
         "index.blocks.write",
         // A create writes it beside `index.number_of_routing_shards`.
         oss_format::SHARED_ROUTING_SHARDS,
@@ -450,7 +451,7 @@ mod tests {
 
     #[test]
     fn a_moves_follower_keeps_the_leaders_settings_but_the_copy_marks() {
-        let leader = br#"{"index.refresh_interval":"7s","index.blocks.write":"true","index.serverless.slot_sealed":"true","index.plugins.replication.follower.leader_index":"east:x","index.number_of_routing_shards":"4","index.serverless.routing.shards":"4","index.analysis.analyzer.lower.filter":["lowercase","a\"b"]}"#;
+        let leader = br#"{"index.refresh_interval":"7s","index.blocks.write":"true","index.serverless.slot_sealed":"true","index.serverless.sealed_by_move":"0-9-b-3-17","index.plugins.replication.follower.leader_index":"east:x","index.number_of_routing_shards":"4","index.serverless.routing.shards":"4","index.analysis.analyzer.lower.filter":["lowercase","a\"b"]}"#;
         let kept = carried(leader).expect("carried");
         let keys: Vec<&str> = kept.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(

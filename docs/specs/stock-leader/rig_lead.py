@@ -17,9 +17,10 @@ Java data nodes to the rig and stops its Java manager-eligible nodes, so run
   to hand to and leads;
 - the data nodes follow the member, the indices stay green;
 - a Java node answers `_cluster/state`, `_cat/shards` and get mapping from
-  its own state, the leader answering the term check; a create is refused
-  by name; a document with new fields is indexed, the leader merging them
-  into the mapping (`auto_put`);
+  its own state, the leader answering the term check; `_cluster/health`
+  (green at the shards level, and a wait that times out) comes from the
+  leader; a create is refused by name; a document with new fields is
+  indexed, the leader merging them into the mapping (`auto_put`);
 - a data node holding a copy stops: the leader removes it and its copy waits
   out the delay; it starts again within the delay and takes its copy back;
 - a data node stops for good: its copies are given to the other data node
@@ -171,6 +172,18 @@ def reads(port, leader):
         fail(f"_cat/shards: {names}")
     if "kept" not in read(port, "/kept/_mapping"):
         fail("GET kept/_mapping")
+    health = read(port, "/_cluster/health/kept,moved?level=shards&wait_for_status=green&timeout=20s")
+    if health["timed_out"] or health["status"] != "green" or health["number_of_nodes"] != 5:
+        fail(f"_cluster/health from the leader: {health}")
+    if sorted(health["indices"]["kept"]["shards"]) != ["0", "1"]:
+        fail(f"_cluster/health shards of kept: {health['indices']['kept']}")
+    try:
+        late = get(port, "/_cluster/health?wait_for_nodes=9&timeout=1s")
+        fail(f"a wait for nine nodes did not time out: {late}")
+    except urllib.error.HTTPError as e:
+        late = json.loads(e.read().decode())
+        if e.code != 408 or not late["timed_out"]:
+            fail(f"a wait for nine nodes: {e.code} {late}")
     try:
         put(port, "/made-under-rust", {"settings": {"number_of_shards": 1}})
         fail("an index was made while Rust leads")
@@ -178,7 +191,7 @@ def reads(port, leader):
         body = e.read().decode()
         if "does not serve [indices:admin/create] yet" not in body:
             fail(f"create refused without the name: {e.code} {body[:300]}")
-    print("   _cluster/state, _cat/shards and GET _mapping answered; create refused by name")
+    print("   _cluster/state, _cat/shards, GET _mapping and _cluster/health answered; create refused by name")
     # A document with a new field: its data node asks the leader to merge
     # the field (`indices:admin/mapping/auto_put`) before it indexes it.
     put(port, "/kept/_doc/under-rust?refresh=true", {"added_under_rust": 7, "note": "rust"})

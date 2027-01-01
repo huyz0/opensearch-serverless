@@ -73,7 +73,7 @@ impl ReplicationService {
         req.body().reserve(self.deletes.remove_bytes())?;
         // ALLOC: one name a request.
         let principal = req.principal().unwrap_or_default().to_owned();
-        let retired = self.deletes.retire(&index, &principal);
+        let retired = self.deletes.retire(&index, None, &principal);
         req.body().release(self.deletes.remove_bytes());
         let retired = retired.map_err(|e| {
             crate::route_util::meta_failed(&e, 503, "serverless_slot_unavailable_exception")

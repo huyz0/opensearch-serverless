@@ -42,6 +42,23 @@ pub type MergeSource = Arc<dyn Fn() -> MergeSettings + Send + Sync>;
 pub(super) struct Merging {
     source: MergeSource,
     gate: Arc<dyn MergeGate>,
+    /// The caller takes each merge to run it without the shard
+    /// ([`Shard::take_merge`]) instead of the refresh running it.
+    pub(super) taken: bool,
+    /// A refresh committed since the last take: a merge may be due.
+    pub(super) due: bool,
+    /// The gate refused the last merge due; [`Shard::retry_refused_merge`]
+    /// makes it due again.
+    pub(super) refused: bool,
+}
+
+/// How a merge is admitted: a guard taken for the segments the policy may
+/// pick, or, for a mapping that builds native ANN structures, a guard per
+/// group sized by its documents.
+pub(super) enum Admission {
+    Ordinary(Box<dyn MergeGuard>),
+    /// Bytes each document needs to build the native structures.
+    Native(u64),
 }
 
 /// Per-row allowance for the default disk graph. The in-memory neighbour
@@ -93,7 +110,24 @@ impl<'d> Shard<'d> {
     /// allows it, under the settings `source` gives at that refresh.
     #[must_use]
     pub fn with_merging_from(mut self, source: MergeSource, gate: Arc<dyn MergeGate>) -> Self {
-        self.merging = Some(Merging { source, gate });
+        self.merging = Some(Merging {
+            source,
+            gate,
+            taken: false,
+            due: false,
+            refused: false,
+        });
+        self
+    }
+
+    /// Leaves merges to the caller, which takes each after a refresh
+    /// ([`Self::take_merge`]) and runs it without the shard; a refresh no
+    /// longer merges. No-op without merging.
+    #[must_use]
+    pub fn taking_merges(mut self) -> Self {
+        if let Some(merging) = &mut self.merging {
+            merging.taken = true;
+        }
         self
     }
 
@@ -103,29 +137,72 @@ impl<'d> Shard<'d> {
     /// the guard is held, and a merge changes the writer's view alone: the
     /// caller commits again to make it durable.
     pub(super) fn merge_small_segments(&mut self) -> Result<bool, String> {
+        if let Some(merging) = &mut self.merging
+            && merging.taken
+        {
+            merging.due = true;
+            return Ok(false);
+        }
+        let before = self.writer.segment_infos().segments.len();
+        let Some((config, admission)) = self.merge_admission()? else {
+            return Ok(false);
+        };
         let Some(merging) = &self.merging else {
             return Ok(false);
         };
+        self.writer.set_merge_policy(Some(config));
+        let (merged, ordinary_guard) = match admission {
+            Admission::Ordinary(guard) => (
+                oss_doc::substring_reserve::writing(|| self.writer.maybe_merge()),
+                Some(guard),
+            ),
+            // The selected group's physical size includes inputs whose
+            // delete-adjusted size is small. A graph can also be built when
+            // the selected inputs were too small to have graphs of their own.
+            Admission::Native(native) => (
+                oss_doc::substring_reserve::writing(|| {
+                    self.writer.maybe_merge_with_admission(|bytes, max_docs| {
+                        merging.gate.try_start(native_peak(native, bytes, max_docs))
+                    })
+                }),
+                None,
+            ),
+        };
+        self.writer.set_merge_policy(None);
+        drop(ordinary_guard);
+        merged.map_err(|e| message(&e))?;
+        Ok(self.writer.segment_infos().segments.len() < before)
+    }
+
+    /// The policy a merge is picked by and how it is admitted, when a tier
+    /// is full and, for an ordinary mapping, the gate allows it; `None`
+    /// otherwise, noting a gate that refused.
+    pub(super) fn merge_admission(
+        &mut self,
+    ) -> Result<Option<(MergePolicyConfig, Admission)>, String> {
+        let Some(merging) = &self.merging else {
+            return Ok(None);
+        };
         let settings = (merging.source)();
-        let before = self.writer.segment_infos().segments.len();
-        if before <= settings.segments_per_tier {
-            return Ok(false);
+        if self.writer.segment_infos().segments.len() <= settings.segments_per_tier {
+            return Ok(None);
         }
         let native = native_bytes_per_doc(self.mapping.root());
-        let ordinary_guard = if native == 0 {
+        let admission = if native == 0 {
             let (mergeable, held) = self.mergeable(settings.max_merged_segment_bytes / 2)?;
             if mergeable <= settings.segments_per_tier {
-                return Ok(false);
+                return Ok(None);
             }
             let peak = held
                 .min(settings.max_merged_segment_bytes)
                 .saturating_mul(2);
             let Some(guard) = merging.gate.try_start(peak) else {
-                return Ok(false);
+                self.note_refused();
+                return Ok(None);
             };
-            Some(guard)
+            Admission::Ordinary(guard)
         } else {
-            None
+            Admission::Native(native)
         };
         #[allow(clippy::cast_precision_loss)]
         let config = MergePolicyConfig {
@@ -134,26 +211,19 @@ impl<'d> Shard<'d> {
             max_merged_segment_size: settings.max_merged_segment_bytes,
             ..MergePolicyConfig::default()
         };
-        self.writer.set_merge_policy(Some(config));
-        let merged = oss_doc::substring_reserve::writing(|| {
-            if native == 0 {
-                self.writer.maybe_merge()
-            } else {
-                // The selected group's physical size includes inputs whose
-                // delete-adjusted size is small. A graph can also be built when
-                // the selected inputs were too small to have graphs of their own.
-                self.writer.maybe_merge_with_admission(|bytes, max_docs| {
-                    let peak = bytes
-                        .saturating_mul(2)
-                        .saturating_add(max_docs.saturating_mul(native));
-                    merging.gate.try_start(peak)
-                })
-            }
-        });
-        self.writer.set_merge_policy(None);
-        drop(ordinary_guard);
-        merged.map_err(|e| message(&e))?;
-        Ok(self.writer.segment_infos().segments.len() < before)
+        Ok(Some((config, admission)))
+    }
+
+    /// Notes that the gate refused a merge the tier wants.
+    pub(super) fn note_refused(&mut self) {
+        if let Some(merging) = &mut self.merging {
+            merging.refused = true;
+        }
+    }
+
+    /// The gate this shard asks before a merge.
+    pub(super) fn merge_gate(&self) -> Option<&Arc<dyn MergeGate>> {
+        self.merging.as_ref().map(|m| &m.gate)
     }
 
     /// How many segments are under `limit` (half the merge cap), and their
@@ -174,6 +244,14 @@ impl<'d> Shard<'d> {
         }
         Ok((count, total))
     }
+}
+
+/// The peak bytes a merge of `bytes` over `max_docs` documents holds when
+/// each document needs `native` bytes to build its native structures.
+pub(super) fn native_peak(native: u64, bytes: u64, max_docs: u64) -> u64 {
+    bytes
+        .saturating_mul(2)
+        .saturating_add(max_docs.saturating_mul(native))
 }
 
 #[cfg(test)]

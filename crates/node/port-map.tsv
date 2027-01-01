@@ -117,6 +117,7 @@ src/index_delete/heads.rs	new		ShardHeads over the shard head registers
 src/index_delete/pins.rs	new		ShardPins over the live points in time, with a snapshot source hook
 src/index_delete/sizing.rs	new		a delete's buffers start at 64 KiB and grow from the request-body pool
 src/index_delete/timer.rs	new		the thread that drains the reclaim queue each interval
+src/index_delete/retire.rs	new		the exempt delete of a copy a slot move sealed, by any move or only the one its seal names
 src/descriptor_routes.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/metadata/ServerlessIndexResolver.java	the routing partition size, routing shards and _routing.required a write reads from an index descriptor; every shard is local until the cluster half lands
 src/tail_node.rs	new		the assembly of the tail overlay: the shell wires TailPush, TailOverlays and the lease view in its node bootstrap
 src/writer/newest_commit.rs	new		the newest-commit memory split from writer/mod.rs to keep it under the module size limit
@@ -1559,10 +1560,14 @@ src/stock/manager/stand_lead_tests.rs	new		tests of the full leader in the stand
 src/stock/manager/stand_lead_fetch_tests.rs	new		tests of the full leader's gateway fetches and delayed reroutes on the node
 src/stock/manager/stand_lead_parts.rs	new		the full leader's small parts: the room it holds states in, its id sources, the shard reports it reads and the Java exceptions its answers are (registry ids of OpenSearchServerException at 3.10.0)
 src/stock/manager/handing_on_tests.rs	new		tests of the unserved-action answers and the bounded table of actions seen
-src/stock/manager/serve_term.rs	port	server/src/main/java/org/opensearch/action/support/clustermanager/term/TransportGetTermVersionAction.java@3.10.0	the term check a leading member answers from its applied state (GetTermVersionResponse: ClusterStateTermVersion and isStatePresentInRemote false), NodeClosedException when not leading
+src/stock/manager/serve_term.rs	port	server/src/main/java/org/opensearch/action/support/clustermanager/term/TransportGetTermVersionAction.java@3.10.0	the term check a leading member answers from the newest state it committed or applied, as with Java's pre-commit flag on (GetTermVersionResponse: ClusterStateTermVersion and isStatePresentInRemote false), NodeClosedException when not leading
 src/stock/manager/serve_term_tests.rs	new		tests of the term check's bytes and its refusals
 src/stock/manager/serve_mapping.rs	port	server/src/main/java/org/opensearch/action/admin/indices/mapping/put/TransportAutoPutMappingAction.java@3.10.0	auto_put on a leading member: the request to the leader's mapping task, AcknowledgedResponse, the merge's exceptions with their causes; NodeClosedException where the Java sender retries (not leading, not committed)
 src/stock/manager/serve_mapping_tests.rs	new		tests of the mapping answers and their exceptions
+src/stock/manager/serve_health.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/health/TransportClusterHealthAction.java@3.10.0	the health a leading member answers from its applied state with its queue and fetch load; waits handed to health_waits; NodeClosedException when not leading
+src/stock/manager/serve_health_tests.rs	new		tests of the health answer and its refusals
+src/stock/manager/health_waits.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/health/TransportClusterHealthAction.java@3.10.0	executeHealth's observer: bounded waits checked on one thread when a state applies or the queue empties, answered when met, out of time or stopping
+src/stock/manager/health_waits_tests.rs	new		tests of health waits over a real transport server
 src/stock/manager/allocation.rs	new		one leadership's shard allocation behind the leader's Allocator: the allocation service with the gateway allocators, its fetches sent at most a bound at once, the delays kept once a state is applied and the next delayed copy's time; the Java's AllocationService, ShardsBatchGatewayAllocator and DelayedAllocationService live apart in the manager's node
 src/stock/manager/allocation_fetch.rs	new		a leadership's gateway fetches on the wire: the batch request by the fetch's kind and its answer read back, a failure kept for the retry decision; the Java's ShardsBatchGatewayAllocator sends them through its transport actions
 src/stock/manager/allocation_tests.rs	new		tests of a leadership's allocation over recorded states: rounds, started and failed copies, the fetch bound, delays after a dead node, refusals and the gateway's wire
@@ -1654,6 +1659,8 @@ src/stock/rest/params.rs	port	server/src/main/java/org/opensearch/rest/RestReque
 src/stock/rest/resolve.rs	port	server/src/main/java/org/opensearch/cluster/metadata/IndexNameExpressionResolver.java@3.10.0	plain index names only for a local read; patterns, aliases, exclusions and date math refused by name
 src/stock/rest/tests.rs	new		the member's routes over HTTP with a counting forward
 src/stock/rest/health/mod.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/health/TransportClusterHealthAction.java@3.10.0	request parsing as RestClusterHealthAction.fromRequest, waits as getWaitCount and prepareResponse, over the applied state only
+src/stock/rest/health/from_wire.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/health/ClusterHealthRequest.java@3.10.0	a forwarded health request read into the local read's Ask and checked against one state
+src/stock/rest/health/from_wire_tests.rs	new		tests of forwarded health requests
 src/stock/rest/health/compute.rs	port	server/src/main/java/org/opensearch/cluster/health/ClusterStateHealth.java@3.10.0	cluster, index and shard health from the routing table (ClusterIndexHealth, ClusterShardHealth)
 src/stock/rest/health/compute_tests.rs	new		health of recorded 3.10.0 states
 src/stock/rest/health/render.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/health/ClusterHealthResponse.java@3.10.0	the response's XContent, human fields before raw ones
@@ -1941,6 +1948,12 @@ src/stock/stock_shards/merging.rs	new		the merge settings and gate of the stock 
 src/stock/stock_shards/search_refresh_tests.rs	new		tests of how a stock copy's search reads its refresh interval, split from search_tests.rs
 src/replication_route/moving_ends.rs	new		the target's read of a move's follow and its drop of a move called off; no Java counterpart
 src/replication_route/retire.rs	new		the source's retire of the copy a move sealed and ended at another cluster; no Java counterpart
+src/replication_route/retire_job.rs	new		the thread that runs a retire pass on the source's designated node when a move flips, the map or the members change, or a hold ends
+src/replication_route/retire_job_tests.rs	new		the retire job's triggers, lag and failure backoff
+src/replication_route/retire_pass.rs	new		one automatic retire pass: a flipped move's copies sealed by it retired page by page past the hold, its record checkpointed; no Java counterpart
 src/replication_route/move_record.rs	new		a slot move's record on its source: the open moves in one register, which run drives each, steps that only go forward, an ended move's own record
+src/replication_route/move_record_json.rs	new		a slot move record entry as JSON, with its format version and its retire progress
 src/replication_route/move_record_tests.rs	new		a slot move's record: a span taken over by a second run, overlaps refused, steps forward only, the open register's bound
 src/replication_route/move_record_route.rs	new		the routes that take, step and read a slot move's record, the open register moved by compare-and-swap
+src/stock/stock_shards/merge_runs.rs	new		a stock copy merge taken after a refresh, run on its own thread without the copy lock and published holding it; Java ConcurrentMergeScheduler runs merges on merge threads
+src/stock/stock_shards/merge_runs_tests.rs	new		tests of merges running off the copy lock and ended by shut and reset

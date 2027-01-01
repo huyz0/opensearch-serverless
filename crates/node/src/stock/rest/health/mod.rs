@@ -3,6 +3,7 @@
 //! the cluster manager; without `local=true` the request is forwarded.
 
 pub(crate) mod compute;
+mod from_wire;
 mod render;
 
 use std::time::{Duration, Instant};
@@ -14,6 +15,9 @@ use super::super::committed::Committed;
 use super::params;
 use super::resolve::{Resolved, resolve};
 pub(crate) use compute::{Level, Status};
+pub(crate) use from_wire::Checked;
+#[cfg(test)]
+pub(crate) use from_wire::tests::request as from_wire_request;
 
 /// The query parameters `RestClusterHealthAction` reads, plus
 /// `IndicesOptions.fromRequest`'s.
@@ -255,8 +259,8 @@ struct Evaluated {
 }
 
 /// `clusterHealth` then `prepareResponse`.
-fn evaluate(ask: &Ask, state: &ClusterState) -> Result<Evaluated, RestError> {
-    let Resolved { indices, missing } = resolve(state, &ask.indices, true)?;
+fn evaluate(ask: &Ask, state: &ClusterState, star_is_all: bool) -> Result<Evaluated, RestError> {
+    let Resolved { indices, missing } = resolve(state, &ask.indices, star_is_all)?;
     let health = compute::health(state, &indices, ask.level);
     let mut status = health.status;
     let mut met = 0usize;
@@ -328,7 +332,7 @@ pub(crate) fn answer(
     let waits = ask.waits();
     let mut seen = super::view::now(committed);
     let first = seen.state.clone().ok_or_else(no_state)?;
-    let evaluated = evaluate(ask, &first)?;
+    let evaluated = evaluate(ask, &first, true)?;
     if ask.timeout.is_zero() {
         let timed_out = evaluated.met != waits;
         return Ok(respond(ask, &first, &evaluated, timed_out));
@@ -352,7 +356,7 @@ pub(crate) fn answer(
         let changed = next.seq != seen.seq;
         seen = next;
         let state = seen.state.clone().ok_or_else(no_state)?;
-        let evaluated = evaluate(ask, &state)?;
+        let evaluated = evaluate(ask, &state, true)?;
         if evaluated.met == waits {
             return Ok(respond(ask, &state, &evaluated, false));
         }

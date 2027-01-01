@@ -10,6 +10,7 @@
 pub mod actions;
 pub mod aggs;
 pub mod bulk;
+pub mod cluster_health;
 pub mod cluster_shard;
 pub mod common;
 pub mod document;

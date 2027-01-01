@@ -244,6 +244,7 @@ mod tests {
                 "serverless.writer.merge.segments_per_tier",
                 "serverless.writer.merge.max_merge_at_once",
                 "serverless.writer.merge.max_merged_segment_mb",
+                "serverless.writer.merge.stock_off_lock",
                 "serverless.wal.node_log.commits.staging",
                 "serverless.wal.node_log.commits.checkpoint_millis",
                 "serverless.wal.node_log.commits.pressure_flush",
