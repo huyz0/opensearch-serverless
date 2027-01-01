@@ -181,6 +181,8 @@ mod serverless_clusters_lists;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod serverless_clusters_monitors;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
+mod serverless_clusters_move_names;
+#[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod serverless_clusters_moves;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod serverless_clusters_record;

@@ -185,11 +185,8 @@ impl ReplicationService {
                 self.retire_save(&id, &run, &progress, false)?;
                 return Ok(Some(stopped));
             }
-            // LIST: one page of the catalog's names, from the record's cursor.
-            let (names, next, _) = self
-                .descriptors
-                .raw_names_after("", progress.cursor.as_deref(), MAX_LIST_KEYS)
-                .map_err(|e| e.to_string())?;
+            // The names the run posted, or a page of the catalog (AC-42).
+            let (names, next) = self.retire_page(&entry, progress.cursor.as_deref())?;
             let mut found = false;
             for name in &names {
                 if !in_span(&mapped, name, (entry.lo, entry.hi)) {
@@ -352,7 +349,7 @@ impl ReplicationService {
 }
 
 /// Whether `name`, not this cluster's own, falls in the slots `lo` to `hi`.
-fn in_span(mapped: &Mapped, name: &str, (lo, hi): (u16, u16)) -> bool {
+pub(super) fn in_span(mapped: &Mapped, name: &str, (lo, hi): (u16, u16)) -> bool {
     let slot = oss_format::slot_of(oss_format::tenant_key(name, mapped.map().separator()));
     !is_local(name) && (lo..=hi).contains(&slot)
 }
@@ -400,6 +397,7 @@ mod tests {
             flip_ms: flip.map(|f| f.1),
             ended_ms: None,
             retire: Progress::default(),
+            names: move_record::Manifest::default(),
         }
     }
 

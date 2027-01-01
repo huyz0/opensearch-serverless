@@ -109,6 +109,8 @@ POLL_KEY = "serverless.cluster.settings_poll_millis"
 POLL_DEFAULT_MILLIS = 10_000
 SETTLE_MARGIN = 5.0
 RETRIED = (0, 409, 503)
+# The most names one post holds: the server's part size.
+NAMES_PART = 1000
 
 
 class Cluster:
@@ -426,9 +428,25 @@ class Move:
         for name in indices:
             self.ask(src, "POST", f"/_serverless/slot_moves/_seal?index={q(name)}{named}",
                      timeout=LONG)
+        if self.record:
+            self.post_names(src, indices)
         for name in indices:
             self.ask(tgt, "POST", f"/_serverless/slot_moves/_land?index={q(name)}", timeout=LONG)
         say(f"sealed and landed {len(indices)} indices")
+
+    def post_names(self, src, indices):
+        """Posts the names this run sealed to the move's record, so the
+        source's automatic retire reads them instead of the whole catalog
+        (AC-42). A refusal costs only that: the retire then walks."""
+        parts = [indices[i:i + NAMES_PART] for i in range(0, len(indices), NAMES_PART)]
+        for part, names in enumerate(parts):
+            last = "&last=true" if part == len(parts) - 1 else ""
+            path = (f"/_serverless/slot_moves/_record/_names?id={q(self.record[1])}"
+                    f"&run={q(self.run_id)}&part={part}{last}")
+            status, answer = src.call("POST", path, {"names": names}, timeout=LONG)
+            if status != 200:
+                say(f"names not posted ({status}: {answer}); the retire walks the catalog")
+                return
 
     def abort(self):
         while True:
