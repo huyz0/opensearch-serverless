@@ -80,7 +80,12 @@ fn metadata_naming_no_whole_shard_sets_none_and_is_read_past() {
         w.bool(true).unwrap();
         out
     };
-    let cases: [&[(&str, &[&str])]; 3] = [
+    let cases: [&[(&str, &[&str])]; 4] = [
+        // An index with its uuid and no shard.
+        &[
+            ("opensearch.index", &["logs"]),
+            ("opensearch.index_uuid", &["u"]),
+        ],
         // The uuid missing.
         &[
             ("opensearch.index", &["logs"]),
@@ -103,6 +108,10 @@ fn metadata_naming_no_whole_shard_sets_none_and_is_read_past() {
         let keys = |key| entries.iter().any(|(k, _)| *k == key);
         let whole_index = keys("opensearch.index_uuid") && !keys("opensearch.shard");
         assert_eq!(read.index().is_some(), whole_index, "{entries:?}");
+        if whole_index {
+            let index = read.index().unwrap();
+            assert_eq!((index.name.as_str(), index.uuid.as_str()), ("logs", "u"));
+        }
         assert!(read.complete);
         assert!(input.bool("the byte after").unwrap(), "{entries:?}");
     }
