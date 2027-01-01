@@ -60,7 +60,12 @@ fn expect(p: &mut Parser<'_>, want: Kind) -> Result<(), DslError> {
     if got == Some(want) {
         return Ok(());
     }
-    Err(DslError::parsing(
+    Err(unexpected(p, want, got))
+}
+
+/// `ensureExpectedToken`'s failure: `got` where `want` belongs.
+fn unexpected(p: &Parser<'_>, want: Kind, got: Option<Kind>) -> DslError {
+    DslError::parsing(
         p.location(),
         // ALLOC: error path; one message.
         format!(
@@ -68,7 +73,7 @@ fn expect(p: &mut Parser<'_>, want: Kind) -> Result<(), DslError> {
             want.name(),
             got.map_or("null", Kind::name)
         ),
-    ))
+    )
 }
 
 /// A `composite` body, the parser on its start.
@@ -81,17 +86,7 @@ pub fn parse_composite_body(p: &mut Parser<'_>, name: &str) -> Result<CompositeS
         match p.next_token() {
             Some(Kind::EndObject) | None => break,
             Some(Kind::FieldName) => {}
-            Some(other) => {
-                return Err(DslError::parsing(
-                    p.location(),
-                    // ALLOC: error path; one message.
-                    format!(
-                        "Failed to parse object: expecting token of type [FIELD_NAME] but found \
-                         [{}]",
-                        other.name()
-                    ),
-                ));
-            }
+            Some(other) => return Err(unexpected(p, Kind::FieldName, Some(other))),
         }
         let key = p.text();
         let key_at = p.location();
@@ -182,17 +177,7 @@ fn parse_sources(p: &mut Parser<'_>) -> Result<Vec<SourceSpec>, DslError> {
         match p.next_token() {
             Some(Kind::EndArray) | None => return Ok(out),
             Some(Kind::StartObject) => out.push(parse_source(p)?),
-            Some(other) => {
-                return Err(DslError::parsing(
-                    p.location(),
-                    // ALLOC: error path; one message.
-                    format!(
-                        "Failed to parse object: expecting token of type [START_OBJECT] but \
-                         found [{}]",
-                        other.name()
-                    ),
-                ));
-            }
+            Some(other) => return Err(unexpected(p, Kind::StartObject, Some(other))),
         }
     }
 }
@@ -258,17 +243,7 @@ fn parse_source_body(
         match p.next_token() {
             Some(Kind::EndObject) | None => break,
             Some(Kind::FieldName) => {}
-            Some(other) => {
-                return Err(DslError::parsing(
-                    p.location(),
-                    // ALLOC: error path; one message.
-                    format!(
-                        "Failed to parse object: expecting token of type [FIELD_NAME] but found \
-                         [{}]",
-                        other.name()
-                    ),
-                ));
-            }
+            Some(other) => return Err(unexpected(p, Kind::FieldName, Some(other))),
         }
         let key = p.text();
         if !keys.contains(&key) {
@@ -464,17 +439,7 @@ fn parse_after(p: &mut Parser<'_>) -> Result<Vec<(String, AfterValue)>, DslError
         match p.next_token() {
             Some(Kind::EndObject) | None => return Ok(out),
             Some(Kind::FieldName) => {}
-            Some(other) => {
-                return Err(DslError::parsing(
-                    p.location(),
-                    // ALLOC: error path; one message.
-                    format!(
-                        "Failed to parse object: expecting token of type [FIELD_NAME] but found \
-                         [{}]",
-                        other.name()
-                    ),
-                ));
-            }
+            Some(other) => return Err(unexpected(p, Kind::FieldName, Some(other))),
         }
         // ALLOC: one name an `after` key, bounded by the body's recording.
         let key = p.text().to_owned();

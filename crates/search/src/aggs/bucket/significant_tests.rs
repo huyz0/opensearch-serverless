@@ -54,6 +54,8 @@ fn the_body_parses_with_its_defaults_and_options() {
     assert_eq!(spec.shard_size, 26);
     assert_eq!(spec.shard_min_doc_count, 1);
     assert_eq!(spec.heuristic, Heuristic::Percentage);
+    let spec = spec_of(r#"{"aggs":{"s":{"significant_terms":{"field":"tag","jlh":{}}}}}"#);
+    assert_eq!(spec.heuristic, Heuristic::Jlh);
     assert_eq!(
         Metric::from_name("significant_terms"),
         Some(Metric::SignificantTerms)
@@ -71,6 +73,16 @@ fn bad_and_unserved_options_fail() {
     let got = reason(r#"{"aggs":{"s":{"significant_terms":{"field":"tag","min_doc_count":-1}}}}"#);
     assert!(
         got.contains("[minDocCount] must be greater than or equal to 0"),
+        "{got}"
+    );
+    let got = reason(r#"{"aggs":{"s":{"significant_terms":{"field":"tag","jlh":1}}}}"#);
+    assert!(
+        got.contains("[significant_terms] jlh doesn't support values of type: VALUE_NUMBER"),
+        "{got}"
+    );
+    let got = reason(r#"{"aggs":{"s":{"significant_terms":{"field":"tag","jlh":{"x":1}}}}}"#);
+    assert!(
+        got.contains("failed to parse [jlh] significance heuristic. expected an empty object"),
         "{got}"
     );
     let got = reason(r#"{"aggs":{"s":{"significant_terms":{"field":"tag","sizes":1}}}}"#);

@@ -258,6 +258,14 @@ fn the_body_is_read_as_stock_reads_it() {
             "[field_config] unknown field [fild]",
         ),
         (
+            r#"{"value":{"field":1},"weight":{"field":"n"}}"#,
+            "[field_config] field doesn't support values of type: VALUE_NUMBER",
+        ),
+        (
+            r#"{"value":{"field":"n","missing":{}},"weight":{"field":"n"}}"#,
+            "[field_config] missing doesn't support values of type: START_OBJECT",
+        ),
+        (
             r#"{"value":{"missing":1},"weight":{"field":"n"}}"#,
             "[field] and [script] cannot both be null.",
         ),
@@ -278,4 +286,35 @@ fn the_body_is_read_as_stock_reads_it() {
         let error = unparsed(agg);
         assert!(error.contains(found), "{agg}: {error}");
     }
+}
+
+#[test]
+fn a_field_weighted_avg_cannot_read_is_refused() {
+    let mut shard = shard();
+    let mut mapping = oss_testkit::index::mapping(&Spec::new("weighted", DOCS));
+    mapping.truncate(mapping.len() - 2);
+    mapping.push_str(r#","quiet":{"type":"long","doc_values":false},"words":{"type":"text"}}}"#);
+    shard.meta.mapping = Arc::new(SharedMapping::from_json(&mapping).expect("mapping"));
+    let quiet = refused(
+        &shard,
+        r#"{"value":{"field":"quiet"},"weight":{"field":"n"}}"#,
+    );
+    assert!(
+        quiet.starts_with("400 illegal_argument_exception: Can't load fielddata on [quiet]"),
+        "{quiet}"
+    );
+    let weight = refused(
+        &shard,
+        r#"{"value":{"field":"n"},"weight":{"field":"quiet"}}"#,
+    );
+    assert!(
+        weight.contains("Can't load fielddata on [quiet]"),
+        "{weight}"
+    );
+    let words = refused(
+        &shard,
+        r#"{"value":{"field":"words"},"weight":{"field":"n"}}"#,
+    );
+    assert!(words.starts_with("400 "), "{words}");
+    assert!(words.contains("[words]"), "{words}");
 }
