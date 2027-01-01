@@ -130,6 +130,21 @@ impl Stand {
                 self.out
                     .push_back(super::mapping::answer(call.request, result));
             }
+            Effect::AdminAnswer { call, result } => {
+                let out = match result {
+                    // `AcknowledgedResponse`: its one boolean.
+                    Ok(acknowledged) => Out::Reply {
+                        request: call.request,
+                        // ALLOC: the one byte of the answer.
+                        result: Ok(vec![u8::from(acknowledged)]),
+                    },
+                    Err(failure) => Out::Fail {
+                        request: call.request,
+                        exception: Box::new(exception_of(failure, None)),
+                    },
+                };
+                self.out.push_back(out);
+            }
             Effect::Publish { to, version, form } => self.publish_lead(to, version, form, now),
             Effect::Commit {
                 to,

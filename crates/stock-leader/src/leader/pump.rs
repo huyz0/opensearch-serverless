@@ -34,8 +34,8 @@ pub(super) struct Pump<'a, P, S, C> {
     pub(super) effects: &'a mut VecDeque<Effect<C>>,
     /// Takes the applied version of each node's successful ack.
     pub(super) lag: &'a mut LagDetector,
-    /// Counts the commit and each node's ack for the mapping updates.
-    pub(super) acks: &'a mut super::acks::Acks<C>,
+    /// Counts the commit and each node's ack for the acknowledged tasks.
+    pub(super) acks: &'a mut super::acks::Books<C>,
     pub(super) now_ms: u64,
 }
 

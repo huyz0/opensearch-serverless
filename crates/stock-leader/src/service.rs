@@ -32,6 +32,12 @@ pub enum TaskFailure {
     },
     /// Its executor refused it, with the executor's reason.
     Refused(String),
+    /// A metadata service refused it with the exception the Java throws,
+    /// its cause and the index it names.
+    Metadata(Box<oss_stock_metadata::Failure>),
+    /// The queue had no room for it (`ClusterManagerThrottlingException`,
+    /// which the sender retries with a back-off).
+    Throttled(String),
     /// Its executor refused it with the exception the Java throws, named
     /// by its simple class name, so a sender can act on its type
     /// (`NodeDecommissionedException` stops a joiner's attempts).

@@ -1,6 +1,7 @@
-//! Acknowledged tasks: a mapping update answers whether every node of
-//! the state it published applied it within its ack timeout
-//! (`ClusterManagerService.AckCountDownListener`).
+//! Acknowledged tasks: a mapping update or a metadata task answers
+//! whether every node of the state it published applied it within its ack
+//! timeout (`ClusterManagerService.AckCountDownListener`). Each kind keeps
+//! its own book, so the throttler counts only its own kind's tasks.
 //!
 //! A task's wait counts every node of the published state (the manager
 //! always, `mustAck` every other node too) plus one for the commit. At
@@ -24,6 +25,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::effects::{Effect, MappingFailure};
+use crate::service::TaskFailure;
 
 /// One acknowledged task's call, waiting for its batch's publication or
 /// for its nodes' acks.
@@ -44,8 +46,11 @@ struct Wait<C> {
     deadline_ms: Option<u64>,
 }
 
-/// The acknowledged tasks of the leader's queue and publication.
-pub(super) struct Acks<C> {
+/// The acknowledged tasks of one kind in the leader's queue and
+/// publication, answered with failures of type `F`.
+pub(super) struct Acks<C, F> {
+    /// The answer's effect.
+    answer: fn(C, Result<bool, F>) -> Effect<C>,
     next_id: u64,
     // ALLOC: one wait per acknowledged task queued or published; the
     // leader refuses a task once the waits reach the task queue's bound.
@@ -60,9 +65,11 @@ pub(super) struct Acks<C> {
     queued_bytes: usize,
 }
 
-impl<C> Default for Acks<C> {
-    fn default() -> Self {
+impl<C, F> Acks<C, F> {
+    /// An empty book answering with `answer`.
+    fn new(answer: fn(C, Result<bool, F>) -> Effect<C>) -> Self {
         Self {
+            answer,
             next_id: 0,
             waits: HashMap::new(),
             published: BTreeSet::new(),
@@ -71,9 +78,7 @@ impl<C> Default for Acks<C> {
             queued_bytes: 0,
         }
     }
-}
 
-impl<C> Acks<C> {
     /// Keeps `call` for a task about to be queued with a source of
     /// `bytes`; the id names it in the task.
     pub(super) fn add(&mut self, call: C, ack_timeout_ms: u64, bytes: usize) -> u64 {
@@ -140,15 +145,12 @@ impl<C> Acks<C> {
 
     /// The task failed: answered with its failure, unless already
     /// answered or its state committed, when its acks decide.
-    pub(super) fn fail(&mut self, id: u64, failure: MappingFailure, effects: &mut Effects<C>) {
+    pub(super) fn fail(&mut self, id: u64, failure: F, effects: &mut Effects<C>) {
         if self.waits.get(&id).is_some_and(|w| w.deadline_ms.is_some()) {
             return;
         }
         if let Some(wait) = self.take(id) {
-            effects.push_back(Effect::MappingAnswer {
-                call: wait.call,
-                result: Err(failure),
-            });
+            effects.push_back((self.answer)(wait.call, Err(failure)));
         }
     }
 
@@ -163,10 +165,7 @@ impl<C> Acks<C> {
 
     fn answer(&mut self, id: u64, acknowledged: bool, effects: &mut Effects<C>) {
         if let Some(wait) = self.take(id) {
-            effects.push_back(Effect::MappingAnswer {
-                call: wait.call,
-                result: Ok(acknowledged),
-            });
+            effects.push_back((self.answer)(wait.call, Ok(acknowledged)));
         }
     }
 
@@ -256,6 +255,73 @@ impl<C> Acks<C> {
         while let Some(&(_, id)) = self.deadlines.first() {
             self.answer(id, false, effects);
         }
+    }
+}
+
+/// The books of the acknowledged kinds, fed the publications' events
+/// together.
+pub(super) struct Books<C> {
+    /// Mapping updates, answered with [`Effect::MappingAnswer`].
+    pub(super) mapping: Acks<C, MappingFailure>,
+    /// Metadata tasks, answered with [`Effect::AdminAnswer`].
+    pub(super) admin: Acks<C, TaskFailure>,
+}
+
+impl<C> Default for Books<C> {
+    fn default() -> Self {
+        Self {
+            mapping: Acks::new(|call, result| Effect::MappingAnswer { call, result }),
+            admin: Acks::new(|call, result| Effect::AdminAnswer { call, result }),
+        }
+    }
+}
+
+impl<C> Books<C> {
+    /// The waits kept in both books: the leader refuses an acknowledged
+    /// task once they reach the task queue's bound.
+    pub(super) fn len(&self) -> usize {
+        self.mapping.len().saturating_add(self.admin.len())
+    }
+
+    /// [`Acks::committed`] in each book.
+    pub(super) fn committed(
+        &mut self,
+        version: i64,
+        commit_ms: u64,
+        now_ms: u64,
+        effects: &mut Effects<C>,
+    ) {
+        self.mapping.committed(version, commit_ms, now_ms, effects);
+        self.admin.committed(version, commit_ms, now_ms, effects);
+    }
+
+    /// [`Acks::node_ack`] in each book.
+    pub(super) fn node_ack(&mut self, version: i64, failed: bool, effects: &mut Effects<C>) {
+        self.mapping.node_ack(version, failed, effects);
+        self.admin.node_ack(version, failed, effects);
+    }
+
+    /// [`Acks::expire`] in each book.
+    pub(super) fn expire(&mut self, now_ms: u64, effects: &mut Effects<C>) {
+        self.mapping.expire(now_ms, effects);
+        self.admin.expire(now_ms, effects);
+    }
+
+    /// The earliest ack deadline of either book.
+    pub(super) fn next_deadline_ms(&self) -> Option<u64> {
+        [
+            self.mapping.next_deadline_ms(),
+            self.admin.next_deadline_ms(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
+    /// [`Acks::stop`] in each book.
+    pub(super) fn stop(&mut self, effects: &mut Effects<C>) {
+        self.mapping.stop(effects);
+        self.admin.stop(effects);
     }
 }
 

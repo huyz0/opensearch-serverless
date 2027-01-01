@@ -377,7 +377,8 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
             | TaskKey::Reconfigure
             | TaskKey::NodeLeft
             | TaskKey::Reroute
-            | TaskKey::PutMapping => {}
+            | TaskKey::PutMapping
+            | TaskKey::Unbatched(_) => {}
         }
     }
 }
