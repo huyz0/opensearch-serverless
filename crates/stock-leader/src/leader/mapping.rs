@@ -178,7 +178,7 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
             return false;
         }
         // Every queued put-mapping task has a wait.
-        u64::try_from(self.acks.queued())
+        u64::try_from(self.acks.mapping.queued())
             .unwrap_or(u64::MAX)
             .saturating_add(1)
             > threshold
@@ -213,6 +213,7 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
         }
         let bytes = self
             .acks
+            .mapping
             .queued_bytes()
             .saturating_add(request.source.len());
         if bytes > MAX_QUEUED_SOURCE_BYTES {
@@ -228,14 +229,14 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
     /// when it has one.
     pub(super) fn mapping_answered(&mut self, ack: u64, result: Result<(), TaskFailure>) {
         match result {
-            Ok(()) => self.acks.succeeded(ack, &mut self.effects),
+            Ok(()) => self.acks.mapping.succeeded(ack, &mut self.effects),
             Err(failure) => {
                 let kept = self.mapping_failures.iter().position(|(id, _)| *id == ack);
                 let failure = match kept {
                     Some(at) => MappingFailure::Mapping(self.mapping_failures.swap_remove(at).1),
                     None => MappingFailure::Task(failure),
                 };
-                self.acks.fail(ack, failure, &mut self.effects);
+                self.acks.mapping.fail(ack, failure, &mut self.effects);
             }
         }
     }
@@ -259,7 +260,10 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
         };
         // A time-out with no ack timeout set is ZERO in the Java.
         let ack_timeout_ms = millis(request.timeout).unwrap_or(0);
-        let ack = self.acks.add(call, ack_timeout_ms, request.source.len());
+        let ack = self
+            .acks
+            .mapping
+            .add(call, ack_timeout_ms, request.source.len());
         let source = source_of(&index);
         let task = LeaderTask::PutMapping {
             ack,
@@ -282,7 +286,7 @@ impl<P: PersistedState, S: ElectionStrategy, C> Leader<P, S, C> {
             // ALLOC: one message for a refused task.
             let message = format!("the cluster-manager task queue refused the task: {refused}");
             let failure = MappingFailure::Task(TaskFailure::FailedToCommit(message));
-            self.acks.fail(ack, failure, &mut self.effects);
+            self.acks.mapping.fail(ack, failure, &mut self.effects);
         }
         self.drive(now_ms);
     }

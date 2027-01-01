@@ -1,6 +1,7 @@
 //! The leader's task executors: joins (`JoinTaskExecutor`), the
 //! reconfiguration task, node removal, the batched reroute and the
-//! shard-started and shard-failed tasks, and mapping updates.
+//! shard-started and shard-failed tasks, mapping updates and the
+//! metadata tasks.
 
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_manager::{CoordinationState, ElectionStrategy, PersistedState};
@@ -8,11 +9,11 @@ use oss_transport::node::DiscoveryNode;
 
 use super::mapping::{self, MappingOut};
 use super::routing::{self, Allocator, Reroutes};
-use super::shards;
 use super::{LeaderTask, TaskKey};
+use super::{admin, shards};
 use crate::joins::{JoinTask, execute_joins};
 use crate::reconfigure::improve_configuration;
-use crate::service::{BatchResult, NextState, TaskExecutors};
+use crate::service::{BatchResult, NextState, TaskExecutors, TaskFailure};
 use crate::tasks::Queued;
 
 /// The executors over the leader's coordination state.
@@ -27,6 +28,8 @@ pub(super) struct Executors<'a, P, S> {
     pub(super) post_join_reroute: bool,
     /// What a mapping batch left beside its outcomes.
     pub(super) mapping: MappingOut,
+    /// The ack id of the metadata task a batch ran.
+    pub(super) admin: Option<u64>,
 }
 
 impl<P: PersistedState, S: ElectionStrategy, C> TaskExecutors<TaskKey, LeaderTask<C>>
@@ -123,6 +126,16 @@ impl<P: PersistedState, S: ElectionStrategy, C> TaskExecutors<TaskKey, LeaderTas
                 tasks.len(),
                 &mut self.mapping,
             ),
+            TaskKey::Unbatched(_) => match tasks.first().map(|queued| &queued.task) {
+                Some(LeaderTask::Admin { ack, op }) => {
+                    self.admin = Some(*ack);
+                    admin::execute(state, op, self.allocator, self.now_ms)
+                }
+                _ => routing::failed(
+                    tasks.len(),
+                    &TaskFailure::Refused("an unbatched task is a metadata task".to_owned()),
+                ),
+            },
             TaskKey::ShardFailed => shards::fail_shards(
                 state,
                 tasks.iter().filter_map(|queued| match &queued.task {

@@ -61,6 +61,8 @@ const EVENT_TIMEOUT: i32 = 116;
 const INDEX_NOT_FOUND: i32 = 16;
 const NO_LONGER_PRIMARY: i32 = 142;
 const NODE_DECOMMISSIONED: i32 = 164;
+const CLUSTER_MANAGER_THROTTLING: i32 = 165;
+const SNAPSHOT_IN_PROGRESS: i32 = 151;
 /// `OpenSearchException` itself, for a name with no registry id here.
 const OPENSEARCH: i32 = 68;
 /// The stream's keys for `IllegalArgumentException` and `IllegalStateException`.
@@ -70,6 +72,19 @@ const ILLEGAL_STATE_KEY: i32 = 14;
 /// Whether `action` is a shard's started or failed report.
 pub(in super::super) fn is_shard_report(action: &str) -> bool {
     action == STARTED || action == FAILURE
+}
+
+/// The registry entry of a Java exception named by its simple class name.
+fn named(exception: &str) -> ExceptionKind {
+    match exception {
+        "IllegalArgumentException" => ExceptionKind::Jdk(ILLEGAL_ARGUMENT_KEY),
+        "IllegalStateException" => ExceptionKind::Jdk(ILLEGAL_STATE_KEY),
+        "IndexNotFoundException" => ExceptionKind::OpenSearch(INDEX_NOT_FOUND),
+        "NoLongerPrimaryShardException" => ExceptionKind::OpenSearch(NO_LONGER_PRIMARY),
+        "NodeDecommissionedException" => ExceptionKind::OpenSearch(NODE_DECOMMISSIONED),
+        "SnapshotInProgressException" => ExceptionKind::OpenSearch(SNAPSHOT_IN_PROGRESS),
+        _ => ExceptionKind::OpenSearch(OPENSEARCH),
+    }
 }
 
 /// A task's failure as the Java exception its sender reads, set on
@@ -92,17 +107,12 @@ pub(in super::super) fn exception_of(
             format!("failed to process cluster event within {timeout_ms}ms"),
         ),
         TaskFailure::Refused(message) => (ExceptionKind::Jdk(ILLEGAL_STATE_KEY), message),
-        TaskFailure::Exception { exception, message } => {
-            let kind = match exception {
-                "IllegalArgumentException" => ExceptionKind::Jdk(ILLEGAL_ARGUMENT_KEY),
-                "IllegalStateException" => ExceptionKind::Jdk(ILLEGAL_STATE_KEY),
-                "IndexNotFoundException" => ExceptionKind::OpenSearch(INDEX_NOT_FOUND),
-                "NoLongerPrimaryShardException" => ExceptionKind::OpenSearch(NO_LONGER_PRIMARY),
-                "NodeDecommissionedException" => ExceptionKind::OpenSearch(NODE_DECOMMISSIONED),
-                _ => ExceptionKind::OpenSearch(OPENSEARCH),
-            };
-            (kind, message)
-        }
+        TaskFailure::Throttled(message) => (
+            ExceptionKind::OpenSearch(CLUSTER_MANAGER_THROTTLING),
+            message,
+        ),
+        TaskFailure::Metadata(failure) => (named(failure.kind.java_class()), failure.message),
+        TaskFailure::Exception { exception, message } => (named(exception), message),
     };
     // Only Java's `NoLongerPrimaryShardException` is set on its shard.
     let shard = shard
@@ -224,6 +234,19 @@ mod tests {
                 ExceptionKind::OpenSearch(116),
             ),
             (TaskFailure::Refused("r".into()), ExceptionKind::Jdk(14)),
+            (
+                TaskFailure::Throttled("t".into()),
+                ExceptionKind::OpenSearch(165),
+            ),
+            (
+                TaskFailure::Metadata(Box::new(oss_stock_metadata::Failure {
+                    kind: oss_stock_metadata::Kind::IndexNotFound,
+                    message: "no such index [a]".into(),
+                    index: None,
+                    cause: None,
+                })),
+                ExceptionKind::OpenSearch(16),
+            ),
         ];
         for (failure, kind) in cases {
             let e = exception_of(failure, None);
@@ -237,6 +260,10 @@ mod tests {
             (
                 "NoLongerPrimaryShardException",
                 ExceptionKind::OpenSearch(142),
+            ),
+            (
+                "SnapshotInProgressException",
+                ExceptionKind::OpenSearch(151),
             ),
             (
                 "NodeDecommissionedException",

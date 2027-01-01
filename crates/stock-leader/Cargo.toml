@@ -13,6 +13,7 @@ oss-stock-cluster-state = { workspace = true }
 oss-stock-coordination = { workspace = true }
 oss-stock-manager = { workspace = true }
 oss-stock-mapping = { workspace = true }
+oss-stock-metadata = { workspace = true }
 oss-stock-wire = { workspace = true }
 oss-transport = { workspace = true }
 
