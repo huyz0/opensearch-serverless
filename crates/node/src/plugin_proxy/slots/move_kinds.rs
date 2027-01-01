@@ -77,7 +77,7 @@ pub(super) fn kinds(
 ) -> Result<Vec<Kind>, String> {
     // ALLOC: READERS buffers of RECORD_BYTES, reserved by the page; each
     // read takes one and gives it back.
-    let buffers: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
+    let buffers: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::with_capacity(READERS));
     let read = oss_meta::fan_out(READERS, names, |name| {
         let taken = buffers
             .lock()
@@ -145,7 +145,9 @@ fn kind_of(
             Target::Index(_) => alias.is_some(),
             // An alias naming the index, or adding it.
             Target::Alias(record) => alias.is_none() && record.protects_hint(name),
-            Target::Absent => false,
+            // A stream's backing index that is gone: the carry refuses it
+            // (AC-43), so the listing does too.
+            Target::Absent => alias == Some(true),
         };
         if reaches {
             outside.push(other);
@@ -251,7 +253,7 @@ mod tests {
             .create_alias(&creating, 1, &mut buf)
             .expect("alias");
         // A stream, and an alias naming a deleted index outside the span.
-        let mut stream = AliasRecord::new("in-logs", &["in-a", "out-b"]);
+        let mut stream = AliasRecord::new("in-logs", &["in-a", "out-gone", "out-b"]);
         stream.data_stream = true;
         descriptors
             .create_alias(&stream, 1, &mut buf)
@@ -285,11 +287,19 @@ mod tests {
                 Kind::Index(vec!["out-adding".to_owned()]),
                 Kind::Alias(out_b()),
                 Kind::Gone,
-                Kind::Stream(out_b()),
+                Kind::Stream(vec!["out-gone".to_owned(), "out-b".to_owned()]),
                 Kind::Alias(Vec::new()),
             ]
         );
         assert!(kinds(&descriptors, &[], &inside).expect("none").is_empty());
+        // Past the reads, the next name outside is shown unconfirmed.
+        let mut hinted = IndexRecord::new("in-many", "u", 1);
+        hinted.aliased_by = (0..20).map(|n| Cow::Owned(format!("out-{n:02}"))).collect();
+        descriptors.create(&hinted, 1, &mut buf).expect("created");
+        assert_eq!(
+            kinds(&descriptors, &["in-many"], &inside).expect("read"),
+            vec![Kind::Index(vec![format!("out-{CONFIRMS:02}{UNCONFIRMED}")])]
+        );
     }
 
     #[test]
