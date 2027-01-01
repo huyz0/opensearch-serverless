@@ -67,12 +67,14 @@ that cluster retired its copies.
 
 Calls answering 409 or 503, and calls that reach no node, are asked again
 every 2 s for up to `--wait-seconds`; a 429 (a node's budget) is asked
-again after a wait doubling from 0.2 s to 30 s, in the same deadline; any
-other refusal ends the run. The calls of one step that each name one
+again after a wait doubling from 0.2 s to 30 s (jittered), in the same
+deadline, unless it says no retry can admit it (`durability`
+`PERMANENT`); any other refusal ends the run. The calls of one step that each name one
 index or alias (reading its kind, the span check, follow, sync wait,
 seal, land) run on `--workers` threads at once (4; 1 runs them in
-turn), one worker a name; the first refusal ends the step once the
-calls already asked have answered.
+turn), one worker a name; at the first refusal, or an interrupt, calls
+not started are dropped and those waiting to ask again stop at once,
+while a call in flight ends with its answer.
 
 `--abort` calls the move off from wherever it stands, before the flip: a
 frozen span is thawed first (so no flip can follow), then each copy the
@@ -98,7 +100,9 @@ import base64
 import concurrent.futures
 import http.client
 import json
+import random
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -175,6 +179,13 @@ class Cluster:
         return held, millis / 1000
 
 
+def permanent(answer):
+    """Whether a refusal says no retry can admit it: a request larger than
+    a breaker's whole limit."""
+    error = (answer or {}).get("error") if isinstance(answer, dict) else None
+    return isinstance(error, dict) and error.get("durability") == "PERMANENT"
+
+
 class Lost(Exception):
     """Another run's map stands where this run's write was refused."""
 
@@ -184,6 +195,9 @@ class Move:
                  workers=WORKERS):
         self.clusters = clusters
         self.workers = max(1, workers)
+        # Set when a step's worker is refused or the run is interrupted:
+        # every worker still waiting to ask again stops.
+        self.stopping = threading.Event()
         self.stop_before_flip = stop_before_flip
         self.lo, self.hi, self.to, self.remote, self.wait = lo, hi, to, remote, wait
         # Given, or the longest settings poll of any cluster and a margin.
@@ -291,22 +305,27 @@ class Move:
             if why is None:
                 return done
             status, answer = why
-            if status not in RETRIED:
+            if status not in RETRIED or permanent(answer):
                 raise plan.Refused(f"{what}: {status} {answer}")
-            if time.monotonic() > deadline:
+            left = deadline - time.monotonic()
+            if left <= 0:
                 raise plan.Refused(f"{what}: gave up after {self.wait} s: {status} {answer}")
             if status == 429:
-                # A node's budget is spent: back off, doubling.
-                time.sleep(busy)
+                # A node's budget is spent: back off, doubling, with jitter
+                # so workers refused together do not ask again together.
+                wait = busy * random.uniform(0.5, 1.0)
                 busy = min(busy * 2, BUSY_MAX_WAIT)
             else:
-                time.sleep(POLL)
+                wait = POLL
+            if self.stopping.wait(min(wait, left)):
+                raise plan.Refused(f"{what}: stopped, another call of the step was refused")
 
     def each(self, items, work):
         """[work(item)] for each item, in order, on up to --workers threads;
         the first exception is raised once the calls already asked ended,
         and no item after it is started."""
         items = list(items)
+        self.stopping.clear()
         if self.workers == 1 or len(items) < 2:
             return [work(item) for item in items]
         done = [None] * len(items)
@@ -316,6 +335,9 @@ class Move:
                 for f in concurrent.futures.as_completed(futures):
                     done[futures[f]] = f.result()
             except BaseException:
+                # Calls not started are dropped, and those waiting to ask
+                # again stop at once; a call in flight ends with its answer.
+                self.stopping.set()
                 for f in futures:
                     f.cancel()
                 raise

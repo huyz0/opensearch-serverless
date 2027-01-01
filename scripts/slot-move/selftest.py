@@ -119,14 +119,24 @@ def workers_keep_order_and_stop_at_a_refusal():
 def a_busy_node_is_asked_again_after_a_growing_wait():
     run = move.Move({}, 0, 99, "b", "r", 10, settle=0)
     waits, answers = [], [(None, (429, "busy"))] * 3 + [("ok", None)]
-    real = move.time.sleep
-    move.time.sleep = waits.append
+    run.stopping.wait = lambda seconds: waits.append(seconds) or False
+    real = move.random.uniform
+    move.random.uniform = lambda lo, hi: hi
     try:
         assert run.retry("x", lambda: answers.pop(0)) == "ok"
     finally:
-        move.time.sleep = real
+        move.random.uniform = real
     first = move.BUSY_FIRST_WAIT
     assert waits == [first, first * 2, first * 4], waits
+    # A refusal no retry can admit ends the call at once.
+    whole = (None, (429, {"error": {"durability": "PERMANENT"}}))
+    assert refused(run.retry, "x", lambda: whole)
+    # A worker refused stops the others waiting to ask again.
+    stopped = move.Move({}, 0, 99, "b", "r", 10, settle=0)
+    stopped.stopping.set()
+    began = time.monotonic()
+    assert refused(stopped.retry, "x", lambda: (None, (503, "later")))
+    assert time.monotonic() - began < 1
 
 
 def refused(fn, *args):
