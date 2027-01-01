@@ -41,11 +41,11 @@ Steps, each printed as it ends:
 
 1. start: the span moves to the target (`owner>target`); no cluster
    creates a name in it, and the source deletes none, from then on;
-2. follow: pages through the names the source holds in the span; each must
-   be an index (`GET <name>/_settings` answers it), not an alias
-   (`GET _alias/<name>`) or a data stream (`GET _data_stream/<name>`),
-   which are refused: call the move off;
-   the target follows each and the move waits until every follow syncs;
+2. follow: pages through the names the source holds in the span, reads
+   each one's kind (`GET <name>/_settings`, `GET _data_stream/<name>`),
+   refuses aliases reaching outside the span and data streams the target
+   has no template for (AC-43); the target follows each index and the move
+   waits until every follow syncs;
 3. freeze (`owner>target!`): writes in the span are answered 503 retry;
    the names are listed again, each index sealed on the source, then
    landed on the target (a land asked again checks it, so a land whose
@@ -66,7 +66,15 @@ holds an open record of a slot of the span past its flip is refused until
 that cluster retired its copies.
 
 Calls answering 409 or 503, and calls that reach no node, are asked again
-every 2 s for up to `--wait-seconds`; any other refusal ends the run.
+every 2 s for up to `--wait-seconds`; a 429 (a node's budget) is asked
+again after a wait doubling from 0.2 s to 30 s (jittered), in the same
+deadline, unless it says no retry can admit it (`durability`
+`PERMANENT`); any other refusal ends the run. The calls of one step that each name one
+index or alias (reading its kind, the span check, follow, sync wait,
+seal, land) run on `--workers` threads at once (4; 1 runs them in
+turn), one worker a name; at the first refusal, or an interrupt, calls
+not started are dropped and those waiting to ask again stop at once,
+while a call in flight ends with its answer.
 
 `--abort` calls the move off from wherever it stands, before the flip: a
 frozen span is thawed first (so no flip can follow), then each copy the
@@ -89,9 +97,12 @@ what it left; `--take-from-job` takes the move from the job instead.
 
 import argparse
 import base64
+import concurrent.futures
 import http.client
 import json
+import random
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -109,7 +120,12 @@ ORIGINS_KEY = "serverless.clusters.origins"
 POLL_KEY = "serverless.cluster.settings_poll_millis"
 POLL_DEFAULT_MILLIS = 10_000
 SETTLE_MARGIN = 5.0
-RETRIED = (0, 409, 503)
+RETRIED = (0, 409, 429, 503)
+# The first and the longest wait before a call refused 429 is asked again.
+BUSY_FIRST_WAIT = 0.2
+BUSY_MAX_WAIT = 30.0
+# Calls of one step asked at once, by default.
+WORKERS = 4
 # The most names one post holds: the server's part size.
 NAMES_PART = 1000
 # How often a post no node answered, or answered 503, is asked again.
@@ -163,13 +179,25 @@ class Cluster:
         return held, millis / 1000
 
 
+def permanent(answer):
+    """Whether a refusal says no retry can admit it: a request larger than
+    a breaker's whole limit."""
+    error = (answer or {}).get("error") if isinstance(answer, dict) else None
+    return isinstance(error, dict) and error.get("durability") == "PERMANENT"
+
+
 class Lost(Exception):
     """Another run's map stands where this run's write was refused."""
 
 
 class Move:
-    def __init__(self, clusters, lo, hi, to, remote, wait, stop_before_flip=False, settle=None):
+    def __init__(self, clusters, lo, hi, to, remote, wait, stop_before_flip=False, settle=None,
+                 workers=WORKERS):
         self.clusters = clusters
+        self.workers = max(1, workers)
+        # Set when a step's worker is refused or the run is interrupted:
+        # every worker still waiting to ask again stops.
+        self.stopping = threading.Event()
         self.stop_before_flip = stop_before_flip
         self.lo, self.hi, self.to, self.remote, self.wait = lo, hi, to, remote, wait
         # Given, or the longest settings poll of any cluster and a margin.
@@ -271,16 +299,49 @@ class Move:
         (None, (status, why)) is asked again for a status in RETRIED, for
         --wait-seconds, and ends the run for any other."""
         deadline = time.monotonic() + self.wait
+        busy = BUSY_FIRST_WAIT
         while True:
             done, why = attempt()
             if why is None:
                 return done
             status, answer = why
-            if status not in RETRIED:
+            if status not in RETRIED or permanent(answer):
                 raise plan.Refused(f"{what}: {status} {answer}")
-            if time.monotonic() > deadline:
+            left = deadline - time.monotonic()
+            if left <= 0:
                 raise plan.Refused(f"{what}: gave up after {self.wait} s: {status} {answer}")
-            time.sleep(POLL)
+            if status == 429:
+                # A node's budget is spent: back off, doubling, with jitter
+                # so workers refused together do not ask again together.
+                wait = busy * random.uniform(0.5, 1.0)
+                busy = min(busy * 2, BUSY_MAX_WAIT)
+            else:
+                wait = POLL
+            if self.stopping.wait(min(wait, left)):
+                raise plan.Refused(f"{what}: stopped, another call of the step was refused")
+
+    def each(self, items, work):
+        """[work(item)] for each item, in order, on up to --workers threads;
+        the first exception is raised once the calls already asked ended,
+        and no item after it is started."""
+        items = list(items)
+        self.stopping.clear()
+        if self.workers == 1 or len(items) < 2:
+            return [work(item) for item in items]
+        done = [None] * len(items)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=self.workers) as pool:
+            futures = {pool.submit(work, item): at for at, item in enumerate(items)}
+            try:
+                for f in concurrent.futures.as_completed(futures):
+                    done[futures[f]] = f.result()
+            except BaseException:
+                # Calls not started are dropped, and those waiting to ask
+                # again stop at once; a call in flight ends with its answer.
+                self.stopping.set()
+                for f in futures:
+                    f.cancel()
+                raise
+        return done
 
     def ask(self, cluster, method, path, ok=(200,), timeout=120):
         """`retry` over one call: its answer once its status is in `ok`."""
@@ -317,26 +378,32 @@ class Move:
             after = page["next"]
             if after is None:
                 break
-        out = []
-        for name in found:
-            def found_at(path):
-                def read():
-                    status, answer = src.call("GET", path)
-                    if status == 200:
-                        return answer, None
-                    return (None, None) if status == 404 else (None, (status, answer))
-                return self.retry(f"[{source}] GET {path}", read)
+        def found_at(path):
+            def read():
+                status, answer = src.call("GET", path)
+                if status == 200:
+                    return answer, None
+                return (None, None) if status == 404 else (None, (status, answer))
+            return self.retry(f"[{source}] GET {path}", read)
+
+        def classify(name):
             settings = found_at(f"/{q(name)}/_settings?flat_settings=true")
-            kind = plan.kind_of(name, settings)
+            kind, members = plan.kind_of(name, settings), None
             if kind == "other":
                 # An alias or data stream: its members are what it resolves to.
-                self.members[name] = sorted(settings)
+                members = sorted(settings)
                 stream = found_at(f"/_data_stream/{q(name)}") is not None
                 kind = "stream" if stream else "alias"
             elif kind == "gone" and (found_at(f"/_alias/{q(name)}") is not None
                                      or found_at(f"/_data_stream/{q(name)}") is not None):
                 # One naming only deleted indices.
                 kind = "other"
+            return name, kind, members
+
+        out = []
+        for name, kind, members in self.each(found, classify):
+            if members is not None:
+                self.members[name] = members
             out.append((name, kind))
         return out
 
@@ -406,15 +473,18 @@ class Move:
         carry.check_span(self, source, names)
         carry.check_templates(self, names)
         indices = [name for name, kind in names if kind == "index"]
-        for name in indices:
+
+        def start(name):
             status = self.ask(tgt, "GET", f"/_serverless/slot_moves/_follow?index={q(name)}")
             if status.get("status") == "REPLICATION NOT IN PROGRESS":
                 self.ask(tgt, "POST", f"/_serverless/slot_moves/_follow?index={q(name)}"
                                       f"&remote={q(self.remote)}", timeout=LONG)
             elif (status.get("leader_alias"), status.get("leader_index")) != (self.remote, name):
                 raise plan.Refused(f"[{self.to}] follows {status} into [{name}], not this move's")
-        for name in indices:
-            def synced(name=name):
+        self.each(indices, start)
+
+        def wait_synced(name):
+            def synced():
                 status, answer = tgt.call(
                     "GET", f"/_serverless/slot_moves/_follow?index={q(name)}")
                 state = (answer or {}).get("status")
@@ -426,6 +496,7 @@ class Move:
                 # Still bootstrapping: asked again.
                 return None, (409 if status == 200 else status, answer)
             self.retry(f"sync [{name}]", synced)
+        self.each(indices, wait_synced)
         self.followed = set(indices)
         say(f"followed {len(indices)} indices")
 
@@ -444,15 +515,14 @@ class Move:
         # A seal names the move's record, so the source's automatic retire
         # deletes only the copies this move sealed (AC-40).
         named = f"&move={q(self.record[1])}" if self.record else ""
-        for name in indices:
-            self.ask(src, "POST", f"/_serverless/slot_moves/_seal?index={q(name)}{named}",
-                     timeout=LONG)
+        self.each(indices, lambda name: self.ask(
+            src, "POST", f"/_serverless/slot_moves/_seal?index={q(name)}{named}", timeout=LONG))
         if self.record:
             # Its aliases and data streams first: the retire deletes each
             # before its members (AC-44).
             self.post_names(src, carry.carried(names) + indices)
-        for name in indices:
-            self.ask(tgt, "POST", f"/_serverless/slot_moves/_land?index={q(name)}", timeout=LONG)
+        self.each(indices, lambda name: self.ask(
+            tgt, "POST", f"/_serverless/slot_moves/_land?index={q(name)}", timeout=LONG))
         say(f"sealed and landed {len(indices)} indices")
         carry.carry(self, names)
 
@@ -508,6 +578,8 @@ def main(argv=None):
     p.add_argument("--retire", action="store_true")
     p.add_argument("--from", dest="source")
     p.add_argument("--take-from-job", action="store_true")
+    p.add_argument("--workers", type=int, default=WORKERS,
+                   help="calls of one step asked at once (1 asks them in turn)")
     args = p.parse_args(argv)
     clusters = {}
     for spec in args.cluster:
@@ -524,7 +596,7 @@ def main(argv=None):
     try:
         lo, hi = plan.span(args.slots)
         move = Move(clusters, lo, hi, args.to, args.remote, args.wait_seconds,
-                    args.stop_before_flip, args.settle_seconds)
+                    args.stop_before_flip, args.settle_seconds, args.workers)
         if args.retire:
             move.take_from_job = args.take_from_job
             move.retire(args.source)

@@ -179,7 +179,20 @@ impl ReplicationService {
                 continue;
             }
             drop(inner);
-            if self.first_copies_running() >= tuning.copies {
+            // The copy's memory before its record is read: without it the
+            // follow waits, costing no request.
+            let reserved = match super::super::bootstrap::reserve_copy(&self.budget) {
+                Ok(reserved) => Some(reserved),
+                Err(_) if self.first_copies_running() < tuning.copies => {
+                    oss_obs::warn!(
+                        "replication first copy waits for memory",
+                        index = follower.as_str()
+                    );
+                    None
+                }
+                Err(_) => None,
+            };
+            if self.first_copies_running() >= tuning.copies || reserved.is_none() {
                 let at = now.saturating_add(BUCKET_RETRY_MILLIS);
                 note(
                     &mut self.stream.lock(),
@@ -207,8 +220,8 @@ impl ReplicationService {
                             None => true,
                         }
                     };
-                    if take {
-                        self.take_first_copy(record, generation, b);
+                    if let (true, Some(reserved)) = (take, reserved) {
+                        self.take_first_copy(record, generation, b, reserved);
                     }
                 }
                 // Moved on, ended or gone: a bucket read deals with it.
@@ -232,7 +245,13 @@ impl ReplicationService {
 
     /// Claims `record`'s first copy, read at `generation` in bucket `b`,
     /// for this process, and runs it again here.
-    fn take_first_copy(self: &Arc<Self>, record: Follow, generation: u64, b: u32) {
+    fn take_first_copy(
+        self: &Arc<Self>,
+        record: Follow,
+        generation: u64,
+        b: u32,
+        reserved: oss_mem::Reservation,
+    ) {
         let mut claimed = record;
         claimed.node = Some(self.node.clone());
         claimed.ephemeral = Some(self.ephemeral.clone());
@@ -279,6 +298,7 @@ impl ReplicationService {
             generation,
             leader,
             leader_base,
+            reserved: std::sync::Mutex::new(Some(reserved)),
         };
         // A thread that cannot start moves the record to `failed`.
         let _ = self.spawn_bootstrap(job);

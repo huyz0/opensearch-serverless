@@ -6,15 +6,15 @@
 //! lands after a `_stop` (see `oss_meta::FollowCopy::follow_shard`).
 
 use std::cell::Cell;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use oss_blob::BlobStore;
+use oss_mem::{MemoryBudget, Pool, Reservation};
 use oss_meta::{CopyBuffers, FollowCopy, Followed, RestoreError};
 use oss_rest::RestError;
 
 use super::{ReplicationService, refuse};
-use crate::doc_route::scratch::{Detached, Scratch};
 use crate::writer::migrate::follow::{self, Follow, Reason, State, Why};
 
 /// The bytes of each copy buffer.
@@ -40,6 +40,25 @@ pub(super) struct Job {
     pub(super) generation: u64,
     pub(super) leader: Arc<dyn BlobStore>,
     pub(super) leader_base: String,
+    /// The copy's buffers, reserved by the start (or the takeover) before
+    /// it wrote anything, and given back once the copies end, before the
+    /// record's last move.
+    pub(super) reserved: Mutex<Option<Reservation>>,
+}
+
+/// Reserves a first copy's buffers, two copy buffers and one register
+/// buffer, from `budget`'s request-body pool.
+///
+/// # Errors
+///
+/// 429 without the memory: permanent when the pool is smaller than the
+/// copy, so no retry can admit it.
+pub(super) fn reserve_copy(budget: &MemoryBudget) -> Result<Reservation, RestError> {
+    let bytes = COPY_BYTES.saturating_mul(2).saturating_add(MANIFEST_BYTES);
+    budget.try_reserve(Pool::RequestBodies, bytes).map_err(|e| {
+        let permanent = e.requested > e.limit;
+        RestError::breaker(&e, "in_flight_requests", "<replication_copy>", permanent)
+    })
 }
 
 impl ReplicationService {
@@ -143,6 +162,14 @@ impl ReplicationService {
             }
             outcome = self.copy_all(job);
         }
+        // The buffers are freed: their memory goes back before the
+        // record's move, which may wait out the store.
+        drop(
+            job.reserved
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take(),
+        );
         let (state, reason) = match outcome {
             Ok(()) => (State::Syncing, None),
             // Stopped, or another follow replaced this one: nothing to write.
@@ -173,13 +200,8 @@ impl ReplicationService {
     /// meanwhile, `Err(Some(why))` for one that failed.
     fn copy_all(&self, job: &Job) -> Result<(), Option<String>> {
         let record = &job.record;
-        let mut scratch = Detached::new(self.budget.clone());
-        let held = COPY_BYTES.saturating_mul(2).saturating_add(MANIFEST_BYTES);
-        scratch
-            .reserve(held)
-            // ALLOC: error path; one message.
-            .map_err(|_| Some("no memory for the copy's buffers".to_owned()))?;
-        // ALLOC: two copy buffers and one register buffer a follow, reserved above.
+        // ALLOC: two copy buffers and one register buffer a follow, held in
+        // `job.reserved` since the start or the takeover.
         let (mut read, mut write) = (vec![0u8; COPY_BYTES], vec![0u8; COPY_BYTES]);
         let mut manifest = vec![0u8; MANIFEST_BYTES];
         let copy = FollowCopy::new(
