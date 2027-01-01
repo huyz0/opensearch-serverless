@@ -405,3 +405,49 @@ fn the_aggregations_that_read_a_normalised_keyword_name_their_read() {
     );
     assert_eq!(served_read(Metric::Sum), None);
 }
+
+#[test]
+fn a_bucket_aggregation_over_no_value_writes_under_its_java_type() {
+    use crate::aggs::metric::typed::{scoped, write_key};
+    use lucene_aggs::metric_aggs::MetricState;
+    for (agg, typed) in [
+        (
+            r#"{"auto_date_histogram":{"field":"f","buckets":3}}"#,
+            r#""auto_date_histogram#a":{"buckets":[],"interval":"1s"}"#,
+        ),
+        (
+            r#"{"rare_terms":{"field":"f"}}"#,
+            r#""srareterms#a":{"buckets":[]}"#,
+        ),
+        (
+            r#"{"significant_terms":{"field":"f"}}"#,
+            r#""sigsterms#a":{"doc_count":0,"bg_count":0,"buckets":[]}"#,
+        ),
+        (
+            r#"{"multi_terms":{"terms":[{"field":"f"},{"field":"g"}]}}"#,
+            r#""multi_terms#a":{"doc_count_error_upper_bound":0,"sum_other_doc_count":0,"buckets":[]}"#,
+        ),
+        (
+            r#"{"geohash_grid":{"field":"f"}}"#,
+            r#""geohash_grid#a":{"buckets":[]}"#,
+        ),
+        (
+            r#"{"geotile_grid":{"field":"f"}}"#,
+            r#""geotile_grid#a":{"buckets":[]}"#,
+        ),
+        (
+            r#"{"geohex_grid":{"field":"f"}}"#,
+            r#""geohex_grid#a":{"buckets":[]}"#,
+        ),
+    ] {
+        let parsed = source(&format!(r#"{{"aggs":{{"a":{agg}}}}}"#)).expect("parses");
+        let value = collect::value_of(&parsed.aggs[0], &MetricState::default());
+        let mut out = Vec::new();
+        scoped(true, || write_key(&mut out, "a", &value, Format::Raw)).expect("writes");
+        out.extend_from_slice(b":{");
+        crate::aggs::metric::render::write_body(&mut out, Format::Raw, &value).expect("writes");
+        out.push(b'}');
+        let written = String::from_utf8(out).expect("utf-8");
+        assert!(written.starts_with(typed), "{agg}: {written}");
+    }
+}
