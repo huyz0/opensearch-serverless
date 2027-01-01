@@ -7,6 +7,7 @@
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use oss_blob::{BlobStore, FsStore};
 use oss_testkit::TempDir;
 
 use crate::serverless_clusters_forward::map;
@@ -85,4 +86,27 @@ fn the_retire_deletes_the_aliases_and_streams_a_move_took() {
     let names = ended["retire"]["left_names"].to_string();
     assert!(names.contains("tenant-42_mixed"), "{ended}");
     assert!(names.contains("tenant-42_y"), "{ended}");
+    // Read from the store: the carried records are gone, the other stands.
+    assert_eq!(kind(dir.path(), "tenant-42_all"), "gone");
+    assert_eq!(kind(dir.path(), "tenant-42_logs"), "gone");
+    assert_eq!(kind(dir.path(), &backing), "gone");
+    assert_eq!(kind(dir.path(), "tenant-42_mixed"), "alias");
+    assert_eq!(kind(dir.path(), "tenant-42_y"), "index");
+}
+
+/// What `name`'s catalog register holds: "index", "alias" or "gone".
+fn kind(root: &std::path::Path, name: &str) -> &'static str {
+    let store = FsStore::new(root).expect("store");
+    let mut buf = vec![0u8; 64 << 10];
+    let Some(read) = store
+        .read_register(&format!("indices/{name}"), &mut buf)
+        .expect("reads")
+    else {
+        return "gone";
+    };
+    match oss_format::NameRecord::parse(&buf[..read.len]).expect("a record") {
+        oss_format::NameRecord::Index(_) => "index",
+        oss_format::NameRecord::Alias(_) => "alias",
+        oss_format::NameRecord::Tombstone(_) => "gone",
+    }
 }

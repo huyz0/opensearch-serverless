@@ -5,15 +5,19 @@
 //!
 //! The record is deleted, conditional on the generation read, only when
 //! every member (and every member a pending change adds) is an index sealed
-//! by this move, a tombstone or absent; a reservation never published is
-//! deleted once its deadline passed. Anything else is counted left. No
-//! change check is asked: the slot is another cluster's now, and the check
-//! refuses every change in it.
+//! by this move, a tombstone or absent; a record whose members are all gone
+//! is deleted too, though no move carried it. A reservation never
+//! published is deleted once its deadline passed, without undoing the
+//! hints it wrote (readers confirm a hint, so one left costs a GET at its
+//! index's next detach). Anything else is counted left. The delete asks the
+//! change check as any delete does: after the flip it refuses nothing in
+//! the span, and a refusal leaves the record for the next visit.
 //!
-//! Cost: one GET of the record, one GET a member, and the conditional
-//! delete; a record left costs its reads only.
+//! Cost: one GET of the record, one GET a member, and the delete (the
+//! conditional delete; in tombstone mode a marker PUT and the swap); a
+//! record left costs its reads only.
 
-use oss_meta::Target;
+use oss_meta::{HeldAt, MetaError, Target};
 
 use super::ReplicationService;
 use super::retire_pass::Fate;
@@ -24,9 +28,12 @@ const RECORD_BYTES: usize = 64 << 10;
 impl ReplicationService {
     /// Retires the alias or data stream `name` if move `id` took all of it.
     pub(super) fn retire_carried(&self, name: &str, id: &str) -> Result<Fate, String> {
-        // ALLOC: one record buffer, within the reservation sized for the
-        // retire's buffers, which are given back by now.
-        let mut buf = vec![0u8; RECORD_BYTES];
+        // Two buffers, the record's and one reused for each member, each
+        // half of the retire's delete reservation, held through the pass and
+        // unused by any delete meanwhile.
+        let bytes = (self.deletes.remove_bytes() / 2).min(RECORD_BYTES);
+        // ALLOC: one record buffer, within the pass's reservation.
+        let mut buf = vec![0u8; bytes];
         let read = match self.descriptors.resolve_raw(name, &mut buf) {
             Ok(read) => read,
             // A record past the buffer is there: left.
@@ -45,9 +52,11 @@ impl ReplicationService {
             record.mutation_until() < now
         } else {
             let members = record.indices.iter().chain(record.pending_additions());
+            // ALLOC: one member buffer, within the pass's reservation.
+            let mut member_buf = vec![0u8; bytes];
             let mut moved = true;
             for member in members {
-                if !self.moved_by(member.as_ref(), id)? {
+                if !self.moved_by(member.as_ref(), id, &mut member_buf)? {
                     moved = false;
                     break;
                 }
@@ -57,23 +66,20 @@ impl ReplicationService {
         if !due {
             return Ok(Fate::Left);
         }
-        match self
-            .descriptors
-            .delete_moved_alias(name, read.generation, now)
-        {
+        let held = HeldAt::unsealed(read.generation);
+        match self.descriptors.delete_if_unchanged(name, held, now) {
             Ok(true) => Ok(Fate::Retired),
-            // Changed since read: judged again at the next visit.
-            Ok(false) => Ok(Fate::Left),
+            // Changed since read, or refused: judged again at the next
+            // visit.
+            Ok(false) | Err(MetaError::Refused { .. }) => Ok(Fate::Left),
             Err(e) => Err(e.to_string()),
         }
     }
 
     /// Whether `member` is an index sealed by move `id`, a tombstone or
     /// absent.
-    fn moved_by(&self, member: &str, id: &str) -> Result<bool, String> {
-        // ALLOC: one record buffer, given back before the next member.
-        let mut buf = vec![0u8; RECORD_BYTES];
-        match self.descriptors.resolve_raw(member, &mut buf) {
+    fn moved_by(&self, member: &str, id: &str, buf: &mut [u8]) -> Result<bool, String> {
+        match self.descriptors.resolve_raw(member, buf) {
             Ok(read) => Ok(match read.target {
                 Target::Absent => true,
                 Target::Index(record) => record.sealed_by_move().as_deref() == Some(id),

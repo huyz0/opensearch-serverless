@@ -134,28 +134,6 @@ impl DescriptorStore {
         self.delete_held(name, held, now_millis)
     }
 
-    /// Deletes `name`'s alias or data stream register if it still stands
-    /// at `generation`, asking no change check: the source's retire of a
-    /// record a slot move carried to another cluster, whose slot the check
-    /// refuses every change in. The caller decides the move ended and the
-    /// record's members went with it.
-    ///
-    /// # Errors
-    ///
-    /// As for [`Self::delete_if_unchanged`] past its checks.
-    pub fn delete_moved_alias(
-        &self,
-        name: &str,
-        generation: u64,
-        now_millis: i64,
-    ) -> Result<bool, MetaError> {
-        let held = HeldAt {
-            generation,
-            sealed: false,
-        };
-        self.delete_held(name, held, now_millis)
-    }
-
     /// Whether a change may meet a sealed record: the change check says
     /// slots can move.
     #[must_use]
