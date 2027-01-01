@@ -363,9 +363,7 @@ impl WriterRole {
         name: &str,
         uuid: &str,
     ) -> Option<(MergeSource, Arc<dyn MergeGate>)> {
-        let (settings, gate) = self.merging.get()?;
-        let gate: Arc<dyn MergeGate> = Arc::clone(gate) as Arc<dyn MergeGate>;
-        let node = settings.clone();
+        let (node, gate) = self.merging_shared()?;
         let routes = Arc::clone(&self.routes);
         // ALLOC: the index's name and uuid, once a shard opened.
         let (name, uuid) = (name.to_owned(), uuid.to_owned());
@@ -381,8 +379,8 @@ impl WriterRole {
         Some((source, gate))
     }
 
-    /// The node's merge settings and gate, when merging is on: what a stock
-    /// copy on this node merges through too.
+    /// The node's merge settings and gate, when merging is on: what each
+    /// shard's merges and a stock copy's on this node go through.
     pub(crate) fn merging_shared(&self) -> Option<(MergeSettings, Arc<dyn MergeGate>)> {
         let (settings, gate) = self.merging.get()?;
         Some((settings.clone(), Arc::clone(gate) as Arc<dyn MergeGate>))

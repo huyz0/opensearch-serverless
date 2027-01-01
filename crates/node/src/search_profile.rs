@@ -80,7 +80,7 @@ pub(crate) fn member() -> String {
     )
 }
 
-#[cfg(any(feature = "coordinator", test))]
+#[cfg(feature = "coordinator")]
 /// [`splice`] when `profile` was asked for, else `body` as it is.
 pub(crate) fn splice_if(profile: bool, body: Vec<u8>) -> Vec<u8> {
     if profile { splice(body) } else { body }
