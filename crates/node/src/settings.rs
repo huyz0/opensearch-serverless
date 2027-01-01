@@ -6,6 +6,8 @@ use oss_types::settings::{Registry, RegistryError, Setting};
 #[cfg(feature = "writer")]
 pub(crate) mod clusters;
 #[cfg(feature = "writer")]
+pub(crate) mod clusters_fence;
+#[cfg(feature = "writer")]
 pub(crate) mod clusters_live;
 #[cfg(feature = "writer")]
 pub(crate) mod formed;

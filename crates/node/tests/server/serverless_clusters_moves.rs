@@ -121,6 +121,35 @@ fn a_source_lists_the_names_its_moving_slots_hold() {
         ])
     );
     assert_eq!(page["next"], serde_json::Value::Null);
+    // AC-48: the names a move knows are read again without a LIST.
+    let kinds = "/_serverless/slot_moves/_names/_kinds?target=b&lo=0&hi=5000&epoch=2";
+    let known = r#"{"names":["tenant-42_y","tenant-42_z","tenant-42_wide"]}"#;
+    let mut listed_by_kinds = serde_json::Value::Null;
+    let one = (0..20).any(|_| {
+        let before = lists(&a);
+        let (status, text) = send(&a, "POST", kinds, Some(known));
+        assert_eq!(status, 200, "{text}");
+        listed_by_kinds = json(&text);
+        lists(&a) - before == 0.0
+    });
+    assert!(one, "a call of known names made a LIST");
+    assert_eq!(
+        listed_by_kinds["names"],
+        serde_json::json!([
+            {"name": "tenant-42_y", "kind": "index", "outside": ["initech_pointer"]},
+            {"name": "tenant-42_z", "kind": "gone", "outside": []},
+            {"name": "tenant-42_wide", "kind": "alias", "outside": ["initech_x"]},
+        ])
+    );
+    // A name outside the span, no names, or a node behind: refused.
+    let stray = r#"{"names":["initech_x"]}"#;
+    let (status, text) = send(&a, "POST", kinds, Some(stray));
+    assert_eq!(status, 400, "{text}");
+    let (status, text) = send(&a, "POST", kinds, Some(r#"{"names":[]}"#));
+    assert_eq!(status, 400, "{text}");
+    let later = kinds.replace("epoch=2", "epoch=9");
+    let (status, text) = send(&a, "POST", &later, Some(known));
+    assert_eq!(status, 409, "{text}");
     // Frozen, the list is the same; a page resumes after a name, also one
     // the catalog does not hold.
     map(&a, "a", &origins, "3;_;0-5000=a>b!;5001-16383=a");

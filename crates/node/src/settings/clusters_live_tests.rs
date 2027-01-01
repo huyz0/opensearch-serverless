@@ -148,3 +148,41 @@ fn only_this_clusters_frozen_slots_are_frozen_here() {
     live.apply(&source(&[(SLOTS_KEY, "garbage"), (SELF_KEY, "a")]));
     assert!(!live.frozen_here("tenant-42_x"));
 }
+
+// AC-47
+#[test]
+fn a_node_whose_map_read_is_too_old_creates_and_deletes_nothing() {
+    let live = Arc::new(LiveClusters::default());
+    let key = MAP_MAX_AGE.key();
+    live.apply(&source(&[
+        (SLOTS_KEY, MAP),
+        (ORIGINS_KEY, ORIGINS),
+        (SELF_KEY, "a"),
+        (key, "5"),
+    ]));
+    let creates = SlotCheck::new(Arc::clone(&live));
+    let changes = FrozenCheck::new(Arc::clone(&live));
+    assert_eq!(status(creates.check("tenant-42_x")), None);
+    assert_eq!(status(changes.check_delete("tenant-42_x")), None);
+    live.map_age().age_by(6_000);
+    assert_eq!(status(creates.check("tenant-42_x")), Some(503));
+    assert_eq!(status(changes.check_delete("tenant-42_x")), Some(503));
+    assert_eq!(status(changes.check("tenant-42_x")), Some(503));
+    // The cluster's own names are never placed, so never fenced.
+    assert_eq!(status(creates.check(".plugins-ml-config")), None);
+    // A read, newer or not, lifts it.
+    live.answered();
+    assert_eq!(status(creates.check("tenant-42_x")), None);
+    // Without a map one cluster moves nothing: no fence.
+    let alone = Arc::new(LiveClusters::default());
+    alone.apply(&source(&[(SELF_KEY, "a"), (key, "5")]));
+    alone.map_age().age_by(6_000);
+    assert_eq!(
+        status(SlotCheck::new(Arc::clone(&alone)).check("tenant-42_x")),
+        None
+    );
+    assert_eq!(
+        status(FrozenCheck::new(alone).check_delete("tenant-42_x")),
+        None
+    );
+}
