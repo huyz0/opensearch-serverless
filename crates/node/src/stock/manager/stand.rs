@@ -301,6 +301,10 @@ impl Stand {
         (request, action): (RequestId, &str),
         body: &[u8],
     ) -> bool {
+        if action == oss_stock_wire::mapping::actions::AUTO_PUT {
+            self.auto_put(follower, now, request, body);
+            return true;
+        }
         if action == PENDING {
             let leading = self.leads() && follower.halted().is_none();
             let lead = self.lead.as_ref().filter(|_| leading);

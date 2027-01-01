@@ -1562,6 +1562,8 @@ src/stock/manager/stand_lead_parts.rs	new		the full leader's small parts: the ro
 src/stock/manager/handing_on_tests.rs	new		tests of the unserved-action answers and the bounded table of actions seen
 src/stock/manager/serve_term.rs	port	server/src/main/java/org/opensearch/action/support/clustermanager/term/TransportGetTermVersionAction.java@3.10.0	the term check a leading member answers from the newest state it committed or applied, as with Java's pre-commit flag on (GetTermVersionResponse: ClusterStateTermVersion and isStatePresentInRemote false), NodeClosedException when not leading
 src/stock/manager/serve_term_tests.rs	new		tests of the term check's bytes and its refusals
+src/stock/manager/serve_mapping.rs	port	server/src/main/java/org/opensearch/action/admin/indices/mapping/put/TransportAutoPutMappingAction.java@3.10.0	auto_put on a leading member: the request to the leader's mapping task, AcknowledgedResponse, the merge's exceptions with their causes; NodeClosedException where the Java sender retries (not leading, not committed)
+src/stock/manager/serve_mapping_tests.rs	new		tests of the mapping answers and their exceptions
 src/stock/manager/serve_health.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/health/TransportClusterHealthAction.java@3.10.0	the health a leading member answers from its applied state with its queue and fetch load; waits handed to health_waits; NodeClosedException when not leading
 src/stock/manager/serve_health_tests.rs	new		tests of the health answer and its refusals
 src/stock/manager/pending_bound_tests.rs	new		tests of the bound on pending tasks requests waiting for the coordination thread

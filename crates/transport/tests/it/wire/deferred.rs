@@ -188,8 +188,9 @@ fn an_answer_sent_later_is_one_frame() {
         &budget,
         handlers(vec![("test:park", park)]),
     );
-    let client = Arc::new(Client::new(ClientConfig::default(), budget.clone()));
-    let peer = peer(&server);
+    // One socket, handshaken first: a second one's handshake answer would
+    // count as a frame of its own.
+    let (client, peer) = one_warm_socket(&server, &budget);
     let waiting = {
         let (client, peer) = (Arc::clone(&client), peer.clone());
         thread::spawn(move || call_park(&client, &peer))

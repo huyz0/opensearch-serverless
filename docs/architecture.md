@@ -80,6 +80,7 @@ graph TD
     oss-node -.-> oss-stock-engine
     oss-node -.-> oss-stock-leader
     oss-node -.-> oss-stock-manager
+    oss-node -.-> oss-stock-mapping
     oss-node -.-> oss-stock-tls
     oss-node -.-> oss-stock-wire
     oss-node -.-> oss-transport
@@ -127,6 +128,7 @@ graph TD
     oss-stock-leader --> oss-stock-cluster-state
     oss-stock-leader --> oss-stock-coordination
     oss-stock-leader --> oss-stock-manager
+    oss-stock-leader --> oss-stock-mapping
     oss-stock-leader --> oss-stock-wire
     oss-stock-leader --> oss-transport
     oss-stock-manager --> oss-stock-cluster-state

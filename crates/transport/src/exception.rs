@@ -60,6 +60,10 @@ const REJECTED_KEY: i32 = 18;
 /// `IllegalStateException`, which write only a message and a cause.
 const PLAIN_JDK_KEYS: [i32; 2] = [6, 14];
 
+/// The stream's key for `NumberFormatException`, which writes only a
+/// message (`writeCause` false).
+const NUMBER_FORMAT_KEY: i32 = 5;
+
 /// The deepest chain of causes and suppressed exceptions read.
 pub const MAX_DEPTH: usize = 16;
 
@@ -234,6 +238,13 @@ impl RemoteException {
                 out.count(0)?;
                 return out.count(0);
             }
+            Some(ExceptionKind::Jdk(NUMBER_FORMAT_KEY)) => {
+                out.vint(NUMBER_FORMAT_KEY)?;
+                out.optional_string(self.message.as_deref())?;
+                // No cause, no stack frames and no suppressed.
+                out.count(0)?;
+                return out.count(0);
+            }
             Some(ExceptionKind::Jdk(key)) if PLAIN_JDK_KEYS.contains(&key) => {
                 out.vint(key)?;
                 out.optional_string(self.message.as_deref())?;
@@ -252,7 +263,7 @@ impl RemoteException {
             _ => {
                 return Err(WireError::malformed(
                     WHAT,
-                    "only OpenSearch exceptions, rejections and illegal-argument or -state exceptions are written",
+                    "only OpenSearch exceptions, rejections, and illegal-argument, illegal-state or number-format exceptions are written",
                 ));
             }
         }

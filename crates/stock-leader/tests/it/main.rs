@@ -19,6 +19,9 @@ mod leader;
 mod leader_checks;
 /// The leader's edges: room, failed writes, later terms, checks.
 mod leader_edges;
+/// The leader's mapping updates: merges, acknowledgements, refusals.
+mod leader_mapping;
+mod leader_mapping_waits;
 /// The leader's batched reroutes and what a full queue holds.
 mod leader_reroutes;
 /// The leader's allocation rounds: joins, removals, reroutes.

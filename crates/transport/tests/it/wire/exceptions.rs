@@ -242,6 +242,30 @@ fn an_illegal_argument_or_state_is_written_with_its_message_and_cause() {
 }
 
 #[test]
+fn a_number_format_exception_is_written_with_its_message_alone() {
+    let written = RemoteException {
+        kind: Some(ExceptionKind::Jdk(5)),
+        message: Some("For input string: \"x\"".to_owned()),
+        cause: Some(Box::new(RemoteException::rejected("dropped"))),
+        complete: true,
+        ..RemoteException::default()
+    };
+    let mut buf = Vec::new();
+    written.write(&mut Output::new(&mut buf, 1024)).unwrap();
+    // Present, key 5, the message, then no stack frames and no suppressed.
+    let mut expected = vec![1, 5, 1, 21];
+    expected.extend_from_slice(b"For input string: \"x\"");
+    expected.extend_from_slice(&[0, 0]);
+    assert_eq!(buf, expected);
+    let read = RemoteException::read(&mut Input::new(&buf))
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.kind, Some(ExceptionKind::Jdk(5)));
+    assert_eq!(read.message, written.message);
+    assert_eq!(read.cause, None);
+}
+
+#[test]
 fn what_cannot_be_written_or_read_is_refused() {
     let mut buf = Vec::new();
     let jdk = RemoteException {

@@ -1,11 +1,12 @@
 //! The leader's task executors: joins (`JoinTaskExecutor`), the
 //! reconfiguration task, node removal, the batched reroute and the
-//! shard-started and shard-failed tasks.
+//! shard-started and shard-failed tasks, and mapping updates.
 
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_manager::{CoordinationState, ElectionStrategy, PersistedState};
 use oss_transport::node::DiscoveryNode;
 
+use super::mapping::{self, MappingOut};
 use super::routing::{self, Allocator, Reroutes};
 use super::shards;
 use super::{LeaderTask, TaskKey};
@@ -24,6 +25,8 @@ pub(super) struct Executors<'a, P, S> {
     pub(super) now_ms: u64,
     /// Set when a join batch added a node: a post-join reroute is due.
     pub(super) post_join_reroute: bool,
+    /// What a mapping batch left beside its outcomes.
+    pub(super) mapping: MappingOut,
 }
 
 impl<P: PersistedState, S: ElectionStrategy, C> TaskExecutors<TaskKey, LeaderTask<C>>
@@ -110,6 +113,15 @@ impl<P: PersistedState, S: ElectionStrategy, C> TaskExecutors<TaskKey, LeaderTas
                 tasks.len(),
                 self.allocator,
                 self.now_ms,
+            ),
+            TaskKey::PutMapping => mapping::put_mappings(
+                state,
+                tasks.iter().filter_map(|queued| match &queued.task {
+                    LeaderTask::PutMapping { ack, task } => Some((*ack, &**task)),
+                    _ => None,
+                }),
+                tasks.len(),
+                &mut self.mapping,
             ),
             TaskKey::ShardFailed => shards::fail_shards(
                 state,
