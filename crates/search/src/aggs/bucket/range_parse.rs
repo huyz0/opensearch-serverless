@@ -85,7 +85,10 @@ pub fn parse_date_range_body(
 fn parse_body(p: &mut Parser<'_>, name: &str, agg: &str) -> Result<(String, RangeSpec), DslError> {
     let keys = if agg == "range" { KEYS } else { DATE_KEYS };
     let mut field: Option<String> = None;
-    let mut spec = RangeSpec::default();
+    let mut spec = RangeSpec {
+        date: agg == "date_range",
+        ..RangeSpec::default()
+    };
     // The bounds given as text, each with the milliseconds it parsed to.
     // ALLOC: one entry a text bound, bounded by the body's recording.
     let mut texts: Vec<TextBound> = Vec::new();

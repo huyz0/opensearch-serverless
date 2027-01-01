@@ -106,6 +106,8 @@ pub struct RangeSpec {
     pub ranges: Vec<RangeDef>,
     /// A `geo_distance`'s origin and unit: the values are distances from it.
     pub geo: Option<crate::aggs::bucket::geo_distance::GeoDistanceSpec>,
+    /// A `date_range`: its result is an `InternalDateRange`.
+    pub date: bool,
 }
 
 /// One bucket of a `range`: `InternalRange.Bucket`.
@@ -139,6 +141,9 @@ pub struct RangeResult {
     pub subs: Vec<Vec<Value>>,
     /// A `geo_distance`'s result: an open lower end is written as `0.0`.
     pub geo: bool,
+    /// A `date_range`'s result, typed `date_range` where a `range` is typed
+    /// `range`.
+    pub date: bool,
 }
 
 /// Whether `a` and `b` answer the same request: the same `keyed` and, one
