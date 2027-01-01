@@ -36,6 +36,7 @@ fn entry(lo: u16, step: Step) -> Entry {
         flip_ms: Some(1_000),
         ended_ms: None,
         retire: Progress::default(),
+        names: super::super::move_record::Manifest::default(),
     }
 }
 

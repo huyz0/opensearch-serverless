@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use oss_doc::mapping::json::{Json, parse, write_str};
 
-use super::{Entry, FORMAT, KEPT_FORMAT, Progress, Step};
+use super::{Entry, FORMAT, KEPT_FORMAT, Manifest, Progress, Step};
 
 impl Entry {
     /// The entry as JSON.
@@ -39,6 +39,13 @@ impl Entry {
             ("ended_millis", self.ended_ms),
         ] {
             push_number(&mut out, key, value);
+        }
+        if self.names != Manifest::default() {
+            let _ = write!(
+                out,
+                ",\"names\":{{\"parts\":{},\"done\":{}}}",
+                self.names.parts, self.names.done
+            );
         }
         let retire = &self.retire;
         if *retire != Progress::default() {
@@ -104,6 +111,7 @@ impl Entry {
             flip_ms: number("flip_millis"),
             ended_ms: number("ended_millis"),
             retire: doc.get("retire").map(progress_of).unwrap_or_default(),
+            names: doc.get("names").map(manifest_of).unwrap_or_default(),
         })
     }
 
@@ -112,6 +120,18 @@ impl Entry {
         let doc =
             parse(text).map_err(|e| format!("a slot move record is not JSON: {}", e.reason))?;
         Self::of(&doc)
+    }
+}
+
+/// The posted names `doc` holds; what does not read is none.
+fn manifest_of(doc: &Json) -> Manifest {
+    let parts = match doc.get("parts") {
+        Some(Json::Num(n)) => n.parse::<u32>().unwrap_or(0),
+        _ => 0,
+    };
+    Manifest {
+        parts,
+        done: parts > 0 && matches!(doc.get("done"), Some(Json::Bool(true))),
     }
 }
 
