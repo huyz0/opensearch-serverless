@@ -25,7 +25,7 @@ use super::move_kinds::{self, READERS, RECORD_BYTES, SHOWN};
 use crate::settings::clusters_live::{LiveClusters, Mapped, is_local};
 
 /// The query parameters a page takes.
-const PARAMS: &[&str] = &["target", "after", "lo", "hi"];
+const PARAMS: &[&str] = &["target", "after", "lo", "hi", "epoch"];
 
 /// What a page holds at most: the raw names one LIST answers, the names
 /// outside the span each shows, and all of them escaped into the answer, at
@@ -62,6 +62,12 @@ impl Names {
         if !moves_to(&mapped, &target) && !owns(&mapped, &target) {
             return Err(no_move(&target));
         }
+        // A node behind the caller's epoch answers before it reads anything:
+        // its page could miss what that epoch changed.
+        let wanted = epoch(req)?;
+        if mapped.map().epoch() < wanted {
+            return Err(behind(mapped.map().epoch(), wanted));
+        }
         req.body().reserve(ANSWER_BYTES)?;
         let (names, next, inspected) = self
             .descriptors
@@ -79,8 +85,8 @@ impl Names {
             .filter(|name| placed_at(&mapped, name, &target) && in_span(&mapped, name, span))
             .collect();
         let inside = |name: &str| in_span(&mapped, name, span);
-        let kinds = move_kinds::kinds(&self.descriptors, &moving, &inside)
-            .map_err(|e| unavailable(&e.to_string()))?;
+        let kinds =
+            move_kinds::kinds(&self.descriptors, &moving, &inside).map_err(|e| unavailable(&e))?;
         // ALLOC: the answer, within ANSWER_BYTES reserved above.
         let mut out: Vec<u8> = Vec::with_capacity(64);
         write!(out, "{{\"epoch\":{},\"names\":[", mapped.map().epoch())?;
@@ -162,6 +168,26 @@ fn span(req: &Request<'_>) -> Result<(u16, u16), RestError> {
         return Err(RestError::illegal_argument("[lo] is at most [hi]"));
     }
     Ok((lo, hi))
+}
+
+/// The epoch the caller asks a page at, 0 unless given.
+fn epoch(req: &Request<'_>) -> Result<u64, RestError> {
+    req.param("epoch").map_or(Ok(0), |text| {
+        text.parse::<u64>()
+            .map_err(|_| RestError::illegal_argument("[epoch] is a map epoch"))
+    })
+}
+
+/// 409: this node's map is at `at`, before the `wanted` epoch.
+fn behind(at: u64, wanted: u64) -> RestError {
+    RestError::exception(
+        409,
+        // ALLOC: error path; one message.
+        Exception::new(
+            "serverless_slot_move_exception",
+            format!("this node's map is at epoch {at}, before {wanted}: ask again"),
+        ),
+    )
 }
 
 /// Whether `name`'s slot is within `span`.

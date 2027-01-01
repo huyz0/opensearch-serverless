@@ -361,12 +361,14 @@ class Move:
         # One LIST of the catalog a page: what a retire's walk costs.
         self.pages = 0
         while True:
+            # A node behind the epoch answers 409 before it reads anything.
             path = (f"/_serverless/slot_moves/_names?target={q(self.to)}"
-                    f"&lo={self.lo}&hi={self.hi}")
+                    f"&lo={self.lo}&hi={self.hi}&epoch={epoch}")
             if after is not None:
                 path += f"&after={q(after)}"
             def listed(path=path):
-                status, page = src.call("GET", path)
+                # A page reads each name's register: a slow store is waited for.
+                status, page = src.call("GET", path, timeout=LONG)
                 if status != 200:
                     return None, (status, page)
                 # A node not yet at the epoch is asked again.

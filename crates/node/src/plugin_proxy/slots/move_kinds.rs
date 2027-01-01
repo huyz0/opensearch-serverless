@@ -1,14 +1,17 @@
 //! What each name of a `_names` page is, read from its catalog register on
 //! the source: an index, an alias, a data stream, or gone (no register, a
 //! tombstone, or an alias still being created). For an alias or data stream
-//! the page names the first members outside the span; for an index, the
-//! first aliases outside the span that name it, each hint on the index
-//! confirmed by a read of the alias, since hints may outlive the alias's
-//! membership. One read a name, one more an out-of-span hint, on a few
-//! readers at once, each with its own buffer.
+//! the page names the first members outside the span, with the members a
+//! pending change adds, each confirmed to be an index (an alias keeps
+//! naming its last member once that is deleted). For an index, the first
+//! aliases outside the span that name it or are adding it, each hint on
+//! the index confirmed by a read of the alias, since hints may outlive the
+//! alias's membership. One read a name, and at most [`CONFIRMS`] more for
+//! the names outside the span it reaches, on a few readers at once, each
+//! with its own buffer.
 
 use std::borrow::Cow;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 use oss_meta::{DescriptorStore, MetaError, Target};
 
@@ -20,6 +23,12 @@ pub(super) const RECORD_BYTES: usize = 1 << 20;
 /// The names outside the span a page shows for one name: enough to say
 /// why a span is refused.
 pub(super) const SHOWN: usize = 2;
+/// The reads one name spends confirming the names outside the span it
+/// reaches. Past them the next name not read is shown as unconfirmed, so a
+/// span is refused rather than moved on a guess.
+pub(super) const CONFIRMS: usize = 16;
+/// How a name shown without its read is marked.
+pub(super) const UNCONFIRMED: &str = " (not confirmed)";
 
 /// What one listed name is.
 #[derive(Debug, PartialEq, Eq)]
@@ -55,108 +64,116 @@ impl Kind {
 }
 
 /// The kind of each of `names`, in order, read from `descriptors` on at
-/// most [`READERS`] threads; `inside` says whether a name's slot is in the
-/// span.
+/// most [`READERS`] threads, each read counted to the caller's request;
+/// `inside` says whether a name's slot is in the span.
 ///
 /// # Errors
 ///
-/// The first read that failed.
+/// Why a read failed, or that a reader panicked.
 pub(super) fn kinds(
     descriptors: &DescriptorStore,
     names: &[&str],
     inside: &(dyn Fn(&str) -> bool + Sync),
-) -> Result<Vec<Kind>, MetaError> {
-    let next = AtomicUsize::new(0);
-    let readers = READERS.min(names.len());
-    let mut found: Vec<(usize, Result<Kind, MetaError>)> = Vec::new();
-    // ALLOC: one entry a listed name, at most MAX_LIST_KEYS.
-    found.reserve_exact(names.len());
-    std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..readers)
-            .map(|_| {
-                scope.spawn(|| {
-                    // ALLOC: RECORD_BYTES a reader, reserved by the page.
-                    let mut buf = vec![0u8; RECORD_BYTES];
-                    let mut read = Vec::new();
-                    loop {
-                        let at = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(name) = names.get(at) else {
-                            return read;
-                        };
-                        let kind = kind_of(descriptors, name, inside, &mut buf);
-                        let failed = kind.is_err();
-                        read.push((at, kind));
-                        if failed {
-                            // The page fails: no more reads for it.
-                            next.store(names.len(), Ordering::Relaxed);
-                            return read;
-                        }
-                    }
-                })
-            })
-            .collect();
-        for worker in workers {
-            match worker.join() {
-                Ok(read) => found.extend(read),
-                Err(panic) => std::panic::resume_unwind(panic),
-            }
-        }
+) -> Result<Vec<Kind>, String> {
+    // ALLOC: READERS buffers of RECORD_BYTES, reserved by the page; each
+    // read takes one and gives it back.
+    let buffers: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
+    let read = oss_meta::fan_out(READERS, names, |name| {
+        let taken = buffers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pop();
+        // ALLOC: at most READERS at once, as above.
+        let mut buf = taken.unwrap_or_else(|| vec![0u8; RECORD_BYTES]);
+        let kind = kind_of(descriptors, name, inside, &mut buf);
+        buffers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(buf);
+        kind
     });
-    found.sort_unstable_by_key(|(at, _)| *at);
-    found.into_iter().map(|(_, kind)| kind).collect()
+    read.into_iter()
+        .map(|kind| match kind {
+            Some(kind) => kind.map_err(|e| e.to_string()),
+            // ALLOC: error path; one message.
+            None => Err("a reader of a name's kind failed".to_owned()),
+        })
+        .collect()
 }
 
-/// What `name` is: one read of its register, and one of each alias outside
-/// the span its record names until [`SHOWN`] are confirmed.
+/// What `name` is: one read of its register, and at most [`CONFIRMS`] of
+/// the names outside the span it reaches.
 fn kind_of(
     descriptors: &DescriptorStore,
     name: &str,
     inside: &(dyn Fn(&str) -> bool + Sync),
     buf: &mut [u8],
 ) -> Result<Kind, MetaError> {
-    let hints: Vec<String> = match descriptors.resolve(name, buf)?.target {
-        Target::Absent => return Ok(Kind::Gone),
-        Target::Alias(alias) => {
-            let outside = first_outside(alias.indices.iter().map(Cow::as_ref), inside);
-            return Ok(if alias.data_stream {
-                Kind::Stream(outside)
-            } else {
-                Kind::Alias(outside)
-            });
-        }
-        Target::Index(index) => index
-            .aliased_by
-            .iter()
-            .filter(|alias| !inside(alias))
-            .map(|alias| alias.to_string())
-            .collect(),
-    };
+    // ALLOC: at most CONFIRMS + 1 names copied out of the record.
+    let (candidates, alias): (Vec<String>, Option<bool>) =
+        match descriptors.resolve_raw(name, buf)?.target {
+            Target::Absent => return Ok(Kind::Gone),
+            Target::Alias(alias) if alias.creation_pending() => return Ok(Kind::Gone),
+            Target::Alias(alias) => (
+                first(
+                    alias
+                        .indices
+                        .iter()
+                        .chain(alias.pending_additions())
+                        .map(Cow::as_ref),
+                    inside,
+                ),
+                Some(alias.data_stream),
+            ),
+            Target::Index(index) => (
+                first(index.aliased_by.iter().map(Cow::as_ref), inside),
+                None,
+            ),
+        };
     let mut outside = Vec::new();
-    for alias in hints {
+    for (read, other) in candidates.into_iter().enumerate() {
         if outside.len() >= SHOWN {
             break;
         }
-        let names_it = match descriptors.resolve(&alias, buf)?.target {
-            Target::Alias(record) => record.indices.iter().any(|member| member == name),
-            Target::Index(_) | Target::Absent => false,
+        if read >= CONFIRMS {
+            // ALLOC: one name and a fixed mark.
+            outside.push(format!("{other}{UNCONFIRMED}"));
+            break;
+        }
+        let reaches = match descriptors.resolve_raw(&other, buf)?.target {
+            // A member still standing.
+            Target::Index(_) => alias.is_some(),
+            // An alias naming the index, or adding it.
+            Target::Alias(record) => alias.is_none() && record.protects_hint(name),
+            Target::Absent => false,
         };
-        if names_it {
-            outside.push(alias);
+        if reaches {
+            outside.push(other);
         }
     }
-    Ok(Kind::Index(outside))
+    Ok(match alias {
+        None => Kind::Index(outside),
+        Some(true) => Kind::Stream(outside),
+        Some(false) => Kind::Alias(outside),
+    })
 }
 
-/// The first [`SHOWN`] of `members` outside the span.
-fn first_outside<'a>(
-    members: impl Iterator<Item = &'a str>,
+/// The first [`CONFIRMS`] + 1 of `names` outside the span, each once.
+fn first<'a>(
+    names: impl Iterator<Item = &'a str>,
     inside: &(dyn Fn(&str) -> bool + Sync),
 ) -> Vec<String> {
-    members
-        .filter(|member| !inside(member))
-        .take(SHOWN)
-        .map(str::to_owned)
-        .collect()
+    // ALLOC: at most CONFIRMS + 1 names.
+    let mut out: Vec<String> = Vec::new();
+    for name in names.filter(|name| !inside(name)) {
+        if out.len() > CONFIRMS {
+            break;
+        }
+        if !out.iter().any(|seen| seen == name) {
+            out.push(name.to_owned());
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -207,16 +224,68 @@ mod tests {
             .map(Cow::Borrowed)
             .collect();
         descriptors.create(&stale, 1, &mut buf).expect("created");
+        // An outside alias adding in-d, its hint written, not yet
+        // published; an inside alias adding out-b; one still being created.
+        let mut adding = IndexRecord::new("in-d", "u", 1);
+        adding.aliased_by = vec![Cow::Borrowed("out-adding")];
+        descriptors.create(&adding, 1, &mut buf).expect("created");
+        let base = AliasRecord::new("out-adding", &["out-b"]);
+        let pending = base
+            .preparing(vec![Cow::Borrowed("in-d")], 60_000, false)
+            .expect("reserved");
+        descriptors
+            .create_alias(&pending, 1, &mut buf)
+            .expect("alias");
+        let base = AliasRecord::new("in-growing", &["in-a"]);
+        let pending = base
+            .preparing(vec![Cow::Borrowed("out-b")], 60_000, false)
+            .expect("reserved");
+        descriptors
+            .create_alias(&pending, 1, &mut buf)
+            .expect("alias");
+        let base = AliasRecord::new("in-new", &["out-b"]);
+        let creating = base
+            .preparing(vec![Cow::Borrowed("out-b")], 60_000, true)
+            .expect("reserved");
+        descriptors
+            .create_alias(&creating, 1, &mut buf)
+            .expect("alias");
+        // A stream, and an alias naming a deleted index outside the span.
+        let mut stream = AliasRecord::new("in-logs", &["in-a", "out-b"]);
+        stream.data_stream = true;
+        descriptors
+            .create_alias(&stream, 1, &mut buf)
+            .expect("stream");
+        descriptors
+            .create_alias(&AliasRecord::new("in-stale", &["out-deleted"]), 1, &mut buf)
+            .expect("alias");
         let inside = |name: &str| name.starts_with("in-");
-        let names = ["in-a", "in-both", "in-c", "in-none", "out-names"];
+        let names = [
+            "in-a",
+            "in-both",
+            "in-c",
+            "in-none",
+            "out-names",
+            "in-d",
+            "in-growing",
+            "in-new",
+            "in-logs",
+            "in-stale",
+        ];
         let read = kinds(&descriptors, &names, &inside).expect("read");
+        let out_b = || vec!["out-b".to_owned()];
         assert_eq!(
             read,
             vec![
                 Kind::Index(vec!["out-names".to_owned()]),
-                Kind::Alias(vec!["out-b".to_owned()]),
+                Kind::Alias(out_b()),
                 Kind::Index(Vec::new()),
                 Kind::Gone,
+                Kind::Alias(Vec::new()),
+                Kind::Index(vec!["out-adding".to_owned()]),
+                Kind::Alias(out_b()),
+                Kind::Gone,
+                Kind::Stream(out_b()),
                 Kind::Alias(Vec::new()),
             ]
         );
@@ -224,14 +293,19 @@ mod tests {
     }
 
     #[test]
-    fn only_the_first_members_outside_the_span_are_shown() {
+    fn the_names_outside_the_span_are_taken_once_up_to_the_reads() {
         let inside = |name: &str| name.starts_with("in");
-        let members = ["in-1", "out-1", "in-2", "out-2", "out-3"];
+        let members = ["in-1", "out-1", "in-2", "out-2", "out-1", "out-3"];
         assert_eq!(
-            first_outside(members.into_iter(), &inside),
-            vec!["out-1".to_owned(), "out-2".to_owned()]
+            first(members.into_iter(), &inside),
+            ["out-1", "out-2", "out-3"]
         );
-        assert!(first_outside(["in-1"].into_iter(), &inside).is_empty());
+        assert!(first(["in-1"].into_iter(), &inside).is_empty());
+        let many: Vec<String> = (0..40).map(|n| format!("out-{n}")).collect();
+        assert_eq!(
+            first(many.iter().map(String::as_str), &inside).len(),
+            CONFIRMS + 1
+        );
     }
 
     #[test]

@@ -65,6 +65,14 @@ fn a_source_lists_the_names_its_moving_slots_hold() {
     assert_eq!(status, 200, "{text}");
     let (status, text) = send(&a, "DELETE", "/tenant-42_z", None);
     assert_eq!(status, 200, "{text}");
+    // An alias keeps naming its last member once that is deleted: a member
+    // outside the span that is gone reaches nothing.
+    let (status, text) = send(&a, "PUT", "/initech_gone", Some("{}"));
+    assert_eq!(status, 200, "{text}");
+    let (status, text) = send(&a, "PUT", "/initech_gone/_alias/tenant-42_stale", None);
+    assert_eq!(status, 200, "{text}");
+    let (status, text) = send(&a, "DELETE", "/initech_gone", None);
+    assert_eq!(status, 200, "{text}");
     // The moving span: names outside it are what a page shows.
     let path = "/_serverless/slot_moves/_names?target=b&lo=0&hi=5000";
     // No move yet: nothing to list.
@@ -78,6 +86,12 @@ fn a_source_lists_the_names_its_moving_slots_hold() {
     assert_eq!(status, 409, "{text}");
     let (status, text) = send(&a, "GET", "/_serverless/slot_moves/_names?target=B", None);
     assert_eq!(status, 400, "{text}");
+    // A node behind the caller's epoch answers before it reads anything.
+    let (status, text) = send(&a, "GET", &format!("{path}&epoch=3"), None);
+    assert_eq!(status, 409, "{text}");
+    assert!(text.contains("before 3"), "{text}");
+    let (status, text) = send(&a, "GET", &format!("{path}&epoch=x"), None);
+    assert_eq!(status, 400, "{text}");
     let long = "x".repeat(300);
     let (status, text) = send(&a, "GET", &format!("{path}&after={long}"), None);
     assert_eq!(status, 400, "{text}");
@@ -86,7 +100,7 @@ fn a_source_lists_the_names_its_moving_slots_hold() {
     let mut page = serde_json::Value::Null;
     let one = (0..20).any(|_| {
         let before = lists(&a);
-        let (status, text) = send(&a, "GET", path, None);
+        let (status, text) = send(&a, "GET", &format!("{path}&epoch=2"), None);
         assert_eq!(status, 200, "{text}");
         page = json(&text);
         let made = lists(&a) - before;
@@ -99,6 +113,7 @@ fn a_source_lists_the_names_its_moving_slots_hold() {
         page["names"],
         serde_json::json!([
             {"name": "tenant-42_all", "kind": "alias", "outside": []},
+            {"name": "tenant-42_stale", "kind": "alias", "outside": []},
             {"name": "tenant-42_wide", "kind": "alias", "outside": ["initech_x"]},
             {"name": "tenant-42_x", "kind": "index", "outside": []},
             {"name": "tenant-42_y", "kind": "index", "outside": ["initech_pointer"]},
