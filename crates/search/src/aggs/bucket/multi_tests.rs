@@ -110,6 +110,18 @@ fn bad_and_unserved_options_fail_as_java_fails() {
             "[term] unknown field [nope]",
         ),
         (
+            r#""terms":[{"field":"tag"},1]"#.to_owned(),
+            "expecting token of type [START_OBJECT] but found [VALUE_NUMBER]",
+        ),
+        (
+            r#""terms":[{"field":"tag"},{"field":1}]"#.to_owned(),
+            "[term] field doesn't support values of type: VALUE_NUMBER",
+        ),
+        (
+            r#""terms":[{"field":"tag"},{}]"#.to_owned(),
+            "Required one of fields [field, script], but none were specified.",
+        ),
+        (
             r#""terms":[{"field":"tag"},{"missing":"x"}]"#.to_owned(),
             "not supported by this node yet",
         ),
