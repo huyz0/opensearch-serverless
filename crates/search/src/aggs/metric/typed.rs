@@ -58,6 +58,7 @@ fn type_name(value: &Value, format: Format) -> Option<&'static str> {
         Value::DateHistogram(_) => "date_histogram",
         Value::AutoDateHistogram(_) => "auto_date_histogram",
         Value::Range(r) if r.geo => "geo_distance",
+        Value::Range(r) if r.date => "date_range",
         Value::Range(_) => "range",
         Value::Filters(result) => result.kind.type_name(),
         Value::Composite(_) => "composite",
@@ -164,6 +165,11 @@ mod tests {
                 ..Default::default()
             }));
             assert_eq!(key(&geo), r#""geo_distance#n""#);
+            let date = Value::Range(Box::new(crate::aggs::bucket::range::RangeResult {
+                date: true,
+                ..Default::default()
+            }));
+            assert_eq!(key(&date), r#""date_range#n""#);
             assert_eq!(key(&Value::Range(Box::default())), r#""range#n""#);
             assert_eq!(key(&Value::Rendered(Vec::new())), r#""top_hits#n""#);
         });
