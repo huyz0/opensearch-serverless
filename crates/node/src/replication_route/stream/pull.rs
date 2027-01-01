@@ -105,6 +105,19 @@ impl Pulled {
     }
 }
 
+/// What a pull came to.
+#[derive(Debug)]
+pub(super) enum Pull {
+    /// The poller's answer stands in for a read of the bucket here.
+    Answered(Pulled),
+    /// The poller is reading the bucket itself: asked again a pause later,
+    /// that read usually answers.
+    Busy,
+    /// The node reads the bucket itself: `asked` when it asked a poller,
+    /// which said no, answered from an older read, or could not be asked.
+    ReadHere { asked: bool },
+}
+
 /// The ask for `follows` of `bucket` of remote `alias`: each leader once,
 /// with the digest of its commit when every follow of it saw that commit
 /// and its follower, so its step would read nothing more; and the newest
@@ -147,19 +160,15 @@ fn poller_role(alias: &str, bucket: &str) -> String {
 
 impl ReplicationService {
     /// Asks the poller of `job`'s leader bucket for `job`'s and `mates'`
-    /// members: the pull, `None` when this node reads the bucket itself,
-    /// and the requests this node made to the store for it.
-    pub(super) fn pull(
-        &self,
-        job: &Job,
-        mates: &[(Arc<Follow>, Seen)],
-        on: bool,
-    ) -> (Option<Pulled>, u64) {
+    /// members: what the pull came to, and the requests this node made to
+    /// the store for it.
+    pub(super) fn pull(&self, job: &Job, mates: &[(Arc<Follow>, Seen)], on: bool) -> (Pull, u64) {
+        let here = Pull::ReadHere { asked: false };
         let Some(bucket) = job.follow.leader_bucket.as_deref().filter(|_| on) else {
-            return (None, 0);
+            return (here, 0);
         };
         let Some(fleet) = self.fleet.as_ref() else {
-            return (None, 0);
+            return (here, 0);
         };
         let live = fleet.get();
         let role = poller_role(&job.follow.leader_alias, bucket);
@@ -167,14 +176,15 @@ impl ReplicationService {
             .first()
             .map(|n| (*n).to_owned())
         else {
-            return (None, 0);
+            return (here, 0);
         };
         let (pulled, requests, busy) = self.pull_from(job, mates, (&poller, bucket));
-        if pulled.is_none() {
-            // The node reads the bucket itself.
-            self.role.migration_nudges().note_leader_fallback(busy);
-        }
-        (pulled, requests)
+        let pull = match (pulled, busy) {
+            (Some(pulled), _) => Pull::Answered(pulled),
+            (None, true) => Pull::Busy,
+            (None, false) => Pull::ReadHere { asked: true },
+        };
+        (pull, requests)
     }
 
     /// [`Self::pull`] from `poller`, the designated poller of `bucket`,
