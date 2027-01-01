@@ -67,9 +67,12 @@ impl crate::plugin_gates::HealthWarnings for MoveWarnings {
             }
             shown.reading = true;
         }
+        // The flag comes down however the read ends, a panic included, so
+        // a later call reads again.
+        let reading = Reading(&self.shown);
         let read = self.service.read_open();
+        drop(reading);
         let mut shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
-        shown.reading = false;
         shown.at = Some(Instant::now());
         match read {
             Ok((open, _)) => {
@@ -86,6 +89,18 @@ impl crate::plugin_gates::HealthWarnings for MoveWarnings {
             }
         }
         shown.body.clone()
+    }
+}
+
+/// Brings the reading flag down when dropped.
+struct Reading<'a>(&'a Mutex<Shown>);
+
+impl Drop for Reading<'_> {
+    fn drop(&mut self) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .reading = false;
     }
 }
 

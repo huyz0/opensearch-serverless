@@ -331,7 +331,8 @@ impl ReplicationService {
     /// administrator takes a move that ended retired with names left out of
     /// the open register, writing its ended record first; health stops
     /// warning of it. Asked again once it is out, it answers the ended
-    /// record. A move still open, or ended leaving nothing, answers 409.
+    /// record. A move still open, or ended leaving nothing (its record
+    /// written), answers 409; no such move, 404.
     pub(super) fn acknowledge(
         &self,
         req: &mut Request<'_>,
@@ -358,10 +359,16 @@ impl ReplicationService {
         })?;
         let entry = match taken {
             Some(entry) => entry,
-            None => self
-                .read_ended(&id)?
-                .filter(Entry::kept)
-                .ok_or_else(|| refusal(&Refusal::NotOpen, &id))?,
+            None => match self.read_ended(&id)? {
+                Some(ended) if ended.kept() => ended,
+                Some(ended) => {
+                    return Err(move_refused(format!(
+                        "slot move [{id}] ended {} leaving nothing to acknowledge",
+                        ended.step.name()
+                    )));
+                }
+                None => return Err(refusal(&Refusal::NotOpen, &id)),
+            },
         };
         resp.send(200, JSON, entry.to_json().as_bytes())
     }

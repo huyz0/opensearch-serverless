@@ -21,8 +21,9 @@ pub(super) const MAX_OPEN: usize = 32;
 pub(super) const MAX_OPEN_BYTES: usize = 64 << 10;
 /// The most bytes of a run id.
 const MAX_RUN_BYTES: usize = 64;
-/// The format of an entry this build writes. An entry of a later format is
-/// refused, not rewritten: a node would drop the fields it does not know.
+/// The format of an entry this build writes, but for a kept one. An entry
+/// of a later format is refused, not rewritten: a node would drop the
+/// fields it does not know.
 const FORMAT: u64 = 1;
 /// The format of an entry kept after it ended ([`Entry::kept`]): a build
 /// that does not know it refuses the register instead of sweeping the
@@ -177,8 +178,6 @@ fn escaped_len(name: &str) -> usize {
 }
 
 impl Entry {
-    /// The move's id: its span, target, start epoch and start time, so a
-    /// move opened again at the same epoch after one ended is another.
     /// Whether the move ended retired with names left (aliases, data
     /// streams, indices not sealed): it stays in the open register, where
     /// health warns of it, until an administrator acknowledges it.
@@ -186,6 +185,8 @@ impl Entry {
         self.step == Step::Retired && self.retire.left > 0
     }
 
+    /// The move's id: its span, target, start epoch and start time, so a
+    /// move opened again at the same epoch after one ended is another.
     pub(super) fn id(&self) -> String {
         // ALLOC: one id a call, a few dozen bytes.
         format!(

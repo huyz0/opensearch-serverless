@@ -246,7 +246,11 @@ fn every_open_move_with_its_worst_progress_fits_the_register() {
         for m in 0..100 {
             progress.leave(&format!("{m}{}", "\\".repeat(20)));
         }
+        progress.left = u64::MAX;
         checkpoint(&mut open, &id, &run, &progress).unwrap();
+        // Kept: retired with names left, at its longest.
+        step(&mut open, &id, &run, Step::Retired, big, big).unwrap();
+        assert!(open[n].kept());
     }
     let text = open_json(&open);
     assert!(text.len() <= MAX_OPEN_BYTES, "{}", text.len());

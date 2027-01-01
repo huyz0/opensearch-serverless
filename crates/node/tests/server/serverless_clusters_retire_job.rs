@@ -176,6 +176,10 @@ fn a_flipped_moves_copies_are_retired_once_the_hold_passed() {
         assert!(names.contains(kept), "{kept}: {names}");
     }
     ok(&a, "GET", &format!("/{elsewhere}"), None);
+    // AC-41: a move still open is not acknowledged.
+    let acknowledge = format!("/_serverless/slot_moves/_record/_acknowledge?id={id}");
+    let (status, text) = send(&a, "POST", &acknowledge, None);
+    assert_eq!(status, 409, "{text}");
     // An administrator retires what was left and ends the move.
     let gone = ok(
         &a,
@@ -197,7 +201,6 @@ fn a_flipped_moves_copies_are_retired_once_the_hold_passed() {
     let warned = &health["serverless_warnings"]["slot_moves"]["left"][0];
     assert_eq!(warned["id"], id.as_str(), "{health}");
     assert_eq!(warned["left"], 3, "{health}");
-    let acknowledge = format!("/_serverless/slot_moves/_record/_acknowledge?id={id}");
     let acked = json(&ok(&a, "POST", &acknowledge, None));
     assert_eq!(acked["step"], "retired", "{acked}");
     // The open moves are empty: the record ended; asked again, the
