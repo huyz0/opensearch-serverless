@@ -143,6 +143,24 @@ impl<'a> IndexRecord<'a> {
         }
     }
 
+    /// The move id [`crate::SEALED_BY_MOVE_KEY`] holds, when the settings
+    /// parse and hold it as a value. Settings the parser refuses name no
+    /// move: a retire that asks for one then refuses, so it fails closed.
+    #[must_use]
+    pub fn sealed_by_move(&self) -> Option<String> {
+        if !contains(self.settings, b"sealed_by_move") {
+            return None;
+        }
+        match crate::ClusterSettings::parse(self.settings) {
+            Ok(settings) => match settings.get(crate::SEALED_BY_MOVE_KEY) {
+                // ALLOC: one move id, as long as the record holds it.
+                Some(crate::Setting::Value(v)) if !v.trim().is_empty() => Some(v.trim().to_owned()),
+                _ => None,
+            },
+            Err(_) => None,
+        }
+    }
+
     /// A record with the given identity and every other field at its
     /// default: no mapping, versions 1, nothing recorded, empty settings.
     pub fn new(name: &'a str, uuid: &'a str, number_of_shards: u32) -> Self {

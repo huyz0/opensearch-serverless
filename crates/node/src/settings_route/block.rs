@@ -160,7 +160,7 @@ impl SettingsService {
 }
 
 /// `settings` without a follower's mark (`FOLLOWER_KEY`) or a slot move's
-/// seal (`SLOT_SEALED_KEY`), for an index a clone or a restore makes from
+/// seal (`SLOT_SEALED_KEY` and `SEALED_BY_MOVE_KEY`), for an index a clone or a restore makes from
 /// one: only a follow's start and a seal mark an index, and a copy has no
 /// follow whose stop, nor a move whose lift, would remove them. Settings
 /// that carry no mark come back as they were, and so do settings that do not parse,
@@ -168,9 +168,10 @@ impl SettingsService {
 /// them.
 pub(crate) fn drop_copy_marks(settings: Option<Vec<u8>>) -> Option<Vec<u8>> {
     let bytes = settings?;
-    let requested: [super::Setting; 2] = [
+    let requested: [super::Setting; 3] = [
         (oss_writer::bulk::FOLLOWER_KEY.to_owned(), None),
         (oss_format::SLOT_SEALED_KEY.to_owned(), None),
+        (oss_format::SEALED_BY_MOVE_KEY.to_owned(), None),
     ];
     match super::apply(&bytes, &requested, false) {
         Ok(Some(text)) => Some(text.into_bytes()),
@@ -205,10 +206,11 @@ mod mark_tests {
         let plain = br#"{"index.refresh_interval":"5s"}"#.to_vec();
         assert_eq!(drop_copy_marks(Some(plain.clone())), Some(plain));
         assert_eq!(drop_copy_marks(None), None);
-        let sealed = br#"{"index.serverless.slot_sealed":"true","index.refresh_interval":"5s"}"#;
+        let sealed = br#"{"index.serverless.slot_sealed":"true","index.serverless.sealed_by_move":"m","index.refresh_interval":"5s"}"#;
         let copied = drop_copy_marks(Some(sealed.to_vec())).expect("settings");
         let text = String::from_utf8(copied).unwrap();
         assert!(!text.contains("slot_sealed"), "{text}");
+        assert!(!text.contains("sealed_by_move"), "{text}");
         assert!(text.contains("refresh_interval"), "{text}");
         let damaged = br#"{"index.blocks.write""#.to_vec();
         assert_eq!(drop_copy_marks(Some(damaged.clone())), Some(damaged));

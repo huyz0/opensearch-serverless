@@ -46,7 +46,7 @@ fn refusal(why: &Refusal, id: &str) -> RestError {
     }
 }
 
-fn store_failed(e: impl std::fmt::Display) -> RestError {
+pub(super) fn store_failed(e: impl std::fmt::Display) -> RestError {
     refuse(503, "serverless_slot_unavailable_exception", e.to_string())
 }
 
@@ -76,7 +76,12 @@ fn slot(req: &Request<'_>, key: &str) -> Result<u16, RestError> {
 }
 
 /// Whether every slot from `lo` to `hi` stands as `ok` says in `mapped`.
-fn span_stands(mapped: &Mapped, lo: u16, hi: u16, ok: impl Fn(&Placement<'_>) -> bool) -> bool {
+pub(super) fn span_stands(
+    mapped: &Mapped,
+    lo: u16,
+    hi: u16,
+    ok: impl Fn(&Placement<'_>) -> bool,
+) -> bool {
     (lo..=hi).all(|s| mapped.map().place(s).is_some_and(|at| ok(&at)))
 }
 
@@ -102,7 +107,7 @@ impl ReplicationService {
 
     /// The open moves and the register's generation (none before the first
     /// write): one GET.
-    fn read_open(&self) -> Result<(Vec<Entry>, Option<u64>), RestError> {
+    pub(super) fn read_open(&self) -> Result<(Vec<Entry>, Option<u64>), RestError> {
         // ALLOC: one buffer a call, MAX_OPEN_BYTES.
         let mut buf = vec![0u8; MAX_OPEN_BYTES];
         let Some(read) = self
@@ -135,7 +140,7 @@ impl ReplicationService {
     /// when anything changed, asked again from a fresh read when another
     /// call moved them first. Ended moves found there get their records
     /// and are taken out on the way.
-    fn change_open<T>(
+    pub(super) fn change_open<T>(
         &self,
         mut change: impl FnMut(&mut Vec<Entry>) -> Result<T, RestError>,
     ) -> Result<T, RestError> {
@@ -253,6 +258,9 @@ impl ReplicationService {
         })?;
         let entry = match moved {
             Some(entry) => {
+                if entry.step == Step::Flipped {
+                    self.retire_job.poke();
+                }
                 if entry.step.ends() {
                     // Its record, then out of the open moves.
                     self.change_open(|_| Ok(()))?;
