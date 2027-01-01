@@ -5,7 +5,8 @@
 //! after does not land; each follower manifest is swapped to its own bytes,
 //! so a step that read it before conflicts; each shard head is raised,
 //! unowned, to the manifest's term, so a writer takes the shard past every
-//! landed term; the write block is lifted; the registry entry is removed. A stop asked again finishes what an interrupted one left.
+//! landed term; the write block is lifted; the registry entry is removed.
+//! A stop asked again finishes what an interrupted one left.
 //!
 //! Cost: one GET of the record and one swap; one GET of the follower's
 //! name; for each shard one GET and one swap of the manifest and one GET

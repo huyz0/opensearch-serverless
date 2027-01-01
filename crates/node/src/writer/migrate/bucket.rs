@@ -27,8 +27,8 @@ pub const DEFAULT_BUCKETS: u32 = 1024;
 /// The most bytes of one page of a bucket.
 pub const MAX_PAGE_BYTES: usize = 32 << 10;
 
-/// The most pages a bucket chains: with [`MAX_PAGE_BYTES`], some 38,000
-/// runs in one bucket.
+/// The most pages a bucket chains: with [`MAX_PAGE_BYTES`] and entries of
+/// about 200 bytes, some 40,000 runs in one bucket.
 pub const MAX_PAGES: u32 = 256;
 
 /// Times a page write is made again on a page another node moved.
@@ -354,13 +354,14 @@ pub fn put(store: &dyn BlobStore, base: &str, count: u32, entry: &Entry) -> Resu
                 Some((page, at)) => (page, Some(at)),
                 None => (Page::default(), None),
             };
-            // An ended follow's entry is left out of any write of its page.
-            drop_ended(&mut page);
+            // The id's entry is replaced where it stands, even an ended
+            // one, so the id is never named twice.
             if let Some(found) = page.entries.iter_mut().find(|e| e.id == entry.id) {
                 if found == entry {
                     return Ok(());
                 }
                 found.clone_from(entry);
+                drop_ended(&mut page);
                 let at = at.ok_or("a page with entries has a generation")?;
                 if write_page(store, base, (bucket, number), Some(at), &page)? {
                     return Ok(());
@@ -371,6 +372,8 @@ pub fn put(store: &dyn BlobStore, base: &str, count: u32, entry: &Entry) -> Resu
                 // A later build's entry for the id: left as it is.
                 return Ok(());
             }
+            // An ended follow's entry is left out of any write of its page.
+            drop_ended(&mut page);
             if room.is_none() && fits(&page, entry) {
                 if let Some(at) = at {
                     room = Some((number, page.clone(), at));

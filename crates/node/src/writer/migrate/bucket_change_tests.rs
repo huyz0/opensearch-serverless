@@ -119,3 +119,30 @@ fn an_ended_follows_entry_is_removed_only_for_the_start_it_names() {
     remove(&store, BASE, COUNT, "f", 8).expect("removes");
     assert!(ids(&store).0.is_empty());
 }
+
+#[test]
+fn a_follow_started_again_takes_its_ended_entrys_place() {
+    let store = Emulator::new(1 << 20, 3);
+    older(&store);
+    // Page 0 ends the chain at a page never made, so room is elsewhere too;
+    // the id's ended entry is still the one replaced.
+    put(&store, BASE, COUNT, &follow("ended", State::Active)).expect("puts");
+    let (page, _) = read_page(&store, BASE, 0, 0).expect("reads").expect("page");
+    let named: Vec<(&str, State)> = page
+        .entries
+        .iter()
+        .map(|e| (e.id.as_str(), e.state))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("ended", State::Active),
+            ("migrated", State::Final),
+            ("live", State::Active)
+        ]
+    );
+    assert!(
+        read_page(&store, BASE, 0, 1).expect("reads").is_none(),
+        "no second page"
+    );
+}
