@@ -1,5 +1,8 @@
 //! A byte size as stock's `ByteSizeValue` reads a setting value.
 
+// Read only by the writer's merge policy and the stock copies.
+#![cfg(feature = "writer")]
+
 /// A byte size as stock's `ByteSizeValue.parseBytesSizeValue` reads it:
 /// `-1`, `0`, or a number (a fraction allowed) with one of the units `b`,
 /// `k`/`kb`, `m`/`mb`, `g`/`gb`, `t`/`tb`, `p`/`pb`, case ignored.
