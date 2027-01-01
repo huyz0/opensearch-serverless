@@ -176,8 +176,9 @@ class Cluster:
 
     def settings(self):
         """The persisted settings, and how long after a map is written every
-        node read it or refuses what it would place: the longer of the
-        settings poll and the map's age bound, in seconds."""
+        node read it or refuses what it would place: the map's age bound,
+        never below twice the settings poll and 5 s, in seconds (the node
+        refuses a change to the bound while a slot moves)."""
         answer = self.must("GET", "/_cluster/settings?flat_settings=true&include_defaults=true")
         held = answer.get("persistent", {})
         defaults = answer.get("defaults", {})

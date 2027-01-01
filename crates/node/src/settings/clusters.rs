@@ -88,20 +88,22 @@ pub(crate) fn judge(before: &ClusterSettings, after: &ClusterSettings) -> Result
     judge_bound(before, after)
 }
 
-/// Refuses a lower map age bound while a slot moves (AC-47).
+/// Refuses any change to the map age bound while a slot moves (AC-47).
 fn judge_bound(before: &ClusterSettings, after: &ClusterSettings) -> Result<(), String> {
     // A node whose reads fail keeps the bound it read, and a move waits the
-    // bound it reads now: a lower bound would end the move's wait first.
+    // bound it read before writing its epoch: a lower bound would end the
+    // move's wait first, and a higher one read by a node that missed the
+    // epoch would fence it only after the move stopped waiting.
     let bound = |settings: &ClusterSettings| {
         settings
             .value(MAP_MAX_AGE.key())
             .and_then(|v| v.parse::<i64>().ok())
             .unwrap_or_else(|| i64::from(MAP_MAX_AGE.default()))
     };
-    if bound(after) < bound(before) && (moving(before) || moving(after)) {
+    if bound(after) != bound(before) && (moving(before) || moving(after)) {
         // ALLOC: error path; one message.
         return Err(format!(
-            "[{}] is not lowered while a slot moves between serverless clusters",
+            "[{}] is not changed while a slot moves between serverless clusters",
             MAP_MAX_AGE.key()
         ));
     }
@@ -140,7 +142,7 @@ mod tests {
         assert_eq!(refusal(SLOTS_KEY, None), None);
         assert_eq!(refusal("other", Some("x")), None);
         assert!(names(SLOTS_KEY) && !names("serverless.clusters.other"));
-        // The map's age bound is not lowered while a slot moves.
+        // The map's age bound is not changed while a slot moves.
         let held = |pairs: &[(&str, &str)]| {
             let mut settings = ClusterSettings::default();
             let changes: Vec<(&str, Option<&str>)> =
@@ -152,7 +154,7 @@ mod tests {
         let moving = held(&[(SLOTS_KEY, "2;_;0-5=a>b;6-16383=a"), (bound, "60")]);
         let lower = held(&[(SLOTS_KEY, "2;_;0-5=a>b;6-16383=a"), (bound, "30")]);
         assert!(judge_bound(&moving, &lower).unwrap_err().contains(bound));
-        assert!(judge_bound(&lower, &moving).is_ok(), "raised");
+        assert!(judge_bound(&lower, &moving).is_err(), "raised");
         let still = held(&[(SLOTS_KEY, "2;_;0-16383=a"), (bound, "60")]);
         let lowered = held(&[(SLOTS_KEY, "2;_;0-16383=a"), (bound, "30")]);
         assert!(judge_bound(&still, &lowered).is_ok(), "nothing moves");

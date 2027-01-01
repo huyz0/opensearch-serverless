@@ -272,6 +272,13 @@ impl PluginGates {
         let _ = sent;
     }
 
+    /// The node wrote `written` to the cluster settings register with a
+    /// swap begun at `sent`: the register stood as read then.
+    pub fn written(&self, written: &dyn Source, sent: std::time::Instant) {
+        self.apply(written);
+        self.answered(sent);
+    }
+
     /// The node polls the cluster settings register every `poll`.
     pub fn settings_poll(&self, poll: std::time::Duration) {
         #[cfg(feature = "writer")]
@@ -429,5 +436,30 @@ mod tests {
             ));
             assert_eq!(gates.ism_action_timeout_ms.load(Ordering::Relaxed), 90_000);
         }
+    }
+}
+
+#[cfg(all(test, feature = "writer"))]
+mod written_tests {
+    use super::PluginGates;
+    use oss_types::settings::Source;
+
+    struct Empty;
+
+    impl Source for Empty {
+        fn value(&self, _key: &str) -> Option<&str> {
+            None
+        }
+    }
+
+    #[test]
+    fn a_swap_the_node_wrote_counts_as_a_read_sent_when_it_began() {
+        let gates = PluginGates::default();
+        assert_eq!(gates.clusters.map_age().stale_ms(), None, "never read");
+        let sent = std::time::Instant::now();
+        gates.written(&Empty, sent);
+        gates.clusters.map_age().set_max_seconds(5);
+        gates.clusters.map_age().age_by(26_000);
+        assert!(gates.clusters.map_age().stale_ms().is_some(), "stamped");
     }
 }
