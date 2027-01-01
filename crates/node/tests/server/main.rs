@@ -171,6 +171,8 @@ mod serverless_clusters_arrive;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod serverless_clusters_async;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
+mod serverless_clusters_carry;
+#[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod serverless_clusters_continue;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod serverless_clusters_forward;

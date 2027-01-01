@@ -421,14 +421,15 @@ pub(super) fn carried(settings: &[u8]) -> Result<Vec<(String, Option<String>)>, 
     Ok(out)
 }
 
-/// The index the query names, a valid index name.
+/// The index the query names, a valid index name: a data stream's backing
+/// index too, which a move takes as the source made it.
 pub(super) fn named(req: &Request<'_>) -> Result<String, RestError> {
     let index = req
         .param("index")
         .ok_or_else(|| RestError::illegal_argument("[index] names the index that moves"))?
         // ALLOC: one name a request.
         .into_owned();
-    oss_coordinator::indices::admin::check_name(&index, true)
+    oss_coordinator::indices::admin::check_name(&index, false)
         .map_err(|r| refuse(r.status, r.kind, r.reason))?;
     Ok(index)
 }

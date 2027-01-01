@@ -97,6 +97,7 @@ import urllib.error
 import urllib.request
 
 import abort
+import carry
 import plan
 import record
 import retire
@@ -177,6 +178,9 @@ class Move:
         self.frozen_at = None
         self.settled = False
         self.followed = None
+        # The members of each alias and data stream the last listing found.
+        self.members = {}
+        self.separator = "_"
         self.losses = 0
         self.run_id = record.new_run()
         # (source, id) of the move's record this run took.
@@ -207,6 +211,7 @@ class Move:
         for cid in behind:
             self.put_map(cid, current)
             say(f"caught up [{cid}] to epoch {current.epoch}")
+        self.separator = current.separator
         return current
 
     def put_map(self, cid, slot_map):
@@ -321,9 +326,16 @@ class Move:
                         return answer, None
                     return (None, None) if status == 404 else (None, (status, answer))
                 return self.retry(f"[{source}] GET {path}", read)
-            kind = plan.kind_of(name, found_at(f"/{q(name)}/_settings?flat_settings=true"))
-            if kind == "gone" and (found_at(f"/_alias/{q(name)}") is not None
-                                   or found_at(f"/_data_stream/{q(name)}") is not None):
+            settings = found_at(f"/{q(name)}/_settings?flat_settings=true")
+            kind = plan.kind_of(name, settings)
+            if kind == "other":
+                # An alias or data stream: its members are what it resolves to.
+                self.members[name] = sorted(settings)
+                stream = found_at(f"/_data_stream/{q(name)}") is not None
+                kind = "stream" if stream else "alias"
+            elif kind == "gone" and (found_at(f"/_alias/{q(name)}") is not None
+                                     or found_at(f"/_data_stream/{q(name)}") is not None):
+                # One naming only deleted indices.
                 kind = "other"
             out.append((name, kind))
         return out
@@ -391,10 +403,8 @@ class Move:
     def follow(self, source, epoch):
         tgt = self.clusters[self.to]
         names = self.names(source, epoch)
-        other = [name for name, kind in names if kind == "other"]
-        if other:
-            raise plan.Refused(f"{other} are aliases or data streams, which a move does not "
-                               "carry yet: run again with --abort")
+        carry.check_span(self, source, names)
+        carry.check_templates(self, names)
         indices = [name for name, kind in names if kind == "index"]
         for name in indices:
             status = self.ask(tgt, "GET", f"/_serverless/slot_moves/_follow?index={q(name)}")
@@ -421,7 +431,10 @@ class Move:
 
     def land(self, source, epoch):
         src, tgt = self.clusters[source], self.clusters[self.to]
-        indices = self.indices(source, epoch)
+        names = self.names(source, epoch)
+        # Aliases are final from the freeze: checked again against it.
+        carry.check_span(self, source, names)
+        indices = [name for name, kind in names if kind == "index"]
         gone = sorted((self.followed or set()) - set(indices))
         if gone:
             # A copy of an index gone from the source would be served after
@@ -439,6 +452,7 @@ class Move:
         for name in indices:
             self.ask(tgt, "POST", f"/_serverless/slot_moves/_land?index={q(name)}", timeout=LONG)
         say(f"sealed and landed {len(indices)} indices")
+        carry.carry(self, names)
 
     def post_names(self, src, indices):
         """Posts the names this run sealed to the move's record, so the

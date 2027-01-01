@@ -1,6 +1,7 @@
 """Calling a slot move off (docs/specs/serverless-clusters AC-35), for
 move.py's `--abort`: move.py's doc says how."""
 
+import carry
 import plan
 import record
 from common import LONG, q, say
@@ -33,7 +34,10 @@ def abort_once(move):
             move.write(plan.with_span(current, move.lo, move.hi, source, move.to), source)
             continue
         move.settle_once()
-        indices = move.indices(source, current.epoch)
+        names = move.names(source, current.epoch)
+        indices = [name for name, kind in names if kind == "index"]
+        # No alias on the target may name a dropped copy.
+        carry.drop(move, names)
         drop(move, indices)
         unseal(move, source, indices)
         move.write(plan.with_span(current, move.lo, move.hi, source), source)
