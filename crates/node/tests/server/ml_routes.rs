@@ -469,3 +469,28 @@ fn a_name_sorted_search_carries_the_sort_value_and_no_score() {
     );
     assert_eq!(bad_sort.status, 400, "{}", bad_sort.text());
 }
+
+#[test]
+fn the_stats_count_models_and_connectors_and_refuse_an_unknown_stat() {
+    let r = rig();
+    let all = call(&r, "GET", "/_plugins/_ml/stats", None);
+    assert_eq!(all.status, 200, "{}", all.text());
+    let all = json(&all);
+    assert_eq!(all["ml_model_count"], 0, "{all}");
+    assert_eq!(all["ml_connector_count"], 0, "{all}");
+    let nodes = all["nodes"].as_object().expect("nodes");
+    assert_eq!(nodes.len(), 1, "{all}");
+    let node = nodes.values().next().expect("this node");
+    assert!(node["ml_request_count"].is_u64(), "{all}");
+    assert!(node["ml_failure_count"].is_u64(), "{all}");
+    let one = call(&r, "GET", "/_plugins/_ml/stats/ml_model_count,", None);
+    assert_eq!(one.status, 200, "{}", one.text());
+    assert_eq!(json(&one), serde_json::json!({"ml_model_count": 0}));
+    let wrong = call(&r, "GET", "/_plugins/_ml/stats/ml_model_count,nope", None);
+    assert_eq!(wrong.status, 400, "{}", wrong.text());
+    assert!(
+        wrong.text().contains("Wrong ML cluster level stat"),
+        "{}",
+        wrong.text()
+    );
+}

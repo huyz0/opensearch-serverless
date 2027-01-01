@@ -401,6 +401,10 @@ fn a_date_histogram_source_needs_one_valid_interval() {
     );
     assert!(reason(&src(r#""fixed_interval":"0ms""#)).contains("Zero or negative time interval"));
     assert!(
+        reason(&src(r#""fixed_interval":"soon""#))
+            .contains("failed to parse setting [date_histogram.fixedInterval]")
+    );
+    assert!(
         reason(&src(
             r#""fixed_interval":"1d","time_zone":"Europe/Nowhere""#
         ))
