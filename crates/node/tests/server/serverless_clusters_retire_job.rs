@@ -188,7 +188,32 @@ fn a_flipped_moves_copies_are_retired_once_the_hold_passed() {
     ok(&a, "POST", &taken, None);
     let path = format!("/_serverless/slot_moves/_record/_step?id={id}&run=admin&step=retired");
     ok(&a, "POST", &path, None);
-    // The open moves are empty: the record ended.
+    // AC-41: it ended retired with names left, so it stays listed and
+    // health warns of it, until an administrator acknowledges it.
+    let open = json(&ok(&a, "GET", "/_serverless/slot_moves/_record", None));
+    assert_eq!(open["moves"][0]["step"], "retired", "{open}");
+    assert_eq!(open["moves"][0]["format"], 2, "{open}");
+    let health = json(&ok(&a, "GET", "/_cluster/health", None));
+    let warned = &health["serverless_warnings"]["slot_moves"]["left"][0];
+    assert_eq!(warned["id"], id.as_str(), "{health}");
+    assert_eq!(warned["left"], 3, "{health}");
+    let acknowledge = format!("/_serverless/slot_moves/_record/_acknowledge?id={id}");
+    let acked = json(&ok(&a, "POST", &acknowledge, None));
+    assert_eq!(acked["step"], "retired", "{acked}");
+    // The open moves are empty: the record ended; asked again, the
+    // acknowledge answers the ended record.
     let open = json(&ok(&a, "GET", "/_serverless/slot_moves/_record", None));
     assert_eq!(open["moves"], serde_json::json!([]), "{open}");
+    let again = json(&ok(&a, "POST", &acknowledge, None));
+    assert_eq!(again, acked);
+    let record = json(&ok(
+        &a,
+        "GET",
+        &format!("/_serverless/slot_moves/_record?id={id}"),
+        None,
+    ));
+    assert_eq!(record, acked);
+    // Health shows the read it kept (one read a period), until the period ends.
+    let kept = json(&ok(&a, "GET", "/_cluster/health", None));
+    assert_eq!(kept["serverless_warnings"], health["serverless_warnings"]);
 }

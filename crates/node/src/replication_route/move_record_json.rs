@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use oss_doc::mapping::json::{Json, parse, write_str};
 
-use super::{Entry, FORMAT, Progress, Step};
+use super::{Entry, FORMAT, KEPT_FORMAT, Progress, Step};
 
 impl Entry {
     /// The entry as JSON.
@@ -14,7 +14,8 @@ impl Entry {
         let mut out = String::with_capacity(256);
         out.push_str("{\"id\":");
         write_str(&mut out, &self.id());
-        push_number(&mut out, "format", Some(FORMAT));
+        let format = if self.kept() { KEPT_FORMAT } else { FORMAT };
+        push_number(&mut out, "format", Some(format));
         for (key, value) in [("lo", u64::from(self.lo)), ("hi", u64::from(self.hi))] {
             push_number(&mut out, key, Some(value));
         }
@@ -80,7 +81,7 @@ impl Entry {
                 // ALLOC: error path; one message.
                 .ok_or_else(|| format!("a slot move record has no [{key}]"))
         };
-        if number("format").unwrap_or(1) != FORMAT {
+        if !matches!(number("format").unwrap_or(1), FORMAT | KEPT_FORMAT) {
             return Err(
                 "a slot move record of a format this build does not know: a newer build wrote it"
                     .to_owned(),

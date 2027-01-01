@@ -1946,4 +1946,6 @@ src/replication_route/retire_pass.rs	new		one automatic retire pass: a flipped m
 src/replication_route/move_record.rs	new		a slot move's record on its source: the open moves in one register, which run drives each, steps that only go forward, an ended move's own record
 src/replication_route/move_record_json.rs	new		a slot move record entry as JSON, with its format version and its retire progress
 src/replication_route/move_record_tests.rs	new		a slot move's record: a span taken over by a second run, overlaps refused, steps forward only, the open register's bound
+src/replication_route/move_warnings.rs	new		health's warnings of slot moves that need an administrator, judged from the open register against the node's map, one read kept a period
+src/replication_route/move_warnings_tests.rs	new		each kind of slot move warning, the lagging second read, the grace past the hold, a filling register
 src/replication_route/move_record_route.rs	new		the routes that take, step and read a slot move's record, the open register moved by compare-and-swap
