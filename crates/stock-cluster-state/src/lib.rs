@@ -21,6 +21,7 @@ pub mod nodes;
 pub mod resolve;
 pub mod routing;
 pub mod state;
+pub mod view;
 pub mod wire;
 
 pub use ctx::WireCtx;
