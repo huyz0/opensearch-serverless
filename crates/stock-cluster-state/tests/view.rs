@@ -6,8 +6,8 @@
 #[allow(dead_code, reason = "this file reads one recorded state alone")]
 mod support;
 
-use oss_stock_cluster_state::customs::graveyard::{Graveyard, Tombstone};
 use oss_stock_cluster_state::customs::common::Index;
+use oss_stock_cluster_state::customs::graveyard::{Graveyard, Tombstone};
 use oss_stock_cluster_state::resolve::{Options, concrete_index_names};
 use oss_stock_cluster_state::view::{Parts, view};
 use oss_stock_cluster_state::{ClusterState, CustomRegistry, WireCtx};
@@ -25,8 +25,7 @@ fn java(desc: &str) -> Vec<u8> {
         .lines()
         .find_map(|line| {
             let mut parts = line.split('\t');
-            (parts.next() == Some("response") && parts.next() == Some(desc))
-                .then(|| parts.next())
+            (parts.next() == Some("response") && parts.next() == Some(desc)).then(|| parts.next())
         })
         .flatten()
         .unwrap_or_else(|| panic!("no response {desc} row"));
@@ -163,15 +162,26 @@ fn the_recorded_answers_differ_from_each_other_where_the_parts_do() {
     let state = recorded(&registry);
     let nothing = answered("nothing", &registry);
     assert_ne!(answered("everything", &registry), nothing);
-    assert_ne!(answered("metadata_of_logs", &registry).metadata, nothing.metadata);
+    assert_ne!(
+        answered("metadata_of_logs", &registry).metadata,
+        nothing.metadata
+    );
     assert_ne!(
         answered("routing_of_pattern", &registry).routing_table,
         state.routing_table,
         "a pattern keeps fewer indices than the state has"
     );
-    assert!(!answered("routing_of_pattern", &registry).routing_table.indices.is_empty());
+    assert!(
+        !answered("routing_of_pattern", &registry)
+            .routing_table
+            .indices
+            .is_empty()
+    );
     assert_ne!(answered("nodes_and_blocks", &registry).nodes, nothing.nodes);
-    assert_ne!(answered("nodes_and_blocks", &registry).blocks, nothing.blocks);
+    assert_ne!(
+        answered("nodes_and_blocks", &registry).blocks,
+        nothing.blocks
+    );
 }
 
 #[test]
@@ -216,9 +226,10 @@ fn customs_are_kept_only_when_asked_for_and_the_graveyard_is_always_there() {
             delete_date_millis: 1,
         }],
     };
-    state
-        .customs
-        .insert("index-graveyard-as-state".to_owned(), Box::new(graveyard.clone()));
+    state.customs.insert(
+        "index-graveyard-as-state".to_owned(),
+        Box::new(graveyard.clone()),
+    );
     let kept = view(
         &state,
         Parts {

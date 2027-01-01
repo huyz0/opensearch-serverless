@@ -7,6 +7,31 @@ use oss_transport::stream::TaskId;
 use super::super::super::rest::health::compute::tests::recorded;
 use super::*;
 
+/// One row of `crates/stock-wire/tests/fixtures/cluster-state.txt`.
+fn row(kind: &str, desc: &str) -> Vec<u8> {
+    let text = include_str!("../../../../stock-wire/tests/fixtures/cluster-state.txt");
+    let hex = text
+        .lines()
+        .find_map(|line| {
+            let mut parts = line.split('\t');
+            (parts.next() == Some(kind) && parts.next() == Some(desc)).then(|| parts.next())
+        })
+        .flatten()
+        .unwrap_or_else(|| panic!("no {kind} {desc} row"));
+    hex.as_bytes()
+        .chunks(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+        .collect()
+}
+
+/// The recorded state the fixture's answers were built over.
+fn single_node_14(customs: &CustomRegistry) -> ClusterState {
+    let bytes = include_bytes!(
+        "../../../../stock-cluster-state/tests/fixtures/3.10.0/single-node/state-14.bin"
+    );
+    ClusterState::from_bytes(bytes, &WireCtx::new(WireVersion::SHELL, customs).unwrap()).unwrap()
+}
+
 fn handler(state: Option<ClusterState>) -> StateRead {
     let mode = Arc::new(Answering::default());
     let committed = Arc::new(Committed::default());
@@ -98,8 +123,8 @@ fn a_leader_answers_the_parts_asked_for() {
         customs: true,
         ..request(&[])
     };
-    assert_eq!(get(state.clone(), &everything).unwrap().metadata, state.metadata);
     let answer = get(state.clone(), &everything).unwrap();
+    assert_eq!(answer.metadata, state.metadata);
     assert_eq!(answer.routing_table, state.routing_table);
     assert_eq!(answer.nodes, state.nodes);
     assert_eq!(answer.version, state.version);
@@ -202,5 +227,166 @@ fn an_answer_past_the_frame_is_an_internal_error() {
     assert_eq!(
         refused.message.as_deref(),
         Some("the cluster state answer is larger than a transport frame")
+    );
+}
+
+#[test]
+fn each_recorded_request_answers_what_java_built() {
+    let customs = oss_stock_cluster_state::customs::registry();
+    let handler = handler(Some(single_node_14(&customs)));
+    let ctx = WireCtx::new(WireVersion::SHELL, &customs).unwrap();
+    for desc in [
+        "everything",
+        "metadata_of_logs",
+        "routing_of_pattern",
+        "nodes_and_blocks",
+        "nodes_of_missing",
+        "customs",
+        "nothing",
+    ] {
+        let ours = ask_in(&handler, &row("request", desc), 1 << 22).unwrap();
+        let java = row("response", desc);
+        let mut input = Input::new(&java);
+        input.string("test").unwrap();
+        assert!(input.bool("test").unwrap());
+        let theirs = ClusterState::read(&mut input, &ctx).unwrap();
+        assert_eq!(ours, theirs, "{desc}");
+    }
+}
+
+#[test]
+fn a_wait_with_no_time_left_answers_that_it_ran_out() {
+    let state = single_node_14(&oss_stock_cluster_state::customs::registry());
+    let version = state.metadata.version;
+    let handler = handler(Some(state));
+    let variable = VariableHeader::default();
+    for timeout in [
+        TimeValue {
+            duration: 0,
+            unit: 3,
+        },
+        TimeValue {
+            duration: -1,
+            unit: 2,
+        },
+        TimeValue {
+            duration: 999_999,
+            unit: 0,
+        },
+        TimeValue {
+            duration: 999,
+            unit: 1,
+        },
+    ] {
+        let r = ClusterStateRequest {
+            metadata: true,
+            wait_for_metadata_version: Some(version + 1),
+            wait_for_timeout: timeout,
+            ..request(&[])
+        };
+        let message = body(&r);
+        let request = Request {
+            action: ACTION,
+            variable: &variable,
+            message: &message,
+            version: WireVersion::SHELL,
+        };
+        let mut bytes = Vec::new();
+        handler
+            .handle(&request, &mut Output::new(&mut bytes, 1 << 20))
+            .unwrap();
+        assert_eq!(bytes, row("response", "timed_out"), "{timeout:?}");
+    }
+    for timeout in [
+        TimeValue {
+            duration: 1_000_000,
+            unit: 0,
+        },
+        TimeValue {
+            duration: 1_000,
+            unit: 1,
+        },
+        TimeValue {
+            duration: 1,
+            unit: 2,
+        },
+    ] {
+        let r = ClusterStateRequest {
+            metadata: true,
+            wait_for_metadata_version: Some(version + 1),
+            wait_for_timeout: timeout,
+            ..request(&[])
+        };
+        let refused = ask_in(&handler, &body(&r), 1 << 20).unwrap_err();
+        assert_eq!(opensearch_id(&refused), Some(68), "{timeout:?}");
+    }
+    assert!(!no_time_left(TimeValue {
+        duration: 1,
+        unit: 6
+    }));
+}
+
+#[test]
+fn a_timed_out_answer_past_the_frame_is_an_internal_error() {
+    let state = recorded(16);
+    let r = ClusterStateRequest {
+        wait_for_metadata_version: Some(state.metadata.version + 1),
+        wait_for_timeout: TimeValue {
+            duration: 0,
+            unit: 3,
+        },
+        ..request(&[])
+    };
+    let refused = ask_in(&handler(Some(state)), &body(&r), 2).unwrap_err();
+    assert_eq!(
+        refused.message.as_deref(),
+        Some("the cluster state answer is larger than a transport frame")
+    );
+}
+
+/// A custom whose write fails as no frame limit would.
+#[derive(Debug, Clone)]
+struct Unwritable;
+
+impl oss_stock_cluster_state::Custom for Unwritable {
+    fn name(&self) -> &str {
+        "unwritable"
+    }
+    fn minimal_supported_version(&self) -> WireVersion {
+        WireVersion::SHELL
+    }
+    fn write(&self, _: &mut Output<'_>, _: &WireCtx<'_>) -> Result<(), StateError> {
+        Err(StateError::UnsupportedVersion { id: 7 })
+    }
+    fn eq_custom(&self, _: &dyn oss_stock_cluster_state::Custom) -> bool {
+        false
+    }
+    fn clone_custom(&self) -> Box<dyn oss_stock_cluster_state::Custom> {
+        Box::new(self.clone())
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+#[test]
+fn a_state_that_does_not_write_names_why() {
+    let mut state = recorded(16);
+    state
+        .customs
+        .insert("unwritable".to_owned(), Box::new(Unwritable));
+    let r = ClusterStateRequest {
+        customs: true,
+        ..request(&[])
+    };
+    let refused = get(state, &r).unwrap_err();
+    let message = refused.message.unwrap();
+    assert!(
+        message.starts_with("the cluster state answer: "),
+        "{message}"
+    );
+    assert_ne!(
+        message,
+        "the cluster state answer is larger than a transport frame"
     );
 }

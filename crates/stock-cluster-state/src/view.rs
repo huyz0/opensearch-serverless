@@ -8,8 +8,10 @@
 //! metadata; every other part is empty, as a new Java builder leaves it,
 //! unless asked for. Named indices keep only their own routing and
 //! metadata. Java drops the metadata customs its API context leaves out
-//! and the private state customs; every custom this crate decodes is in
-//! that context and public, so all are kept.
+//! and the private state customs. Every core custom is in that context
+//! and public (their `context()` and `isPrivate()` at 3.10.0), so all are
+//! kept; the bundled plugins' customs this crate decodes are assumed to
+//! be too, which no recording checks yet.
 
 use crate::blocks::ClusterBlocks;
 use crate::customs::graveyard::Graveyard;

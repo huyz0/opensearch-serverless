@@ -125,7 +125,8 @@ pub(super) fn options(wire: IndicesOptions) -> Options {
         expand_open: wildcard(0),
         expand_closed: wildcard(1),
         expand_hidden: wildcard(2),
-        // `GetSettingsRequest.includeDataStreams()` is true.
+        // `includeDataStreams()` is true for both requests this serves:
+        // `GetSettingsRequest` and `ClusterStateRequest`.
         include_data_streams: true,
     }
 }

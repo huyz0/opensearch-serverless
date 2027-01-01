@@ -164,13 +164,7 @@ fn a_request_with_bytes_left_over_is_refused() {
 #[test]
 fn a_wait_that_ran_out_writes_as_java_does() {
     let mut out = Vec::new();
-    write_response(
-        &mut Output::new(&mut out, 1 << 16),
-        "fixtures",
-        None,
-        true,
-    )
-    .unwrap();
+    write_response(&mut Output::new(&mut out, 1 << 16), "fixtures", None, true).unwrap();
     assert_eq!(out, row("response", "timed_out"));
 }
 
