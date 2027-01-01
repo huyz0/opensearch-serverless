@@ -1,6 +1,7 @@
 use super::*;
 
-use super::super::move_record::Progress;
+use super::super::move_record::Named;
+use super::super::move_record::{Progress, take};
 
 fn frozen() -> Entry {
     Entry {
@@ -22,23 +23,17 @@ fn frozen() -> Entry {
 }
 
 #[test]
-fn parts_are_posted_in_order_and_the_last_closes_the_list() {
+fn the_last_part_closes_the_list() {
     let mut entry = frozen();
-    // Part 1 before part 0 does not follow.
-    assert!(may_post(&entry, "r1", 1, false).is_err());
-    entry.names = may_post(&entry, "r1", 0, false).unwrap();
+    // Parts before the last are not recorded.
     assert_eq!(
-        entry.names,
-        Manifest {
-            parts: 1,
-            done: false
-        }
+        may_post(&entry, "r1", 0, false).unwrap(),
+        Manifest::default()
     );
-    // Part 0 again (an answer lost) is allowed and changes nothing.
-    assert_eq!(may_post(&entry, "r1", 0, false).unwrap(), entry.names);
-    // A part below the highest is not the last.
-    entry.names = may_post(&entry, "r1", 1, false).unwrap();
-    assert!(may_post(&entry, "r1", 0, true).is_err());
+    assert_eq!(
+        may_post(&entry, "r1", 1, false).unwrap(),
+        Manifest::default()
+    );
     entry.names = may_post(&entry, "r1", 2, true).unwrap();
     assert_eq!(
         entry.names,
@@ -47,8 +42,14 @@ fn parts_are_posted_in_order_and_the_last_closes_the_list() {
             done: true
         }
     );
-    // Closed: the last asked again is answered; no part follows it.
+    // Closed: the last asked again is answered; no other part is.
     assert_eq!(may_post(&entry, "r1", 2, true).unwrap(), entry.names);
+    assert!(
+        may_post(&entry, "r1", 1, true)
+            .unwrap_err()
+            .contains("at part 2")
+    );
+    assert!(may_post(&entry, "r1", 0, false).is_err());
     assert!(may_post(&entry, "r1", 3, false).is_err());
 }
 
@@ -77,6 +78,47 @@ fn only_the_run_driving_a_frozen_move_posts_names() {
 }
 
 #[test]
+fn another_run_before_the_flip_drops_the_list_after_it_keeps_it() {
+    let named = Named {
+        lo: 0,
+        hi: 9,
+        source: "a",
+        target: "b",
+        run: "r2",
+    };
+    let mut entry = frozen();
+    entry.names = Manifest {
+        parts: 2,
+        done: true,
+    };
+    let mut open = vec![entry.clone()];
+    take(&mut open, &named, 1, 3).unwrap();
+    assert_eq!(open[0].names, Manifest::default());
+    entry.step = Step::Flipped;
+    let mut open = vec![entry.clone()];
+    take(&mut open, &named, 1, 3).unwrap();
+    assert_eq!(open[0].names, entry.names);
+    // The same run taking it again keeps it.
+    let mut entry = frozen();
+    entry.names = Manifest {
+        parts: 1,
+        done: true,
+    };
+    let mut open = vec![entry.clone()];
+    take(&mut open, &Named { run: "r1", ..named }, 1, 3).unwrap();
+    assert_eq!(open[0].names, entry.names);
+}
+
+#[test]
+fn a_retire_cursor_names_a_part_only_by_its_prefix() {
+    assert_eq!(part_of(None), Some(0));
+    assert_eq!(part_of(Some("part:7")), Some(7));
+    for catalog in ["7", "2024", "tenant-1_x", "part:x"] {
+        assert_eq!(part_of(Some(catalog)), None, "{catalog}");
+    }
+}
+
+#[test]
 fn a_body_names_one_to_a_thousand_names() {
     assert_eq!(
         names_of(br#"{"names":["t-1_x","t-1_y"]}"#).unwrap(),
@@ -97,12 +139,8 @@ fn a_body_names_one_to_a_thousand_names() {
     let many: Vec<String> = (0..=PART_NAMES).map(|n| format!("\"n{n}\"")).collect();
     let many = format!(r#"{{"names":[{}]}}"#, many.join(","));
     assert!(names_of(many.as_bytes()).is_err());
-}
-
-#[test]
-fn the_longest_part_fits_its_bound() {
-    let names: Vec<String> = (0..PART_NAMES)
-        .map(|n| format!("{n:0>width$}", width = MAX_NAME_BYTES))
-        .collect();
-    assert!(names.join("\n").len() <= PART_BYTES);
+    // The longest body, every name escaped, is within its bound.
+    let escaped = format!("\"{}\"", "\\u0001".repeat(MAX_NAME_BYTES));
+    let longest = vec![escaped; PART_NAMES].join(",");
+    assert!(format!(r#"{{"names":[{longest}]}}"#).len() <= BODY_BYTES);
 }

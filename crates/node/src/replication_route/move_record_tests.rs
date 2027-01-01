@@ -135,6 +135,11 @@ fn the_open_register_reads_back_as_written_and_fits_its_bound() {
         let last = open.last_mut().unwrap();
         last.step = Step::Retiring;
         (last.frozen_ms, last.flip_epoch, last.flip_ms) = (Some(1), Some(2), Some(3));
+        // A posted list at its longest, read back as written.
+        last.names = Manifest {
+            parts: u32::MAX,
+            done: true,
+        };
     }
     assert_eq!(
         take(&mut open, &named(16_383, 16_383, "b", "r"), 1, 1),
@@ -248,6 +253,10 @@ fn every_open_move_with_its_worst_progress_fits_the_register() {
         }
         progress.left = u64::MAX;
         checkpoint(&mut open, &id, &run, &progress).unwrap();
+        open[n].names = Manifest {
+            parts: u32::MAX,
+            done: true,
+        };
         // Kept: retired with names left, at its longest.
         step(&mut open, &id, &run, Step::Retired, big, big).unwrap();
         assert!(open[n].kept());

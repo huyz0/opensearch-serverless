@@ -9,7 +9,8 @@
 //! span and the flip's own time (the flip's alone when the map no longer
 //! gives a gained time). The pass then
 //! takes the record for this node's run, marks it `retiring`, pages through
-//! the catalog's names from the record's cursor (one LIST a page), and
+//! the catalog's names from the record's cursor (one LIST a page; or the
+//! parts of the names its run posted, one GET each, AC-42), and
 //! retires each index in the span whose seal names this move; every other
 //! name in the span is counted and its first names kept as left. The cursor
 //! and counts are written to the record after each page that found a name
@@ -44,7 +45,9 @@ const CHECKPOINT_EVERY: Duration = Duration::from_secs(120);
 /// Who the deletes are published as.
 const PRINCIPAL: &str = "_slot_move_retire";
 /// What a page of names holds at most.
-const PAGE_BYTES: usize = MAX_LIST_KEYS * (MAX_NAME_BYTES + 64);
+/// What a page of names holds at most: a catalog page, or a posted part
+/// read whole and then split into names.
+const PAGE_BYTES: usize = MAX_LIST_KEYS * (MAX_NAME_BYTES + 64) + super::move_names::PART_BYTES;
 
 /// When a move's copies may be retired.
 #[derive(Debug, PartialEq, Eq)]

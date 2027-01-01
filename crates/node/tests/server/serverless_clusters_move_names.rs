@@ -14,6 +14,18 @@ use crate::serverless_clusters_retire_job::{boot, flipped_at, json, ok, slots};
 // AC-42
 #[test]
 fn the_retire_reads_the_names_its_run_posted() {
+    retired_from_posted_names(false);
+}
+
+// AC-42
+#[test]
+fn a_part_missing_turns_the_retire_to_the_catalog() {
+    retired_from_posted_names(true);
+}
+
+/// A move whose run posts `tenant-42_x` alone, as its only part or, when
+/// `gap`, as part 1 with no part 0, retired by the automatic job.
+fn retired_from_posted_names(gap: bool) {
     let dir = TempDir::new("move-names");
     let a = boot(dir.path());
     let origins = format!("a=http://{},b=http://127.0.0.1:1", a.addr());
@@ -51,44 +63,56 @@ fn the_retire_reads_the_names_its_run_posted() {
     for name in ["tenant-42_x", "tenant-42_w"] {
         ok(&a, "POST", &format!("{seal}{name}&move={id}"), None);
     }
-    // Refused: another run, a part that does not follow, a name outside
-    // the span, a body that names nothing.
+    // Refused: another run, a name outside the span, a body that names
+    // nothing.
     assert_eq!(post("r2", "0", r#"["tenant-42_x"]"#).0, 409);
-    assert_eq!(post("r1", "1", r#"["tenant-42_x"]"#).0, 409);
     assert_eq!(post("r1", "0", &format!(r#"["{elsewhere}"]"#)).0, 400);
     assert_eq!(post("r1", "0", "[]").0, 400);
     // Posted: tenant-42_x alone, so the retire leaves tenant-42_w, which a
     // walk of the catalog would retire.
-    let (status, text) = post("r1", "0&last=true", r#"["tenant-42_x"]"#);
+    let last = if gap { "1&last=true" } else { "0&last=true" };
+    let (status, text) = post("r1", last, r#"["tenant-42_x"]"#);
     assert_eq!(status, 200, "{text}");
-    assert_eq!(json(&text)["names"]["parts"], 1, "{text}");
+    assert_eq!(
+        json(&text)["names"]["parts"],
+        if gap { 2 } else { 1 },
+        "{text}"
+    );
     assert_eq!(json(&text)["names"]["done"], true, "{text}");
     // Asked again, the same part is answered; other names in it are not.
-    assert_eq!(post("r1", "0&last=true", r#"["tenant-42_x"]"#).0, 200);
-    assert_eq!(post("r1", "0&last=true", r#"["tenant-42_w"]"#).0, 409);
+    assert_eq!(post("r1", last, r#"["tenant-42_x"]"#).0, 200);
+    assert_eq!(post("r1", last, r#"["tenant-42_w"]"#).0, 409);
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock")
         .as_millis();
-    let long_ago = now - 4_000_000;
+    let long_ago = now.saturating_sub(4_000_000);
     let flipped = slots(4, slot, &format!("b@{long_ago}"));
     map(&a, "a", &origins, &flipped);
     stepped("flipped");
     // Flipped: no more names.
-    assert_eq!(post("r1", "0&last=true", r#"["tenant-42_x"]"#).0, 409);
+    assert_eq!(post("r1", last, r#"["tenant-42_x"]"#).0, 409);
     flipped_at(dir.path(), long_ago);
     map(&a, "a", &origins, &flipped.replacen('4', "5", 1));
     let record = format!("/_serverless/slot_moves/_record?id={id}");
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let started = Instant::now();
     let ended = loop {
         let read = json(&ok(&a, "GET", &record, None));
         if read["step"] == "retired" {
             break read;
         }
-        assert!(Instant::now() < deadline, "not retired: {read}");
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "not retired: {read}"
+        );
         std::thread::sleep(Duration::from_millis(200));
     };
-    assert_eq!(ended["retire"]["retired"], 1, "{ended}");
+    // With a part missing, the walk retires both names sealed for it.
+    assert_eq!(
+        ended["retire"]["retired"],
+        if gap { 2 } else { 1 },
+        "{ended}"
+    );
     assert_eq!(ended["retire"]["left"], 0, "{ended}");
     let gone = ok(
         &a,
@@ -97,7 +121,8 @@ fn the_retire_reads_the_names_its_run_posted() {
         None,
     );
     assert_eq!(json(&gone)["retired"], false, "{gone}");
-    let path = format!("/_serverless/slot_moves/_names?target=b&lo={slot}&hi={slot}");
-    let held = json(&ok(&a, "GET", &path, None))["names"].to_string();
-    assert!(held.contains("tenant-42_w"), "{held}");
+    // The index not posted was still held here, unless the walk retired it.
+    let path = "/_serverless/slot_moves/_retire?index=tenant-42_w";
+    let late = ok(&a, "POST", path, None);
+    assert_eq!(json(&late)["retired"], !gap, "{late}");
 }

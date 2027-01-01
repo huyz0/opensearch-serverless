@@ -111,6 +111,8 @@ SETTLE_MARGIN = 5.0
 RETRIED = (0, 409, 503)
 # The most names one post holds: the server's part size.
 NAMES_PART = 1000
+# How often a post no node answered, or answered 503, is asked again.
+NAMES_TRIES = 5
 
 
 class Cluster:
@@ -443,7 +445,11 @@ class Move:
             last = "&last=true" if part == len(parts) - 1 else ""
             path = (f"/_serverless/slot_moves/_record/_names?id={q(self.record[1])}"
                     f"&run={q(self.run_id)}&part={part}{last}")
-            status, answer = src.call("POST", path, {"names": names}, timeout=LONG)
+            for _ in range(NAMES_TRIES):
+                status, answer = src.call("POST", path, {"names": names}, timeout=LONG)
+                if status not in (0, 503):
+                    break
+                time.sleep(POLL)
             if status != 200:
                 say(f"names not posted ({status}: {answer}); the retire walks the catalog")
                 return

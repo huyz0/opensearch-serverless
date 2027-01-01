@@ -286,6 +286,12 @@ pub(super) fn take(
         if (entry.lo, entry.hi) != (named.lo, named.hi) || entry.target != named.target {
             return Err(Refusal::Overlaps(entry.id()));
         }
+        // Another run before the flip seals its own names: the list of the
+        // run before it is dropped, so the retire walks unless the new run
+        // posts one (AC-42).
+        if entry.run != named.run && matches!(entry.step, Step::Moving | Step::Frozen) {
+            entry.names = Manifest::default();
+        }
         named.run.clone_into(&mut entry.run);
         return Ok((i, false));
     }
