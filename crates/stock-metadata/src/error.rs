@@ -62,7 +62,7 @@ impl Failure {
         }
     }
 
-    /// `new IndexNotFoundException(index[, cause])`: "no such index [name]".
+    /// `new IndexNotFoundException(index[, cause])`: `no such index [name]`.
     pub(crate) fn index_not_found(index: &Index, cause: Option<Cause>) -> Self {
         Self {
             kind: Kind::IndexNotFound,
