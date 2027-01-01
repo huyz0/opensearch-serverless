@@ -242,7 +242,10 @@ mod tests {
                 *value = 20;
             }
         }
-        assert_eq!(map.iter().copied().collect::<Vec<_>>(), vec![("x", 1), ("y", 20)]);
+        assert_eq!(
+            map.iter().copied().collect::<Vec<_>>(),
+            vec![("x", 1), ("y", 20)]
+        );
         assert_eq!(map.get("y"), Some(&20));
     }
 
