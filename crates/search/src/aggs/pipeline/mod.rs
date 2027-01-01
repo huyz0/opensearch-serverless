@@ -29,6 +29,8 @@ mod nested_tests;
 #[cfg(test)]
 mod parent_parse_tests;
 #[cfg(test)]
+mod parent_path_tests;
+#[cfg(test)]
 mod parent_tests;
 #[cfg(test)]
 mod script_expression_tests;
