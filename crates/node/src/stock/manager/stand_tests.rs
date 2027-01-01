@@ -452,3 +452,6 @@ mod admit;
 
 #[path = "stand_lead_tests.rs"]
 mod lead;
+
+#[path = "stand_pending_tests.rs"]
+mod pending;
