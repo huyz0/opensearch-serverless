@@ -11,8 +11,8 @@
 //! is refused 409; so is one held before the hold ends (type
 //! `serverless_slot_retire_held_exception`, its reason naming when it
 //! ends), and one in a slot whose gained time the map no longer gives, as
-//! the hold cannot be judged. A backing index of a data stream is refused:
-//! moves take none. An index that is not sealed is never retired (409
+//! the hold cannot be judged. A data stream's backing index is retired as
+//! any index: a move takes it with its stream. An index that is not sealed is never retired (409
 //! `serverless_slot_unsealed_exception`): a name another cluster owns that
 //! this one holds unsealed did not come from a move and is left for an
 //! administrator. The map is read once, before the delete.
@@ -21,7 +21,6 @@
 //! and the purge), nothing when refused by the map; a sealed refusal reads
 //! the descriptor once.
 
-use oss_coordinator::indices::admin::BACKING_INDEX_PREFIX;
 use oss_rest::{JSON, Request, Response, RestError};
 
 use super::moving::named;
@@ -91,7 +90,7 @@ impl ReplicationService {
 
 /// Refuses a retire of `index` at `now_ms` unless `live`'s map lets it.
 fn check_due(live: &LiveClusters, index: &str, now_ms: u64) -> Result<(), RestError> {
-    if is_local(index) || index.starts_with(BACKING_INDEX_PREFIX) {
+    if is_local(index) {
         // ALLOC: error path; one message.
         return Err(move_refusal(format!(
             "[{index}] is never moved, so never retired"
@@ -201,12 +200,8 @@ mod tests {
         ];
         live.apply(&held);
         assert!(check_due(&live, "logs", u64::MAX).is_ok());
-        assert_eq!(
-            check_due(&live, ".ds-logs-000001", u64::MAX)
-                .unwrap_err()
-                .status(),
-            409
-        );
+        // A backing index moves with its stream, so it is retired too.
+        assert!(check_due(&live, ".ds-logs-000001", u64::MAX).is_ok());
         let unread: &[(&str, &str)] = &[(SLOTS_KEY, "not a map"), (SELF_KEY, "a")];
         live.apply(&unread);
         assert_eq!(

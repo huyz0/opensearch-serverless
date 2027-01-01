@@ -28,9 +28,8 @@
 use std::time::{Duration, Instant};
 
 use oss_blob::MAX_LIST_KEYS;
-use oss_coordinator::indices::admin::BACKING_INDEX_PREFIX;
 use oss_mem::Pool;
-use oss_meta::{MAX_NAME_BYTES, MetaError, SEALED_BY_OTHER, Target};
+use oss_meta::{MAX_NAME_BYTES, MetaError, SEALED_BY_OTHER};
 use oss_rest::RestError;
 
 use super::ReplicationService;
@@ -97,7 +96,7 @@ pub(super) fn ready(mapped: &Mapped, entry: &Entry, now_ms: u64, hold_ms: u64) -
 }
 
 /// What became of a name in a retired span.
-enum Fate {
+pub(super) enum Fate {
     Retired,
     Left,
     /// An index sealed for another move, or none.
@@ -329,9 +328,6 @@ impl ReplicationService {
 
     /// Retires `name` if its seal names move `id`.
     fn retire_name(&self, name: &str, id: &str) -> Result<Fate, String> {
-        if name.starts_with(BACKING_INDEX_PREFIX) {
-            return Ok(Fate::Left);
-        }
         match self.deletes.retire(name, Some(id), PRINCIPAL) {
             Ok(Some(_)) => Ok(Fate::Retired),
             Err(MetaError::Refused {
@@ -339,21 +335,9 @@ impl ReplicationService {
             }) if kind == SEALED_BY_OTHER => Ok(Fate::LeftSealed),
             Err(MetaError::Refused { status: 409, .. }) => Ok(Fate::Left),
             Err(e) => Err(e.to_string()),
-            // No index: an alias or data stream is left, a name gone is not.
-            Ok(None) => {
-                // ALLOC: one descriptor buffer, within the reservation sized
-                // for the retire's buffers, which are given back by now.
-                let mut buf = vec![0u8; self.deletes.remove_bytes().min(64 << 10)];
-                match self.descriptors.resolve(name, &mut buf) {
-                    Ok(held) => Ok(match held.target {
-                        Target::Absent => Fate::Gone,
-                        Target::Index(_) | Target::Alias(_) => Fate::Left,
-                    }),
-                    // A record past the buffer is there: left.
-                    Err(e) if e.is_short_buffer() => Ok(Fate::Left),
-                    Err(e) => Err(e.to_string()),
-                }
-            }
+            // No index: an alias or data stream the move carried is
+            // retired with its members, a name gone is not counted.
+            Ok(None) => self.retire_carried(name, id),
         }
     }
 }
