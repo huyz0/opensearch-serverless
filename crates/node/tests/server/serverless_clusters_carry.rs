@@ -94,6 +94,7 @@ fn a_target_carries_an_alias_of_the_span_and_serves_it_after_the_flip() {
     // Moving, not frozen: nothing is carried.
     let r = carry("tenant-42_all");
     assert_eq!(r.status, 409, "{}", r.text());
+    assert!(r.text().contains("freeze the move first"), "{}", r.text());
 
     maps([&a, &b], &origins, "3;_;0-5000=a>b!;5001-16383=a");
     ok(
@@ -111,6 +112,7 @@ fn a_target_carries_an_alias_of_the_span_and_serves_it_after_the_flip() {
     // The stream names a backing index still followed: refused until landed.
     let r = carry("tenant-42_logs");
     assert_eq!(r.status, 409, "{}", r.text());
+    assert!(r.text().contains("still followed here"), "{}", r.text());
     ok(
         &a,
         "POST",

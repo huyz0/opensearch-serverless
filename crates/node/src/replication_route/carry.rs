@@ -18,8 +18,8 @@
 //! Cost of a carry: one GET of the source's register, one GET here and,
 //! per member, one GET of its record here and one of its follow's record
 //! (one source GET more for a member not here); a create: the
-//! reservation's create, one GET and swap each member's hint, the
-//! publishing swap. A drop: one GET, the conditional delete, one GET and
+//! reservation's read and create, one GET and swap each member's hint,
+//! the publishing swap. A drop: one GET, the conditional delete, one GET and
 //! swap each member's hint.
 
 use std::sync::Arc;
@@ -203,9 +203,15 @@ impl ReplicationService {
         Ok(Some(record))
     }
 
-    /// Refuses 409 while `member`, an index here, is a move's follower not
-    /// yet landed: an alias names only what the move took.
+    /// Refuses 409 unless `member`, an index here, is a move's follower in
+    /// a slot moving here and landed: an alias names only what the move
+    /// took.
     fn landed(&self, member: &str, name: &str) -> Result<(), RestError> {
+        if self.live.arriving(member) != Some(true) {
+            return Err(carry_refused(format!(
+                "[{member}] of [{name}] is not in a slot moving to this cluster"
+            )));
+        }
         let follow = crate::writer::migrate::follow::read(&*self.store, &self.base, member)
             .map_err(unavailable)?;
         match follow {
@@ -214,7 +220,10 @@ impl ReplicationService {
                     "[{member}] of [{name}] is still followed here; land it first"
                 )))
             }
-            _ => Ok(()),
+            Some(_) => Ok(()),
+            None => Err(carry_refused(format!(
+                "[{member}] of [{name}] is here but was not followed by a move"
+            ))),
         }
     }
 

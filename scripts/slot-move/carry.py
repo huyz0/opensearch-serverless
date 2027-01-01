@@ -79,12 +79,17 @@ def carry(move, names):
     """Has the target copy each alias and data stream of the span, once
     every index landed and before the flip."""
     tgt = move.clusters[move.to]
+    streams = {name for name, kind in names if kind == "stream"}
     names = carried(names)
     left = []
     for name in names:
         answer = move.ask(tgt, "POST", f"/_serverless/slot_moves/_carry?name={q(name)}"
                                        f"&remote={q(move.remote)}", timeout=LONG)
         if not answer.get("carried"):
+            if name in streams:
+                # Its backing indices would land with no stream naming them.
+                raise plan.Refused(f"data stream [{name}] was not carried; "
+                                   "call the move off with --abort")
             left.append(name)
     if names:
         say(f"carried {len(names) - len(left)} aliases and data streams")
