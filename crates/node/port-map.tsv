@@ -1562,6 +1562,10 @@ src/stock/manager/stand_lead_parts.rs	new		the full leader's small parts: the ro
 src/stock/manager/handing_on_tests.rs	new		tests of the unserved-action answers and the bounded table of actions seen
 src/stock/manager/serve_term.rs	port	server/src/main/java/org/opensearch/action/support/clustermanager/term/TransportGetTermVersionAction.java@3.10.0	the term check a leading member answers from the newest state it committed or applied, as with Java's pre-commit flag on (GetTermVersionResponse: ClusterStateTermVersion and isStatePresentInRemote false), NodeClosedException when not leading
 src/stock/manager/serve_term_tests.rs	new		tests of the term check's bytes and its refusals
+src/stock/manager/serve_health.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/health/TransportClusterHealthAction.java@3.10.0	the health a leading member answers from its applied state with its queue and fetch load; waits handed to health_waits; NodeClosedException when not leading
+src/stock/manager/serve_health_tests.rs	new		tests of the health answer and its refusals
+src/stock/manager/health_waits.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/health/TransportClusterHealthAction.java@3.10.0	executeHealth's observer: bounded waits checked on one thread when a state applies or the queue empties, answered when met, out of time or stopping
+src/stock/manager/health_waits_tests.rs	new		tests of health waits over a real transport server
 src/stock/manager/allocation.rs	new		one leadership's shard allocation behind the leader's Allocator: the allocation service with the gateway allocators, its fetches sent at most a bound at once, the delays kept once a state is applied and the next delayed copy's time; the Java's AllocationService, ShardsBatchGatewayAllocator and DelayedAllocationService live apart in the manager's node
 src/stock/manager/allocation_fetch.rs	new		a leadership's gateway fetches on the wire: the batch request by the fetch's kind and its answer read back, a failure kept for the retry decision; the Java's ShardsBatchGatewayAllocator sends them through its transport actions
 src/stock/manager/allocation_tests.rs	new		tests of a leadership's allocation over recorded states: rounds, started and failed copies, the fetch bound, delays after a dead node, refusals and the gateway's wire
@@ -1653,6 +1657,8 @@ src/stock/rest/params.rs	port	server/src/main/java/org/opensearch/rest/RestReque
 src/stock/rest/resolve.rs	port	server/src/main/java/org/opensearch/cluster/metadata/IndexNameExpressionResolver.java@3.10.0	plain index names only for a local read; patterns, aliases, exclusions and date math refused by name
 src/stock/rest/tests.rs	new		the member's routes over HTTP with a counting forward
 src/stock/rest/health/mod.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/health/TransportClusterHealthAction.java@3.10.0	request parsing as RestClusterHealthAction.fromRequest, waits as getWaitCount and prepareResponse, over the applied state only
+src/stock/rest/health/from_wire.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/health/ClusterHealthRequest.java@3.10.0	a forwarded health request read into the local read's Ask and checked against one state
+src/stock/rest/health/from_wire_tests.rs	new		tests of forwarded health requests
 src/stock/rest/health/compute.rs	port	server/src/main/java/org/opensearch/cluster/health/ClusterStateHealth.java@3.10.0	cluster, index and shard health from the routing table (ClusterIndexHealth, ClusterShardHealth)
 src/stock/rest/health/compute_tests.rs	new		health of recorded 3.10.0 states
 src/stock/rest/health/render.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/health/ClusterHealthResponse.java@3.10.0	the response's XContent, human fields before raw ones

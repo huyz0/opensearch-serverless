@@ -13,6 +13,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::Hash;
+use std::ops::Bound;
 
 /// `Priority`: the order runs come up in, most urgent first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -361,6 +362,29 @@ impl<K: Hash + Eq + Clone, T> TaskQueue<K, T> {
         let mut all: Vec<Queued<T>> = self.by_key.drain().flat_map(|(_, tasks)| tasks).collect();
         all.sort_by_key(|task| task.id);
         all
+    }
+
+    /// What `pendingTasks()` would list, without listing it: how many
+    /// (the batch executing and every run), and how long the oldest run
+    /// still waiting has waited (`getMaxTaskWaitTime`).
+    pub fn load(&self, now_ms: u64) -> (usize, u64) {
+        // Runs sit by priority, then submission: the oldest of each
+        // priority is its first, so one look per priority finds it.
+        let mut oldest_at: Option<u64> = None;
+        let mut from = self.runs.iter().next();
+        while let Some(((priority, _), run)) = from {
+            oldest_at = Some(oldest_at.map_or(run.submitted_ms, |at| at.min(run.submitted_ms)));
+            from = self
+                .runs
+                .range((Bound::Excluded((*priority, u64::MAX)), Bound::Unbounded))
+                .next();
+        }
+        let oldest = oldest_at.map_or(0, |at| now_ms.saturating_sub(at));
+        let count = self
+            .runs
+            .len()
+            .saturating_add(usize::from(self.executing.is_some()));
+        (count, oldest)
     }
 
     /// `pendingTasks()`: the batch executing first, then every run, most

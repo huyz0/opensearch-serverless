@@ -25,13 +25,15 @@ fn only_an_eligible_member_answers_unknown_actions_itself() {
     let member = super::super::tests::member(&dir);
     let mut config = ServerConfig::new(member.local(member.bind), "c", 1);
     let mut handlers = Handlers::new();
-    let mode = handing_on(false, (&mut config, &mut handlers));
+    let committed = Arc::new(Committed::default());
+    let mode = handing_on(false, (&mut config, &mut handlers), &committed);
     assert!(config.unknown.is_none(), "not found, as the server answers");
     assert!(handlers.is_empty(), "nor the term check");
     assert_eq!(mode.get(), Unserved::NotFound);
-    let mode = handing_on(true, (&mut config, &mut handlers));
+    let mode = handing_on(true, (&mut config, &mut handlers), &committed);
     assert!(config.unknown.is_some());
     assert!(handlers.contains_key(TERM));
+    assert!(handlers.contains_key(HEALTH));
     assert_eq!(mode.get(), Unserved::NotFound, "not until it leads");
     for each in [Unserved::HandingOn, Unserved::Leading, Unserved::NotFound] {
         mode.set(each);
