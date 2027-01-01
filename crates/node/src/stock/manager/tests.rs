@@ -322,5 +322,5 @@ fn only_an_eligible_member_takes_joins_and_shard_reports() {
         assert!(eligible.contains_key(action), "{action}");
         assert!(!other.contains_key(action), "{action}");
     }
-    assert_eq!(eligible.len(), other.len() + 5);
+    assert_eq!(eligible.len(), other.len() + 6);
 }
