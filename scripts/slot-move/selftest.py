@@ -227,12 +227,14 @@ def main():
     assert chunks.share([("acme_x", "index"), ("globex_x", "index"), ("acme_all", "alias")],
                         subs, "_") == [[("acme_x", "index"), ("acme_all", "alias")],
                                        [("globex_x", "index")]]
-    held = [{"lo": 0, "hi": 4, "target": "b"}, {"lo": 5, "hi": 9, "target": "b"},
-            {"lo": 0, "hi": 9, "target": "c"}]
-    assert chunks.own_chunks(held, 0, 9, "b") == [(0, 4), (5, 9)]
-    assert chunks.own_chunks(held, 0, 9, "d") == []
+    found = [("a", {"lo": 0, "hi": 4, "target": "b", "step": "moving"}),
+             ("a", {"lo": 5, "hi": 9, "target": "b", "step": "moving"})]
+    assert chunks.own_chunks(found, 0, 9) == [(0, 4), (5, 9)]
+    # A chunk on its way elsewhere is not one this run takes again.
+    assert chunks.own_chunks([("a", dict(found[0][1], step="calling_off"))], 0, 9) == []
+    assert chunks.own_chunks([], 0, 9) == []
     try:
-        chunks.own_chunks(held[:1], 0, 9, "b")
+        chunks.own_chunks(found[:1], 0, 9)
         raise AssertionError("a part cut refused")
     except plan.Refused:
         pass

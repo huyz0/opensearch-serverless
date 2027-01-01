@@ -122,7 +122,7 @@ import chunks
 import plan
 import record
 import retire
-from common import LONG, POLL, q, say
+from common import LONG, POLL, Lost, q, say
 
 SLOTS_KEY = "serverless.clusters.slots"
 SELF_KEY = "serverless.clusters.self"
@@ -213,10 +213,6 @@ def permanent(answer):
     a breaker's whole limit."""
     error = (answer or {}).get("error") if isinstance(answer, dict) else None
     return isinstance(error, dict) and error.get("durability") == "PERMANENT"
-
-
-class Lost(Exception):
-    """Another run's map stands where this run's write was refused."""
 
 
 class Move:

@@ -19,7 +19,8 @@ import time
 import carry
 import plan
 import record
-from common import say
+from common import Lost, say
+from record import RECORD
 
 # Entries of a source's open-moves register (the node's MAX_OPEN), and
 # those a chunked run leaves free for other moves.
@@ -58,40 +59,46 @@ def run(make, lo, hi, to, asked):
     """Moves lo..hi to `to` in chunks of `asked` slots; `make(lo, hi)`
     builds a plain move of a span."""
     wide = make(lo, hi)
+    while True:
+        try:
+            return run_once(make, wide, lo, hi, to, asked)
+        except Lost as e:
+            # Another run's map stands: read again; the chunks this run
+            # took are taken again from their records.
+            wide.lost(e)
+
+
+def run_once(make, wide, lo, hi, to, asked):
     current = wide.read_won()
     try:
         where = plan.state(current, lo, hi)
     except plan.Refused:
         # Some chunk moved on while others did not: a run stopped midway.
-        return resume(make, wide, lo, hi, to)
+        return resume(make, wide, lo, hi, to, asked)
     if plan.step(where, to) != "start":
-        return resume(make, wide, lo, hi, to)
+        return resume(make, wide, lo, hi, to, asked)
     source = where[1]
-    held = record.open_moves(wide, source)
     # A run stopped after taking its chunks and before the start: the same
     # chunks are taken again.
-    taken = own_chunks(held, lo, hi, to)
-    if taken:
-        cuts = taken
-    else:
-        free = MAX_OPEN - SPARE_OPEN - len(held)
+    cuts = own_chunks(records(wide, lo, hi, to), lo, hi)
+    if not cuts:
+        free = MAX_OPEN - SPARE_OPEN - held(wide, source)
         cuts = spans(lo, hi, width_for(lo, hi, asked, free))
     subs = [make(a, b) for a, b in cuts]
     say(f"slots {lo}-{hi} move in {len(subs)} chunks")
     record.check_not_back(wide)
-    for s in subs:
-        record.take(s, source)
-    start = current
-    for s in subs:
-        start = plan.with_span(start, s.lo, s.hi, source, to)
-    start.epoch = current.epoch + 1
-    wide.write(start, source)
+    try:
+        for s in subs:
+            record.take(s, source)
+        start = plan.with_span(current, lo, hi, source, to)
+        wide.write(start, source)
+    except plan.Refused as e:
+        call_off(make, cuts, f"refused before the start ({e})")
+        raise
     try:
         follow(wide, subs, source, start.epoch)
     except plan.Refused as e:
-        say(f"refused before any freeze ({e}); calling every chunk off")
-        for s in subs:
-            s.abort()
+        call_off(make, cuts, f"refused before any freeze ({e})")
         raise
     for n, s in enumerate(subs):
         say(f"chunk {n + 1} of {len(subs)}: slots {s.lo}-{s.hi}, {len(s.known)} names")
@@ -99,6 +106,41 @@ def run(make, lo, hi, to, asked):
         began = time.monotonic()
         s.run()
         say(f"chunk {n + 1} moved in {time.monotonic() - began:.1f} s")
+
+
+def call_off(make, cuts, why):
+    """Calls off each chunk, each by a run of its own that takes its
+    record; a chunk that cannot be is named, and the rest still go."""
+    say(f"{why}; calling every chunk off")
+    for a, b in cuts:
+        try:
+            make(a, b).abort()
+        except (plan.Refused, Lost) as e:
+            say(f"chunk {a}-{b} not called off ({e}): run again with --abort")
+
+
+def held(wide, source):
+    """Entries the source's open-moves register holds, as the node counts
+    them: ended moves kept until acknowledged count too."""
+    def read():
+        status, answer = wide.clusters[source].call("GET", RECORD)
+        if status == 200:
+            return len((answer or {}).get("moves", [])), None
+        return None, (status, answer)
+    return wide.retry(f"[{source}] GET {RECORD}", read)
+
+
+def records(wide, lo, hi, to):
+    """[(cluster, entry)] of the open moves to `to` inside lo..hi, looked
+    for on every cluster but the target (the map keeps no chunk edges, and
+    no longer names the source of a chunk flipped last)."""
+    out = []
+    for cid in sorted(wide.clusters):
+        if cid == to:
+            continue
+        out += [(cid, m) for m in record.open_moves(wide, cid)
+                if m.get("target") == to and lo <= m.get("lo", -1) and m.get("hi", -1) <= hi]
+    return out
 
 
 def follow(wide, subs, source, epoch):
@@ -116,17 +158,17 @@ def follow(wide, subs, source, epoch):
         s.followed = {name for name, kind in part if kind == "index"}
 
 
-def own_chunks(held, lo, hi, to):
-    """The spans of open moves to `to` inside lo..hi, in order, when they
-    cut it whole; Refused when some do and they do not."""
-    inside = sorted((m["lo"], m["hi"]) for m in held
-                    if m.get("target") == to and lo <= m.get("lo", -1) and m.get("hi", -1) <= hi)
+def own_chunks(found, lo, hi):
+    """The spans of moves taken and not yet started ("moving" records)
+    inside lo..hi, in order, when they cut it whole; Refused when some do
+    and they do not."""
+    inside = sorted((m["lo"], m["hi"]) for _, m in found if m.get("step") == "moving")
     if not inside:
         return []
     edges = [lo] + [b + 1 for _, b in inside]
     if [a for a, _ in inside] != edges[:-1] or inside[-1][1] != hi:
         raise plan.Refused(f"open moves {inside} cut slots {lo}-{hi} only in part: "
-                           "go on with each as its own move")
+                           "go on with each as its own move, or --abort")
     return inside
 
 
@@ -134,36 +176,32 @@ def abort(make, lo, hi, to):
     """Calls off every chunk of a chunked move still open, each by its
     record; chunks already flipped stay with the target."""
     wide = make(lo, hi)
-    current = wide.read_won()
-    sources = {r.owner for r in current.ranges
-               if r.target == to and r.hi >= lo and r.lo <= hi}
-    for source in sources:
-        for a, b in sorted((m["lo"], m["hi"]) for m in record.open_moves(wide, source)
-                           if m.get("target") == to and lo <= m.get("lo", -1)
-                           and m.get("hi", -1) <= hi and m.get("step") not in record.PAST_FLIP):
-            say(f"chunk {a}-{b}: calling it off")
+    for _, m in records(wide, lo, hi, to):
+        if m.get("step") not in record.PAST_FLIP:
+            say(f"chunk {m['lo']}-{m['hi']}: calling it off")
+            make(m["lo"], m["hi"]).abort()
+
+
+def resume(make, wide, lo, hi, to, asked):
+    """A chunked move stopped midway: each chunk still open, found from its
+    record, goes on as a plain move of its span (one being called off is
+    called off); then any range of the span its owner still holds, no move
+    open on it, is moved in chunks afresh."""
+    for _, m in sorted(records(wide, lo, hi, to), key=lambda e: e[1]["lo"]):
+        if m.get("step") in record.PAST_FLIP:
+            continue
+        a, b = m["lo"], m["hi"]
+        if m.get("step") == "calling_off":
+            say(f"chunk {a}-{b}: calling it off, as a run before began to")
             make(a, b).abort()
-
-
-def resume(make, wide, lo, hi, to):
-    """A chunked move some chunk of which moved on: each chunk not yet
-    flipped, found from its record on the source, goes on as a plain move
-    of its span, in order. The map keeps no chunk edges (ranges standing
-    alike merge), the records do."""
+        else:
+            say(f"chunk {a}-{b}: going on as a move of its own")
+            make(a, b).run()
     current = wide.read_won()
-    sources = {r.owner for r in current.ranges
-               if r.target == to and r.hi >= lo and r.lo <= hi}
-    left = []
-    for source in sources:
-        left += [(m["lo"], m["hi"]) for m in record.open_moves(wide, source)
-                 if m.get("target") == to and lo <= m.get("lo", -1) and m.get("hi", -1) <= hi
-                 and m.get("step") not in record.PAST_FLIP]
-    if not left and sources:
-        raise plan.Refused(f"slots in {lo}-{hi} move to [{to}] with no open record of a chunk "
-                           "inside the span: run each moving range as its own move")
-    for a, b in sorted(left):
-        say(f"chunk {a}-{b}: going on as a move of its own")
-        make(a, b).run()
-    done = plan.state(wide.read_won(), lo, hi)
-    if plan.step(done, to) != "done":
-        raise plan.Refused(f"slots {lo}-{hi} stand {done} after every open chunk went on")
+    for r in current.ranges:
+        if r.hi < lo or r.lo > hi or r.owner == to:
+            continue
+        if r.target is not None:
+            raise plan.Refused(f"slots {max(r.lo, lo)}-{min(r.hi, hi)} move to [{r.target}] "
+                               "with no open record of this run's: go on with it as its own move")
+        run(make, max(r.lo, lo), min(r.hi, hi), to, asked)

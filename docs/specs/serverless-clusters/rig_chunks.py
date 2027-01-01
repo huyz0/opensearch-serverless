@@ -6,9 +6,11 @@ initech (11329) and globex (12846) in the third. An alias of acme's that
 names globex's index reaches across two chunks, which the wide listing
 cannot see: the run is refused before any freeze and every chunk is
 called off, a keeping every index. With the alias gone the run moves the
-span chunk by chunk, each chunk its own move with its own record; a run
-stopped as its second chunk begins is gone on with by a second run, from
-the chunks' records, and b serves every document a acknowledged.
+span chunk by chunk, each chunk its own move with its own record: a run
+stopped as its second chunk begins and then called off leaves the first
+chunk with b and the rest with a; run again, the rest moves in chunks
+afresh, and a run stopped as its last chunk begins is gone on with from
+that chunk's record; b serves every document a acknowledged.
 
   rig_chunks.py [--bin target/debug/oss-node]
 
@@ -26,6 +28,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rig_move import TOOL, bulk, count, must, start, tool  # noqa: E402
 
 NAMES = {"acme_x": 20, "initech_x": 5, "globex_x": 7}
+
+
+def open_chunks(url):
+    """Moves a's register holds that are not over."""
+    return [(m["lo"], m["hi"], m["step"]) for m in
+            must(url, "GET", "/_serverless/slot_moves/_record")["moves"]
+            if m.get("step") not in ("flipped", "retired", "called_off")]
 
 
 def main():
@@ -66,23 +75,38 @@ def main():
         slots = must(a, "GET", "/_cluster/settings?flat_settings=true")["persistent"]["serverless.clusters.slots"]
         if ">" in slots:
             raise SystemExit(f"FAIL: chunks still move after the refusal: {slots}")
+        if open_chunks(a):
+            raise SystemExit(f"FAIL: records left open after the refusal: {open_chunks(a)}")
         print("an alias across two chunks: refused, every chunk called off")
 
         must(a, "POST", "/_aliases", {"actions": [
             {"remove": {"index": "acme_x", "alias": "acme_all"}},
             {"remove": {"index": "globex_x", "alias": "acme_all"}}]})
-        # A run stopped as its second chunk begins; a second run goes on
-        # from the chunks' records.
-        run = subprocess.Popen([sys.executable, str(TOOL), *clusters, *wide,
-                                "--settle-seconds", "0.5"],
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        for line in run.stdout:
-            print(line, end="")
-            if line.startswith("chunk 2 of 3"):
-                run.kill()
-                break
-        run.wait(timeout=30)
-        print("stopped as chunk 2 began")
+        def stopped_at(prefix):
+            """Runs the chunked move and kills it as a line starts `prefix`."""
+            run = subprocess.Popen([sys.executable, str(TOOL), *clusters, *wide,
+                                    "--settle-seconds", "0.5"],
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            for line in run.stdout:
+                print(line, end="")
+                if line.startswith(prefix):
+                    run.kill()
+                    break
+            run.wait(timeout=30)
+            print(f"stopped at [{prefix}]")
+
+        # Stopped as its second chunk begins, then called off: the first
+        # chunk stays b's, the others go back to a.
+        stopped_at("chunk 2 of 3")
+        rc, err = tool(*clusters, *wide, "--abort")
+        if rc != 0:
+            raise SystemExit(f"FAIL: calling off a part-flipped chunked move: {err}")
+        left = open_chunks(a)
+        if left:
+            raise SystemExit(f"FAIL: chunks left open after the call-off: {left}")
+        # Run again: the span a still owns moves in chunks afresh; stopped
+        # as its last chunk begins, a third run goes on from its record.
+        stopped_at("chunk 2 of 2")
         rc, err = tool(*clusters, *wide)
         if rc != 0:
             raise SystemExit(f"FAIL: the chunked move resumed: {err}")

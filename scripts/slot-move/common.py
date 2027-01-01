@@ -15,3 +15,7 @@ def q(value):
 
 def say(text):
     print(text, flush=True)
+
+
+class Lost(Exception):
+    """Another run's map stands where this run's write was refused."""
