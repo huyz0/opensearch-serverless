@@ -63,6 +63,10 @@ impl Joining {
         // and let it in at once. A node that sees others waits for them to
         // show the search role, up to PEERS_WAIT.
         if self.membership.refresh().is_ok() && !others(&leases, &self.node_id) {
+            oss_obs::info!(
+                "joining reader ready at once: no other node's lease is shown",
+                leases = leases.current().len()
+            );
             self.readiness.finish_warming();
             return;
         }
@@ -72,6 +76,11 @@ impl Joining {
             peers = peers_of(&leases, &self.node_id);
         }
         if peers.is_empty() {
+            oss_obs::warn!(
+                "joining reader let in cold: no other node showed the search role in time",
+                leases = leases.current().len(),
+                waited_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+            );
             self.readiness.finish_warming();
             return;
         }
@@ -106,7 +115,7 @@ impl Joining {
         };
         std::thread::scope(|scope| {
             scope.spawn(|| {
-                warm_from(
+                let outcomes = warm_from(
                     &list,
                     &self.search,
                     self.search.page_cache(),
@@ -114,6 +123,16 @@ impl Joining {
                     &plan,
                     &progress,
                 );
+                if progress.copied() == 0 {
+                    // ALLOC: one line on a rare boot path, a word per peer.
+                    let outcomes = format!("{outcomes:?}");
+                    oss_obs::warn!(
+                        "joining reader took no page from its peers",
+                        peers = list.len(),
+                        named_bytes = progress.named(),
+                        outcomes = &outcomes
+                    );
+                }
                 done.store(true, Ordering::Release);
             });
             finish_when_warm(
