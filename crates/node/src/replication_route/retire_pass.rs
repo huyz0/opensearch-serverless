@@ -189,7 +189,14 @@ impl ReplicationService {
                 return Ok(Some(stopped));
             }
             // The names the run posted, or a page of the catalog (AC-42).
-            let (names, next) = self.retire_page(&entry, progress.cursor.as_deref())?;
+            let page = self.retire_page(&entry, progress.cursor.as_deref())?;
+            if page.restarted {
+                // Copies retired stay counted (a second visit finds them
+                // gone); the names left are counted afresh.
+                (progress.left, progress.sealed_left) = (0, 0);
+                progress.left_names.clear();
+            }
+            let (names, next) = (page.names, page.next);
             let mut found = false;
             for name in &names {
                 if !in_span(&mapped, name, (entry.lo, entry.hi)) {

@@ -31,9 +31,10 @@ pub(super) const PART_NAMES: usize = MAX_LIST_KEYS;
 pub(super) const PART_BYTES: usize = PART_NAMES * (MAX_NAME_BYTES + 1);
 /// The most bytes of a part's body as posted: each name JSON-escaped.
 const BODY_BYTES: usize = PART_NAMES * (MAX_NAME_BYTES * 6 + 3) + 64;
-/// What a post holds beside its body: the parsed names, about the body
-/// again, the names kept, joined, and a part read back.
-const POST_BYTES: usize = BODY_BYTES + 3 * PART_BYTES;
+/// What a post holds beside its body (which `read_body` reserves): the
+/// parsed tree, at most the body again, then the names kept, joined, and a
+/// part read back with its names, a `String`'s bookkeeping on each.
+const POST_BYTES: usize = BODY_BYTES + 4 * PART_BYTES + 2 * PART_NAMES * 24;
 /// How a retire cursor names a part, which no index name starts with.
 const PART_CURSOR: &str = "part:";
 
@@ -241,46 +242,70 @@ impl ReplicationService {
         ))
     }
 
-    /// The retire's next page of names after `cursor`, and the cursor after
-    /// it: a part of the names its run posted, when that list is done and
-    /// the cursor is a part's; else one LIST of the catalog. A part missing
-    /// turns the retire to the catalog, from its start.
-    pub(super) fn retire_page(
-        &self,
-        entry: &Entry,
-        cursor: Option<&str>,
-    ) -> Result<(Vec<String>, Option<String>), String> {
+    /// The retire's next page of names after `cursor`: a part of the names
+    /// its run posted, when that list is done and the cursor is a part's;
+    /// else one LIST of the catalog. A part missing, or a part's cursor with
+    /// no list (dropped by an older build), starts the walk over from the
+    /// catalog's start, said by [`Page::restarted`].
+    pub(super) fn retire_page(&self, entry: &Entry, cursor: Option<&str>) -> Result<Page, String> {
         let Manifest { parts, done } = entry.names;
         let mut cursor = cursor;
-        if let (true, Some(part)) = (done, part_of(cursor)) {
-            if part >= parts {
-                return Ok((Vec::new(), None));
+        let mut restarted = false;
+        match (done, part_of(cursor)) {
+            (true, Some(part)) if part >= parts => {
+                return Ok(Page::default());
             }
-            let id = entry.id();
-            match self.read_part(&id, part).map_err(|e| format!("{e:?}"))? {
-                Some(names) => {
+            (true, Some(part)) => {
+                let id = entry.id();
+                if let Some(names) = self.read_part(&id, part).map_err(|e| format!("{e:?}"))? {
                     let next = part.saturating_add(1);
                     // ALLOC: one cursor a part.
                     let next = (next < parts).then(|| format!("{PART_CURSOR}{next}"));
-                    return Ok((names, next));
+                    return Ok(Page {
+                        names,
+                        next,
+                        restarted,
+                    });
                 }
-                None => {
-                    oss_obs::info!(
-                        "a slot move's posted names are missing a part: walking the catalog",
-                        move_id = id.as_str(),
-                        part = part
-                    );
-                    cursor = None;
-                }
+                oss_obs::info!(
+                    "a slot move's posted names are missing a part: walking the catalog",
+                    move_id = id.as_str(),
+                    part = part
+                );
+                (cursor, restarted) = (None, true);
             }
+            _ if cursor.is_some_and(|c| c.starts_with(PART_CURSOR)) => {
+                oss_obs::info!(
+                    "a slot move's retire stood at a part of a list no longer held: walking the catalog",
+                    move_id = entry.id().as_str()
+                );
+                (cursor, restarted) = (None, true);
+            }
+            _ => {}
         }
         // LIST: one page of the catalog's names, from the record's cursor.
         let (names, next, _) = self
             .descriptors
             .raw_names_after("", cursor, MAX_LIST_KEYS)
             .map_err(|e| e.to_string())?;
-        Ok((names, next))
+        Ok(Page {
+            names,
+            next,
+            restarted,
+        })
     }
+}
+
+/// A page of names for the retire.
+#[derive(Debug, Default)]
+pub(super) struct Page {
+    /// The names, raw: the retire places and judges each.
+    pub(super) names: Vec<String>,
+    /// The cursor after them; none at the end.
+    pub(super) next: Option<String>,
+    /// The walk started over from the catalog's start: what it counted as
+    /// left before is counted again.
+    pub(super) restarted: bool,
 }
 
 #[cfg(test)]

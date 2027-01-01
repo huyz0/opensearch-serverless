@@ -23,8 +23,9 @@ fn a_part_missing_turns_the_retire_to_the_catalog() {
     retired_from_posted_names(true);
 }
 
-/// A move whose run posts `tenant-42_x` alone, as its only part or, when
-/// `gap`, as part 1 with no part 0, retired by the automatic job.
+/// A move whose run posts `tenant-42_x` alone as its only part or, when
+/// `gap`, `tenant-42_y` (not sealed) as part 0 and `tenant-42_x` as part 2
+/// with no part 1, retired by the automatic job.
 fn retired_from_posted_names(gap: bool) {
     let dir = TempDir::new("move-names");
     let a = boot(dir.path());
@@ -35,7 +36,7 @@ fn retired_from_posted_names(gap: bool) {
         .find(|name| oss_format::slot_of(oss_format::tenant_key(name, "_")) != slot)
         .expect("a name in another slot");
     map(&a, "a", &origins, &slots(1, slot, "a"));
-    for name in ["tenant-42_x", "tenant-42_w"] {
+    for name in ["tenant-42_x", "tenant-42_w", "tenant-42_y"] {
         ok(&a, "PUT", &format!("/{name}"), None);
     }
     let taken = ok(
@@ -70,12 +71,15 @@ fn retired_from_posted_names(gap: bool) {
     assert_eq!(post("r1", "0", "[]").0, 400);
     // Posted: tenant-42_x alone, so the retire leaves tenant-42_w, which a
     // walk of the catalog would retire.
-    let last = if gap { "1&last=true" } else { "0&last=true" };
+    if gap {
+        assert_eq!(post("r1", "0", r#"["tenant-42_y"]"#).0, 200);
+    }
+    let last = if gap { "2&last=true" } else { "0&last=true" };
     let (status, text) = post("r1", last, r#"["tenant-42_x"]"#);
     assert_eq!(status, 200, "{text}");
     assert_eq!(
         json(&text)["names"]["parts"],
-        if gap { 2 } else { 1 },
+        if gap { 3 } else { 1 },
         "{text}"
     );
     assert_eq!(json(&text)["names"]["done"], true, "{text}");
@@ -113,7 +117,8 @@ fn retired_from_posted_names(gap: bool) {
         if gap { 2 } else { 1 },
         "{ended}"
     );
-    assert_eq!(ended["retire"]["left"], 0, "{ended}");
+    // tenant-42_y, read in part 0 and again by the walk, is left once.
+    assert_eq!(ended["retire"]["left"], u64::from(gap), "{ended}");
     let gone = ok(
         &a,
         "POST",

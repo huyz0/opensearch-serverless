@@ -181,6 +181,7 @@ class Move:
         self.run_id = record.new_run()
         # (source, id) of the move's record this run took.
         self.record = None
+        self.pages = 0
         # --take-from-job: a retire takes the move from the source's job.
         self.take_from_job = False
         # How far the span went in this run, so a span sent back by another
@@ -290,6 +291,8 @@ class Move:
         `epoch` or later."""
         src = self.clusters[source]
         found, after = [], None
+        # One LIST of the catalog a page: what a retire's walk costs.
+        self.pages = 0
         while True:
             path = (f"/_serverless/slot_moves/_names?target={q(self.to)}"
                     f"&lo={self.lo}&hi={self.hi}")
@@ -304,6 +307,7 @@ class Move:
                     return None, (409, f"listed at epoch {page['epoch']}, before {epoch}")
                 return page, None
             page = self.retry(f"[{source}] GET {path}", listed)
+            self.pages += 1
             found += page["names"]
             after = page["next"]
             if after is None:
@@ -439,8 +443,14 @@ class Move:
     def post_names(self, src, indices):
         """Posts the names this run sealed to the move's record, so the
         source's automatic retire reads them instead of the whole catalog
-        (AC-42). A refusal costs only that: the retire then walks."""
+        (AC-42), when that saves more LISTs than it writes: parts and one
+        register swap against the listing's pages. A refusal costs only
+        that: the retire then walks."""
         parts = [indices[i:i + NAMES_PART] for i in range(0, len(indices), NAMES_PART)]
+        if not parts or len(parts) + 1 >= self.pages:
+            say(f"{len(parts)} parts of names cost more than {self.pages} pages of the "
+                "catalog: the retire walks it")
+            return
         for part, names in enumerate(parts):
             last = "&last=true" if part == len(parts) - 1 else ""
             path = (f"/_serverless/slot_moves/_record/_names?id={q(self.record[1])}"
