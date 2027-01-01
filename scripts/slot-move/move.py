@@ -41,8 +41,8 @@ Steps, each printed as it ends:
 
 1. start: the span moves to the target (`owner>target`); no cluster
    creates a name in it, and the source deletes none, from then on;
-2. follow: pages through the names the source holds in the span, reads
-   each one's kind (`GET <name>/_settings`, `GET _data_stream/<name>`),
+2. follow: pages through the names the source holds in the span, each
+   with its kind and the names outside the span it reaches (AC-46),
    refuses aliases reaching outside the span and data streams the target
    has no template for (AC-43); the target follows each index and the move
    waits until every follow syncs;
@@ -70,8 +70,7 @@ every 2 s for up to `--wait-seconds`; a 429 (a node's budget) is asked
 again after a wait doubling from 0.2 s to 30 s (jittered), in the same
 deadline, unless it says no retry can admit it (`durability`
 `PERMANENT`); any other refusal ends the run. The calls of one step that each name one
-index or alias (reading its kind, the span check, follow, sync wait,
-seal, land) run on `--workers` threads at once (4; 1 runs them in
+index (follow, sync wait, seal, land) run on `--workers` threads at once (4; 1 runs them in
 turn), one worker a name; at the first refusal, or an interrupt, calls
 not started are dropped and those waiting to ask again stop at once,
 while a call in flight ends with its answer.
@@ -206,8 +205,9 @@ class Move:
         self.frozen_at = None
         self.settled = False
         self.followed = None
-        # The members of each alias and data stream the last listing found.
-        self.members = {}
+        # The names outside the span each name reaches, from the last
+        # listing: an alias's members, the aliases naming an index.
+        self.outside = {}
         self.separator = "_"
         self.losses = 0
         self.run_id = record.new_run()
@@ -354,18 +354,21 @@ class Move:
 
     def names(self, source, epoch):
         """[(name, kind)] the source holds in the span, from a listing at
-        `epoch` or later."""
+        `epoch` or later: the source reads each name's kind, "index",
+        "alias", "stream" or "gone"."""
         src = self.clusters[source]
         found, after = [], None
         # One LIST of the catalog a page: what a retire's walk costs.
         self.pages = 0
         while True:
+            # A node behind the epoch answers 409 before it reads anything.
             path = (f"/_serverless/slot_moves/_names?target={q(self.to)}"
-                    f"&lo={self.lo}&hi={self.hi}")
+                    f"&lo={self.lo}&hi={self.hi}&epoch={epoch}")
             if after is not None:
                 path += f"&after={q(after)}"
             def listed(path=path):
-                status, page = src.call("GET", path)
+                # A page reads each name's register: a slow store is waited for.
+                status, page = src.call("GET", path, timeout=LONG)
                 if status != 200:
                     return None, (status, page)
                 # A node not yet at the epoch is asked again.
@@ -378,33 +381,15 @@ class Move:
             after = page["next"]
             if after is None:
                 break
-        def found_at(path):
-            def read():
-                status, answer = src.call("GET", path)
-                if status == 200:
-                    return answer, None
-                return (None, None) if status == 404 else (None, (status, answer))
-            return self.retry(f"[{source}] GET {path}", read)
-
-        def classify(name):
-            settings = found_at(f"/{q(name)}/_settings?flat_settings=true")
-            kind, members = plan.kind_of(name, settings), None
-            if kind == "other":
-                # An alias or data stream: its members are what it resolves to.
-                members = sorted(settings)
-                stream = found_at(f"/_data_stream/{q(name)}") is not None
-                kind = "stream" if stream else "alias"
-            elif kind == "gone" and (found_at(f"/_alias/{q(name)}") is not None
-                                     or found_at(f"/_data_stream/{q(name)}") is not None):
-                # One naming only deleted indices.
-                kind = "other"
-            return name, kind, members
-
         out = []
-        for name, kind, members in self.each(found, classify):
-            if members is not None:
-                self.members[name] = members
-            out.append((name, kind))
+        for entry in found:
+            if not isinstance(entry, dict):
+                raise plan.Refused(f"[{source}] lists names without their kinds: "
+                                   "upgrade its nodes, or run again with --abort")
+            # Aliases reaching outside the span: an alias's members, or the
+            # aliases naming an index, as the source read them.
+            self.outside[entry["name"]] = entry.get("outside") or []
+            out.append((entry["name"], entry["kind"]))
         return out
 
     def indices(self, source, epoch):
@@ -470,7 +455,7 @@ class Move:
     def follow(self, source, epoch):
         tgt = self.clusters[self.to]
         names = self.names(source, epoch)
-        carry.check_span(self, source, names)
+        carry.check_span(self, names)
         carry.check_templates(self, names)
         indices = [name for name, kind in names if kind == "index"]
 
@@ -504,7 +489,7 @@ class Move:
         src, tgt = self.clusters[source], self.clusters[self.to]
         names = self.names(source, epoch)
         # Aliases are final from the freeze: checked again against it.
-        carry.check_span(self, source, names)
+        carry.check_span(self, names)
         indices = [name for name, kind in names if kind == "index"]
         gone = sorted((self.followed or set()) - set(indices))
         if gone:

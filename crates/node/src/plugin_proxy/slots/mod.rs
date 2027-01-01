@@ -16,6 +16,7 @@
 mod forward;
 mod hop;
 mod items;
+mod move_kinds;
 pub(crate) mod moves;
 mod names;
 

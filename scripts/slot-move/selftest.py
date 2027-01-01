@@ -204,14 +204,23 @@ def main():
     assert plan.write_order({"a": 0, "b": 0, "c": 0}, "b", "a") == ["a", "b", "c"]
     assert plan.designated({"b": 0, "a": 0}) == "a"
 
-    assert plan.kind_of("x", {"x": {}}) == "index"
-    assert plan.kind_of("x", {"y": {}}) == "other"
     # The server's slot of a name, a backing index with its stream's.
     assert plan.slot_of("tenant-42_x", "_") == 3554
     assert plan.slot_of(".ds-tenant-42_logs-000001", "_") == 3554
     assert plan.tenant_key(".ds-logs-x", "_") == ".ds-logs-x"
     assert plan.tenant_key("acme", "_") == "acme"
     assert plan.tenant_key("_x", "_") == "_x"
+    # The span check refuses what the listing shows outside the span.
+    span = move.Move({}, 0, 99, "b", "r", 10, settle=0)
+    span.outside = {"t_all": [], "t_x": ["u_alias"], "t_logs": ["u_x"]}
+    listed = [("t_all", "alias"), ("t_x", "index"), ("t_logs", "stream")]
+    assert carry.carried(listed + [("t_gone", "gone")]) == ["t_all", "t_logs"]
+    try:
+        carry.check_span(span, listed)
+        raise AssertionError("a span reaching outside was moved")
+    except plan.Refused as e:
+        assert "u_alias (naming t_x)" in str(e) and "u_x (of t_logs)" in str(e), e
+    carry.check_span(span, [("t_all", "alias")])
     assert carry.simple_match("logs-*", "logs-a") and not carry.simple_match("logs-?", "logs-a")
     assert carry.simple_match("*-a*b", "x-ayb") and not carry.simple_match("a*a", "a")
     low = {"index_patterns": ["t-*"], "priority": 1, "data_stream": {}}
@@ -219,7 +228,6 @@ def main():
     assert carry.streams_template("t-2", [low, high])
     assert not carry.streams_template("t-1", [low, high])
     assert not carry.streams_template("u", [low])
-    assert plan.kind_of("x", None) == "gone"
     assert plan.origin_ids("a=http://h:1,b=https://g") == {"a", "b"}
     assert plan.origin_ids("") == set()
     # A record left behind by a stopped run follows the map to its end.

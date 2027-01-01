@@ -178,7 +178,7 @@ fn a_target_lands_a_sealed_index_and_serves_it_after_the_flip() {
     let r = call(&a, "GET", names, None);
     assert_eq!(
         json(&r)["names"],
-        serde_json::json!(["tenant-42_x"]),
+        serde_json::json!([{"name": "tenant-42_x", "kind": "index", "outside": []}]),
         "{}",
         r.text()
     );
@@ -244,7 +244,7 @@ fn a_move_called_off_drops_the_targets_copy_and_lifts_the_seal() {
     let r = call(&a, "GET", &format!("{names}&lo=3554&hi=3554"), None);
     assert_eq!(
         json(&r)["names"],
-        serde_json::json!(["tenant-42_x"]),
+        serde_json::json!([{"name": "tenant-42_x", "kind": "index", "outside": []}]),
         "{}",
         r.text()
     );
