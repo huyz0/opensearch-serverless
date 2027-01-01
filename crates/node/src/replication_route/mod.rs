@@ -20,6 +20,7 @@ mod moving;
 mod moving_ends;
 mod pause;
 mod retire;
+mod retire_carried;
 mod retire_job;
 mod retire_pass;
 pub(crate) mod settings;
