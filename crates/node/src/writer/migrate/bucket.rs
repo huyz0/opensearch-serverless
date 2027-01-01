@@ -9,13 +9,16 @@
 //! each at most [`MAX_PAGE_BYTES`], `more` set on every page but the last.
 //! An entry is a static summary of a run: its id, kind, source, target and
 //! a coarse state. It is added before the run's record is created and
-//! marked final after the record is, so a bucket may name a run that has no
-//! record, or call active one that ended; the record is the truth.
+//! marked final (a migration) or removed (a follow) after the record is, so
+//! a bucket may name a run that has no record, or call active one that
+//! ended; the record is the truth.
 
 use oss_blob::BlobStore;
 use oss_blob::register::SwapOutcome;
 use oss_doc::mapping::json::{Json, parse, write_str};
 
+use super::bucket_change::drop_ended;
+pub use super::bucket_change::{mark_final, remove, scan_pruning};
 pub use super::bucket_read::{count, count_if_set, mark_paused, scan, scan_unended};
 
 /// The bucket count of a cluster that has none recorded yet.
@@ -24,8 +27,8 @@ pub const DEFAULT_BUCKETS: u32 = 1024;
 /// The most bytes of one page of a bucket.
 pub const MAX_PAGE_BYTES: usize = 32 << 10;
 
-/// The most pages a bucket chains: with [`MAX_PAGE_BYTES`], about 64,000
-/// runs in one bucket.
+/// The most pages a bucket chains: with [`MAX_PAGE_BYTES`] and entries of
+/// about 200 bytes, some 40,000 runs in one bucket.
 pub const MAX_PAGES: u32 = 256;
 
 /// Times a page write is made again on a page another node moved.
@@ -33,7 +36,7 @@ pub(super) const TRIES: u32 = 16;
 
 /// Waits a little after a lost conditional write, longer each try and
 /// spread by the clock, so writers racing on one page fall out of step.
-fn back_off(tries: u32) {
+pub(super) fn back_off(tries: u32) {
     let spread = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| u64::from(d.subsec_nanos() % 1_000));
@@ -289,7 +292,7 @@ pub fn read_page(
 
 /// Writes `page` over generation `at` (none: a new page), by a conditional
 /// write; whether it landed.
-fn write_page(
+pub(super) fn write_page(
     store: &dyn BlobStore,
     base: &str,
     (bucket, number): (u32, u32),
@@ -351,11 +354,14 @@ pub fn put(store: &dyn BlobStore, base: &str, count: u32, entry: &Entry) -> Resu
                 Some((page, at)) => (page, Some(at)),
                 None => (Page::default(), None),
             };
+            // The id's entry is replaced where it stands, even an ended
+            // one, so the id is never named twice.
             if let Some(found) = page.entries.iter_mut().find(|e| e.id == entry.id) {
                 if found == entry {
                     return Ok(());
                 }
                 found.clone_from(entry);
+                drop_ended(&mut page);
                 let at = at.ok_or("a page with entries has a generation")?;
                 if write_page(store, base, (bucket, number), Some(at), &page)? {
                     return Ok(());
@@ -366,6 +372,8 @@ pub fn put(store: &dyn BlobStore, base: &str, count: u32, entry: &Entry) -> Resu
                 // A later build's entry for the id: left as it is.
                 return Ok(());
             }
+            // An ended follow's entry is left out of any write of its page.
+            drop_ended(&mut page);
             if room.is_none() && fits(&page, entry) {
                 if let Some(at) = at {
                     room = Some((number, page.clone(), at));
@@ -404,95 +412,6 @@ pub fn put(store: &dyn BlobStore, base: &str, count: u32, entry: &Entry) -> Resu
             number = number.saturating_add(1);
         }
     }
-}
-
-/// Marks run `id` final in its bucket, if its entry is the run that
-/// started at `started_millis`: a mark from a run a resume replaced is
-/// not applied. One GET a page walked to it, and one conditional write.
-///
-/// # Errors
-///
-/// The store failing, or pages that kept changing.
-pub fn mark_final(
-    store: &dyn BlobStore,
-    base: &str,
-    count: u32,
-    id: &str,
-    started_millis: u64,
-) -> Result<(), String> {
-    change(store, base, count, id, |entries, at| {
-        let Some(entry) = entries.get_mut(at) else {
-            return false;
-        };
-        if entry.started_millis != started_millis || entry.state == State::Final {
-            return false;
-        }
-        entry.state = State::Final;
-        true
-    })
-}
-
-/// Drops run `id`'s entry if it is still the run started at
-/// `started_millis`: one GET a page walked to it, and one conditional write.
-///
-/// # Errors
-///
-/// The store failing, or pages that kept changing.
-pub fn remove(
-    store: &dyn BlobStore,
-    base: &str,
-    count: u32,
-    id: &str,
-    started_millis: u64,
-) -> Result<(), String> {
-    change(store, base, count, id, |entries, at| {
-        if entries
-            .get(at)
-            .is_none_or(|e| e.started_millis != started_millis)
-        {
-            return false;
-        }
-        entries.remove(at);
-        true
-    })
-}
-
-/// Walks run `id`'s bucket to its entry and writes `edit` of the page,
-/// when `edit` changed it. A run with no entry is left alone.
-pub(super) fn change(
-    store: &dyn BlobStore,
-    base: &str,
-    count: u32,
-    id: &str,
-    edit: impl Fn(&mut Vec<Entry>, usize) -> bool,
-) -> Result<(), String> {
-    let bucket = bucket_of(id, count);
-    let mut number: u32 = 0;
-    let mut tries: u32 = 0;
-    while number < MAX_PAGES {
-        let Some((mut page, at)) = read_page(store, base, bucket, number)? else {
-            return Ok(());
-        };
-        let Some(found) = page.entries.iter().position(|e| e.id == id) else {
-            if !page.more {
-                return Ok(());
-            }
-            number = number.saturating_add(1);
-            continue;
-        };
-        if !edit(&mut page.entries, found) {
-            return Ok(());
-        }
-        if write_page(store, base, (bucket, number), Some(at), &page)? {
-            return Ok(());
-        }
-        tries = tries.saturating_add(1);
-        if tries >= TRIES {
-            return Err("the registry bucket kept changing".to_owned());
-        }
-        back_off(tries);
-    }
-    Ok(())
 }
 
 #[cfg(test)]
